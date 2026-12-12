@@ -1,0 +1,682 @@
+import * as THREE from 'three';
+import { terrainHeight } from './terrain.js';
+import { pushOut, nearby, invalidate, topOf } from './collision.js';
+import { buildModel } from './player.js';
+import { wind } from './wind.js';
+import { terrainHeight as groundAt, WORLD_HALF } from './terrain.js';
+
+// ---------------------------------------------------------------------------
+// Aldeões do vilarejo.
+// - Andam pela rede de caminhos do vilarejo: porta -> caminho -> anel da praça -> outro destino
+//   (casas, barracas da feira, poço). Entram em casa às vezes e voltam a sair.
+// - Param e olham para o jogador quando ele chega perto; tecla E abre o diálogo.
+// - Fogem para casa quando o lobisomem chega perto; à noite a maioria vai dormir.
+// ---------------------------------------------------------------------------
+
+const DEFS = [
+  { name: 'Dona Benta', look: { cloth: 0xb0413e, pants: 0x5a3b2a, skirt: true, hair: 0xd8d8d8, apron: true },
+    lines: ['Bom dia, viajante! O pão acabou de sair do forno.', 'Meus netos vivem correndo pela praça. Cuidado para não tropeçar neles!', 'Se tiver fome, passe lá em casa. Sempre sobra uma broa.'] },
+  { name: 'Seu Joaquim', look: { cloth: 0x5b5b5b, pants: 0x2e2a26, hair: 0x2a1d14, apron: true, big: true },
+    lines: ['Sou o ferreiro daqui. Se precisar de uma espada, é só pedir.', 'O martelo não descansa: ferradura, prego, enxada... tudo passa por mim.', 'Dizem que prata espanta certas criaturas. Eu não duvido.'] },
+  { name: 'Marta', look: { cloth: 0x6f8f3a, pants: 0x4a3b2a, skirt: true, hat: 'straw', hair: 0x8a5a2b },
+    lines: ['A colheita deste ano promete, se o vento deixar.', 'Plantei abóbora atrás da minha casa. Vê se não pisa!', 'Tem dias que o vento sopra tão forte que até as galinhas voam.'] },
+  { name: 'Tonico', look: { cloth: 0xd9a03a, pants: 0x3c4f7a, hair: 0x3b2314, kid: true },
+    lines: ['Ei! Quer apostar uma corrida até o poço?', 'Minha mãe disse para eu não sair da praça quando escurece.', 'Uma vez eu vi uns olhos vermelhos no meio da grama. É verdade!'] },
+  { name: 'Irmã Clara', look: { cloth: 0x2b2b3a, pants: 0x2b2b3a, skirt: true, hood: 0xe8e4da },
+    lines: ['Que a luz guie seus passos, filho.', 'Os lampiões da praça são acesos toda noite. Ninguém fica no escuro aqui.', 'Reze antes de dormir. As noites andam estranhas.'] },
+  { name: 'Velho Bento', look: { cloth: 0x7a6a50, pants: 0x3a3024, hair: 0xeeeeee, beard: 0xeeeeee, slow: true },
+    lines: ['Na minha época, essa planície era só mato.', 'Já vi muito inverno passar por estas montanhas.', 'O lobisomem? Hum... Ele aparece quando o vento muda. Escute o que eu digo.'] },
+  { name: 'Rosa', look: { cloth: 0xc46aa0, pants: 0x4a3b2a, skirt: true, hair: 0x1e1410 },
+    lines: ['Tecidos finos, tingidos aqui mesmo! Dá uma olhada na barraca.', 'O vermelho é o mais vendido. Deve ser porque combina com os telhados.', 'Volte amanhã, vou ter tecido novo.'] },
+  { name: 'Zé da Roça', look: { cloth: 0xa88a5a, pants: 0x3c4f7a, hat: 'straw' },
+    lines: ['Ô de casa! Tá perdido, moço?', 'Meu feno é o mais cheiroso do vilarejo, pode perguntar.', 'Quando o vento aperta, eu amarro tudo. Já perdi um monte de feno assim.'] },
+  { name: 'Lúcia', look: { cloth: 0x3f6f8f, pants: 0x2e2a26, hair: 0xb8862b, hat: 'cap' },
+    lines: ['Sou a guarda do portão. Nada passa sem eu ver.', 'Se ouvir uivos, corra para dentro de uma casa.', 'A estrada até o portão é segura de dia. De noite... nem tanto.'] },
+  { name: 'Mestre Otávio', look: { cloth: 0x5a3a7a, pants: 0x2a2030, hair: 0x555555, hat: 'tall', big: true },
+    lines: ['Compro, vendo, troco. Qual é o seu interesse?', 'Os viajantes contam que além das montanhas existe outro reino.', 'Preço justo para todos. Bom, quase todos.'] },
+  { name: 'Pedrinho', look: { cloth: 0x4f9a5a, pants: 0x5a3b2a, hair: 0xd8b060, kid: true },
+    lines: ['Você é um aventureiro de verdade?', 'Quando eu crescer, vou ter uma espada igual à do Seu Joaquim!', 'Shhh... estou brincando de esconde-esconde.'] },
+  { name: 'Ana', look: { cloth: 0xe0d6c0, pants: 0x6a4a3a, skirt: true, hair: 0x6a3a1a, apron: true },
+    lines: ['Estou levando água do poço. Ele nunca seca!', 'Dizem que o poço é mais antigo que o próprio vilarejo.', 'Se precisar de algo, estou sempre por aqui.'] },
+];
+
+function decorate(model, look) {
+  const m = model;
+  const mat = (c, r = 0.85) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const add = (geo, material, parent, x, y, z) => {
+    const o = new THREE.Mesh(geo, material);
+    o.position.set(x, y, z);
+    o.castShadow = true;
+    parent.add(o);
+    return o;
+  };
+  if (look.hair) {
+    const cap = add(new THREE.SphereGeometry(0.235, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(look.hair), m.head, 0, 0.13, -0.02);
+    cap.rotation.x = -0.25;
+  }
+  if (look.beard) add(new THREE.ConeGeometry(0.13, 0.25, 10), mat(look.beard), m.head, 0, -0.05, 0.15).rotation.x = Math.PI + 0.35;
+  if (look.hat === 'straw') {
+    add(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 20), mat(0xd9c27a), m.head, 0, 0.27, 0);
+    add(new THREE.ConeGeometry(0.22, 0.22, 16), mat(0xd9c27a), m.head, 0, 0.39, 0);
+  } else if (look.hat === 'cap') {
+    add(new THREE.CylinderGeometry(0.23, 0.24, 0.14, 16), mat(0x2b3a4a), m.head, 0, 0.3, 0);
+  } else if (look.hat === 'tall') {
+    add(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 18), mat(0x1c1c1c), m.head, 0, 0.27, 0);
+    add(new THREE.CylinderGeometry(0.17, 0.19, 0.32, 16), mat(0x1c1c1c), m.head, 0, 0.44, 0);
+  }
+  if (look.hood) add(new THREE.SphereGeometry(0.26, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), mat(look.hood), m.head, 0, 0.1, -0.03);
+  if (look.skirt) {
+    // saia cobre as pernas (as pernas continuam animando por baixo)
+    add(new THREE.CylinderGeometry(0.22, 0.38, 0.62, 16, 1, true), m.mats.cloth, m.root, 0, 0.5, 0).material.side = THREE.DoubleSide;
+  }
+  if (look.apron) add(new THREE.BoxGeometry(0.36, 0.5, 0.02), mat(0xf2efe6), m.torso, 0, 0.18, 0.25);
+}
+
+export function createNPCs({ scene, village, colliders }) {
+  const nav = village.nav;
+  const settings = {
+    count: 10,
+    speed: 1.0,          // multiplicador da velocidade de caminhada
+    talkDistance: 2.6,   // distância para conversar (m)
+    flee: true,          // fogem do lobisomem
+    fleeDistance: 22,
+    sleepAtNight: true,  // à noite a maioria entra em casa
+    showNames: true,
+    windReact: 1.3,      // vento a partir do qual se protegem e correm para casa
+    windFly: true,       // vento muito forte arrasta e levanta os aldeões
+    windLift: 2.2,       // vento que tira do chão
+    windForce: 1.0,      // força do arrasto no ar
+  };
+  const group = new THREE.Group();
+  scene.add(group);
+  let npcs = [];
+
+  // ---------- rede de caminhos ----------
+  const P = (a, r) => new THREE.Vector3(nav.cx + Math.cos(a) * r, 0, nav.cz + Math.sin(a) * r);
+  // cada destino é uma "corrente" que sai do anel da praça até o ponto final
+  const destinations = [];
+  nav.doors.forEach((d, i) => destinations.push({
+    kind: 'door', a: d.a, home: i,
+    chain: [P(d.a, nav.ring), P(d.a, nav.plaza - 0.5), new THREE.Vector3(d.x, 0, d.z)],
+  }));
+  nav.stalls.forEach((s) => destinations.push({
+    kind: 'stall', a: s.a, face: s.a,
+    chain: [P(s.a, nav.ring), P(s.a, 5.1)],
+  }));
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + 0.3;
+    destinations.push({ kind: 'well', a, face: a + Math.PI, chain: [P(a, nav.ring), P(a, 2.35)] });
+  }
+  // praça aberta (conversar perto dos lampiões)
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2 + 0.9;
+    destinations.push({ kind: 'plaza', a, chain: [P(a, nav.ring + 0.6)] });
+  }
+
+  const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  function route(fromDest, toDest) {
+    const pts = [];
+    if (fromDest) for (let i = fromDest.chain.length - 2; i >= 0; i--) pts.push(fromDest.chain[i]);
+    const a0 = fromDest ? fromDest.a : toDest.a;
+    const da = angDiff(a0, toDest.a);
+    const steps = Math.ceil(Math.abs(da) / 0.35);
+    for (let s = 1; s < steps; s++) pts.push(P(a0 + (da * s) / steps, nav.ring));
+    pts.push(...toDest.chain);
+    return pts.map((p) => p.clone());
+  }
+
+  // ---------- vida (sistema de vida é ligado depois por attachHealth) ----------
+  let health = null;
+  function registerLife(n) {
+    if (!health) return;
+    n.life = health.register({
+      kind: 'npc', name: n.name, maxHp: health.baseHp('npc'), pos: n.pos, height: 1.8 * n.scale, radius: 0.35,
+      getRoot: () => n.object, active: () => !n.hidden, ownFall: true,
+      knock(vx, vy, vz) {
+        launch(n, settings.windLift + 1);
+        n.vel.set(vx, 0, vz);
+        n.air.vy = vy;
+      },
+      onDeath(mode) {
+        n.dead = true;
+        if (talking === n) closeDialog();
+        if (n.label) n.label.style.display = 'none';
+        n.collider.x = 1e6;
+        if (mode === 'fall' && n.state !== 'air' && n.state !== 'down') { launch(n, settings.windLift); n.air.vy = 2.5; n.vel.multiplyScalar(0.3); }
+      },
+      onRevive() {
+        n.dead = false;
+        show(n);
+        n.object.rotation.set(0, n.facing, 0);
+        n.pos.copy(n.home.chain[n.home.chain.length - 1]);
+        n.pos.y = groundAt(n.pos.x, n.pos.z);
+        n.vel.set(0, 0, 0);
+        n.at = n.home; n.state = 'idle'; n.timer = 1 + Math.random() * 3; n.air = null; n.running = false;
+      },
+    });
+  }
+
+  // ---------- criação ----------
+  function spawn(count) {
+    for (const n of npcs) {
+      group.remove(n.object);
+      const ci = colliders.indexOf(n.collider);
+      if (ci >= 0) colliders.splice(ci, 1);
+      n.label?.remove();
+      if (n.life) health?.unregister(n.life);
+    }
+    npcs = [];
+    invalidate(colliders);
+    const doors = destinations.filter((d) => d.kind === 'door');
+    for (let i = 0; i < count; i++) {
+      const def = DEFS[i % DEFS.length];
+      const look = def.look;
+      const model = buildModel({ skinColor: [0xf0c9a0, 0xd9a87a, 0xa8754a, 0x7a5030][i % 4], clothColor: look.cloth, pantsColor: look.pants });
+      decorate(model, look);
+      const scale = look.kid ? 0.72 : look.big ? 1.08 : 0.95 + (i % 3) * 0.03;
+      model.root.scale.setScalar(scale);
+      group.add(model.root);
+      const home = doors[(i * 5) % doors.length];
+      const start = destinations[(i * 7 + 3) % destinations.length];
+      const pos = start.chain[start.chain.length - 1].clone();
+      const collider = { x: pos.x, z: pos.z, r: 0.35 * scale + 0.05, npc: true, h: 1.8 * scale };
+      colliders.push(collider);
+      npcs.push({
+        def, model, object: model.root, scale, collider,
+        name: def.name + (i >= DEFS.length ? ` ${Math.floor(i / DEFS.length) + 1}` : ''),
+        pos, vel: new THREE.Vector3(), facing: Math.random() * 6, home, at: start,
+        state: 'idle', timer: 1 + Math.random() * 4, path: [], idx: 0,
+        speed: (look.kid ? 1.9 : look.slow ? 1.05 : 1.45) * (0.9 + Math.random() * 0.2),
+        running: false, phase: Math.random() * 10, stuck: 0, lastDist: 1e9,
+        nightOwl: i % 4 === 3, lineIdx: 0, label: null,
+        resist: (look.kid ? 0.8 : look.big ? 1.2 : 1) * (0.9 + Math.random() * 0.25), air: null, dead: false,
+      });
+      registerLife(npcs[npcs.length - 1]);
+    }
+  }
+  spawn(settings.count);
+
+  // ---------- rótulos e diálogo (DOM simples) ----------
+  const css = document.createElement('style');
+  css.textContent = `
+    .npc-label { position: fixed; transform: translate(-50%, -100%); pointer-events: none; font: 600 13px system-ui, sans-serif;
+      color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000; white-space: nowrap; z-index: 5; }
+    .npc-label small { display: block; text-align: center; font-weight: 500; opacity: .85; }
+    .npc-dialog { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); width: min(640px, 90vw);
+      background: rgba(20, 16, 12, .82); border: 2px solid #c9a86a; border-radius: 10px; padding: 14px 18px 12px;
+      color: #f3ead8; font: 16px/1.45 Georgia, serif; z-index: 6; box-shadow: 0 6px 24px rgba(0,0,0,.45); display: none; }
+    .npc-dialog b { color: #e8c37a; display: block; margin-bottom: 4px; font: 700 15px system-ui, sans-serif; }
+    .npc-dialog i { display: block; text-align: right; font: 12px system-ui, sans-serif; opacity: .7; margin-top: 6px; }
+    .npc-prompt { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 6; display: none;
+      background: rgba(20,16,12,.7); color: #f3ead8; padding: 6px 14px; border-radius: 16px; font: 14px system-ui, sans-serif; }
+    .npc-prompt kbd { background: #e8c37a; color: #221a10; border-radius: 4px; padding: 1px 7px; font-weight: 700; margin-right: 6px; }
+  `;
+  document.head.appendChild(css);
+  const dialogEl = document.createElement('div'); dialogEl.className = 'npc-dialog'; document.body.appendChild(dialogEl);
+  const promptEl = document.createElement('div'); promptEl.className = 'npc-prompt'; document.body.appendChild(promptEl);
+  const labels = document.createElement('div'); document.body.appendChild(labels);
+
+  let talking = null;     // NPC na conversa
+  const hooks = { onTalk: null }; // multiplayer: avisa o servidor (o aldeão fica parado conversando)
+  let lines = [];
+  let lineIdx = 0;
+  let nearest = null;
+  let world = { night: 0, wind: 0, werewolfDist: 1e9, destroyed: 0 };
+
+  function situational() {
+    if (world.werewolfDist < 45) return 'Você viu aquilo?! O lobisomem está por perto! Entre numa casa, rápido!';
+    if (world.destroyed > 0) return world.destroyed > 3 ? 'Metade do vilarejo foi pelos ares... Vamos ter que reconstruir tudo.' : 'O vento derrubou uma casa! Ainda bem que não tinha ninguém dentro.';
+    if (world.wind > 1.6) return 'Segure o chapéu! Esse vento está forte demais!';
+    if (world.night > 0.6) return 'Já é tarde... Não devia andar por aí a esta hora.';
+    return null;
+  }
+  function openDialog(npc) {
+    talking = npc;
+    hooks.onTalk?.(npc, true);
+    const s = situational();
+    // fala da situação primeiro, depois duas falas do personagem (variando a cada conversa)
+    const own = npc.def.lines;
+    lines = [];
+    if (s) lines.push(s);
+    for (let k = 0; k < 2; k++) lines.push(own[(npc.lineIdx + k) % own.length]);
+    npc.lineIdx = (npc.lineIdx + 1) % own.length;
+    lineIdx = 0;
+    showLine();
+  }
+  function showLine() {
+    dialogEl.innerHTML = '';
+    const b = document.createElement('b'); b.textContent = talking.name;
+    const p = document.createElement('div'); p.textContent = lines[lineIdx];
+    const i = document.createElement('i'); i.textContent = lineIdx < lines.length - 1 ? 'E — continuar' : 'E — encerrar';
+    dialogEl.append(b, p, i);
+    dialogEl.style.display = 'block';
+  }
+  function closeDialog() { if (talking) hooks.onTalk?.(talking, false); talking = null; dialogEl.style.display = 'none'; }
+
+  addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (e.code === 'Escape' && talking) { closeDialog(); return; }
+    if (e.code !== 'KeyE' || e.repeat) return;
+    if (talking) {
+      lineIdx++;
+      if (lineIdx >= lines.length) closeDialog(); else showLine();
+    } else if (nearest) openDialog(nearest);
+  });
+
+  // ---------- comportamento ----------
+  function goTo(n, dest, run = false) {
+    n.path = route(n.at, dest);
+    n.idx = 0;
+    n.target = dest;
+    n.state = 'walk';
+    n.running = run;
+    n.stuck = 0;
+    n.lastDist = 1e9;
+    if (n.hidden) show(n);
+  }
+  function hide(n) { n.hidden = true; n.object.visible = false; n.collider.x = 1e6; }
+  function show(n) { n.hidden = false; n.object.visible = true; }
+  function homeDest(n) { return n.home; }
+  function homeIntact(n) {
+    const h = village.houses[n.home.home];
+    return !h || h.health > 0.15;
+  }
+
+  function think(n) {
+    // escolhe o próximo destino
+    const r = Math.random();
+    let dest;
+    if (r < 0.25 && n.at !== n.home) dest = homeDest(n);
+    else {
+      const pool = destinations.filter((d) => d !== n.at && (d.kind !== 'door' || Math.random() < 0.3));
+      dest = pool[Math.floor(Math.random() * pool.length)];
+    }
+    goTo(n, dest);
+  }
+
+  function arrive(n) {
+    n.at = n.target;
+    n.state = 'idle';
+    n.running = false;
+    const d = n.at;
+    if (d.face !== undefined) n.faceTarget = Math.atan2(Math.cos(d.face), Math.sin(d.face));
+    else n.faceTarget = null;
+    if (d.kind === 'door' && d === n.home && homeIntact(n)) {
+      // entra em casa e fica um tempo
+      hide(n);
+      n.timer = 6 + Math.random() * 14;
+    } else {
+      n.timer = d.kind === 'stall' ? 5 + Math.random() * 8 : 2 + Math.random() * 6;
+    }
+  }
+
+  const tmp = new THREE.Vector3();
+  const camV = new THREE.Vector3();
+  const wv = new THREE.Vector3();
+
+  // Vento (m/s) num ponto: vento global + redemoinho do lobisomem. Devolve a força efetiva.
+  function windAt(p, out) {
+    const u = wind.uniforms;
+    const dir = u.uWindDir.value;
+    out.set(dir.x * wind.current * 6, 0, dir.y * wind.current * 6);
+    const gx = p.x - u.uGustPos.value.x, gz = p.z - u.uGustPos.value.z;
+    const d = Math.hypot(gx, gz);
+    const f = u.uGustStrength.value * (1 - THREE.MathUtils.smoothstep(d, 0, u.uGustRadius.value * 1.4));
+    if (f > 0 && d > 1e-3) {
+      const nx = gx / d, nz = gz / d;
+      out.x += (nx * 0.8 - nz * 0.9) * f * 6;
+      out.z += (nz * 0.8 + nx * 0.9) * f * 6;
+    }
+    return wind.current + f + wind.blastAt(p.x, p.z, out);
+  }
+
+  function launch(n, eff) {
+    if (talking === n) closeDialog();
+    n.state = 'air';
+    n.running = false;
+    n.air = {
+      vy: 3 + Math.random() * 3 + (eff - settings.windLift) * 2,
+      spin: new THREE.Vector3((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 5, (Math.random() - 0.5) * 8),
+    };
+    n.object.rotation.order = 'YXZ';
+  }
+
+  // No ar (arrastado e girando), caído no chão, ou levantando
+  function updateBlown(n, dt, eff) {
+    const o = n.object;
+    const ground = groundAt(n.pos.x, n.pos.z);
+    const t = performance.now() * 0.001 + n.phase;
+    if (n.state === 'air') {
+      const k = 1 - Math.exp(-1.3 * dt);
+      n.vel.x += (wv.x * settings.windForce * 1.2 - n.vel.x) * k;
+      n.vel.z += (wv.z * settings.windForce * 1.2 - n.vel.z) * k;
+      const h = n.pos.y - ground;
+      const excess = eff - settings.windLift * n.resist * 0.8;
+      n.air.vy += (excess > 0 ? excess * 11 * settings.windForce * (1 - Math.min(h / 22, 1)) : 0) * dt - 9.8 * dt;
+      n.air.vy += Math.sin(t * 3.1) * 4 * dt; // turbulência
+      n.pos.x += n.vel.x * dt;
+      n.pos.z += n.vel.z * dt;
+      n.pos.y += n.air.vy * dt;
+      n.pos.x = THREE.MathUtils.clamp(n.pos.x, -WORLD_HALF, WORLD_HALF);
+      n.pos.z = THREE.MathUtils.clamp(n.pos.z, -WORLD_HALF, WORLD_HALF);
+      // perto do chão ainda bate nas casas
+      if (h < 4.5) for (const c of nearby(colliders, n.pos.x, n.pos.z, 1.5)) if (!c.npc && n.pos.y < topOf(c) && pushOut(n.pos, 0.3, c)) n.vel.multiplyScalar(0.6);
+      o.rotation.x += n.air.spin.x * dt;
+      o.rotation.z += n.air.spin.z * dt;
+      n.facing += n.air.spin.y * dt;
+      const ng = groundAt(n.pos.x, n.pos.z);
+      if (n.pos.y <= ng && n.air.vy < 0) {
+        n.pos.y = ng;
+        n.state = 'down';
+        n.timer = 2.5 + Math.random() * 2.5;
+        n.vel.set(0, 0, 0);
+      }
+    } else if (n.state === 'down') {
+      // deitado; se o vento continuar fortíssimo, sai rolando de novo
+      n.pos.y = ground;
+      const kk = 1 - Math.exp(-8 * dt);
+      o.rotation.x += (-Math.PI / 2 - o.rotation.x) * kk;
+      o.rotation.z += (0 - o.rotation.z) * kk;
+      n.timer -= dt;
+      if (!n.dead && settings.windFly && eff > settings.windLift * n.resist * 1.15 && n.timer < 1.5) launch(n, eff);
+      else if (n.timer <= 0 && !n.dead) { n.state = 'getup'; n.timer = 0.9; }
+    } else if (n.state === 'getup') {
+      n.pos.y = ground;
+      const kk = 1 - Math.exp(-5 * dt);
+      o.rotation.x += (0 - o.rotation.x) * kk;
+      o.rotation.z += (0 - o.rotation.z) * kk;
+      n.timer -= dt;
+      if (n.timer <= 0) {
+        o.rotation.x = 0; o.rotation.z = 0;
+        n.state = 'idle'; n.timer = 0.5;
+        // reaparece numa posição de onde consegue voltar pelos caminhos
+        n.at = null;
+        let bestD = 1e9;
+        for (const d of destinations) {
+          const p = d.chain[d.chain.length - 1];
+          const dd = Math.hypot(p.x - n.pos.x, p.z - n.pos.z);
+          if (dd < bestD) { bestD = dd; n.at = d; }
+        }
+        if (bestD > 3) { // longe do vilarejo: volta andando em linha reta até o destino mais próximo
+          const end = n.at.chain[n.at.chain.length - 1];
+          n.path = [end.clone()];
+          n.idx = 0; n.target = n.at; n.state = 'walk'; n.running = false; n.stuck = 0; n.lastDist = 1e9;
+          n.at = null;
+        }
+      }
+    }
+    // colisor do jogador só quando perto do chão
+    const low = n.pos.y - ground < 1.5;
+    n.collider.x = low ? n.pos.x : 1e6; n.collider.z = n.pos.z;
+    render(n, dt);
+  }
+  // ---------- desenho (a partir do estado: pos, facing, vel, state, running, bracing) ----------
+  function render(n, dt) {
+    const o = n.object, m = n.model;
+    o.position.copy(n.pos);
+    o.rotation.y = n.facing;
+    if (n.state === 'air' || n.state === 'down' || n.state === 'getup') {
+      const t = performance.now() * 0.001 + n.phase;
+      if (n.state === 'air') {
+        // braços e pernas se debatendo
+        m.armL.rotation.x = -2.6 + Math.sin(t * 13) * 0.6; m.armR.rotation.x = -2.6 + Math.cos(t * 12) * 0.6;
+        m.armL.rotation.z = -0.6; m.armR.rotation.z = 0.6;
+        m.legL.rotation.x = Math.sin(t * 11) * 0.8; m.legR.rotation.x = -Math.sin(t * 11) * 0.8;
+      } else if (n.state === 'down') {
+        const kk = Math.exp(-6 * dt);
+        m.armL.rotation.x *= kk; m.armR.rotation.x *= kk; m.legL.rotation.x *= kk; m.legR.rotation.x *= kk;
+      }
+      return;
+    }
+    const hs = Math.hypot(n.vel.x, n.vel.z), bracing = n.bracing;
+    // animação de caminhada (mesma ideia do jogador)
+    n.phase += dt * (3 + hs * 2.2);
+    const sw = Math.sin(n.phase) * Math.min(hs / 1.2, 1) * (n.running ? 0.8 : 0.45);
+    m.legL.rotation.x = sw; m.legR.rotation.x = -sw;
+    m.armL.rotation.x = -sw * 0.8; m.armR.rotation.x = sw * 0.8;
+    m.armL.rotation.z = -0.08; m.armR.rotation.z = 0.08;
+    m.torso.position.y = 0.82 + Math.abs(Math.cos(n.phase)) * 0.05 * Math.min(hs / 1.5, 1) + Math.sin(n.phase * 0.3) * 0.006;
+    m.torso.rotation.x = n.running ? 0.15 : 0;
+    // conversando: gesticula com um braço e mexe a cabeça
+    if (talking === n) {
+      const t = performance.now() * 0.001;
+      m.armR.rotation.x = -0.6 + Math.sin(t * 3.1) * 0.35;
+      m.armR.rotation.z = 0.3;
+      m.head.rotation.z = Math.sin(t * 2.3) * 0.08;
+    } else m.head.rotation.z *= 0.9;
+    // vento forte: segura o chapéu/cabeça e se inclina contra o vento
+    if (bracing && talking !== n) {
+      m.armL.rotation.x = -2.7 + Math.sin(n.phase * 2) * 0.1; m.armR.rotation.x = -2.7;
+      m.armL.rotation.z = 0.35; m.armR.rotation.z = -0.35;
+      m.torso.rotation.x = 0.3;
+    }
+  }
+
+  function update(dt, { playerPos, werewolfPos, dayState, windStrength, destroyed, camera }) {
+    if (npcs.length !== Math.max(0, Math.round(settings.count))) { closeDialog(); spawn(Math.max(0, Math.round(settings.count))); }
+    world.night = dayState ? dayState.night : 0;
+    world.wind = windStrength || 0;
+    world.destroyed = destroyed || 0;
+
+    nearest = null;
+    let best = settings.talkDistance;
+    const wolfNear = (p) => werewolfPos && settings.flee && Math.hypot(werewolfPos.x - p.x, werewolfPos.z - p.z) < settings.fleeDistance;
+    world.werewolfDist = 1e9;
+
+    for (const n of npcs) {
+      if (n.dead) {
+        // morto: o corpo cai e fica no chão (ou já virou poeira)
+        if (n.object.visible && (n.state === 'air' || n.state === 'down')) updateBlown(n, dt, 0);
+        n.collider.x = 1e6;
+        continue;
+      }
+      const sleepy = settings.sleepAtNight && world.night > 0.6 && !n.nightOwl;
+      if (werewolfPos) world.werewolfDist = Math.min(world.werewolfDist, Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z));
+      const eff = windAt(n.pos, wv);
+      const bracing = !n.hidden && eff > settings.windReact * n.resist;
+      const danger = wolfNear(n.pos) || bracing;
+
+      if (n.hidden && !homeIntact(n)) {
+        // a casa foi destruída: sai para fora
+        show(n);
+        n.pos.copy(n.home.chain[2]);
+        n.state = 'idle'; n.timer = 0.3;
+      }
+      if (n.state === 'air' || n.state === 'down' || n.state === 'getup') { updateBlown(n, dt, eff); continue; }
+      if (!n.hidden && settings.windFly && eff > settings.windLift * n.resist) { launch(n, eff); updateBlown(n, dt, eff); continue; }
+
+      if (n.hidden) {
+        // dentro de casa: sai quando o tempo acaba (e não tem perigo nem é noite)
+        n.timer -= dt;
+        const wolfAtHome = wolfNear(n.home.chain[2]) || (werewolfPos && Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z) < settings.fleeDistance + 10);
+        const stormy = wind.current > settings.windReact;
+        if (n.timer <= 0 && !sleepy && !wolfAtHome && !stormy) think(n);
+        continue;
+      }
+
+      // perigo: corre para casa
+      if (danger && !(n.state === 'walk' && n.target === n.home && n.running)) goTo(n, n.home, true);
+      else if (sleepy && n.state !== 'walk' && n.at !== n.home) goTo(n, n.home);
+      else if (sleepy && n.state === 'walk' && n.target !== n.home) goTo(n, n.home);
+
+      // playerPos pode ser uma função (servidor: jogador mais perto deste aldeão)
+      const pp = typeof playerPos === 'function' ? playerPos(n.pos) : playerPos;
+      const dPlayer = pp ? Math.hypot(pp.x - n.pos.x, pp.z - n.pos.z) : 1e9;
+      const engaged = talking === n || n.netTalk || (dPlayer < 1.9 && !n.running);
+
+      let moving = false;
+      if (n.state === 'walk' && !engaged) {
+        const tgt = n.path[n.idx];
+        tmp.set(tgt.x - n.pos.x, 0, tgt.z - n.pos.z);
+        const dist = tmp.length();
+        const last = n.idx === n.path.length - 1;
+        if (dist < (last ? 0.25 : 0.6)) {
+          n.idx++;
+          n.lastDist = 1e9;
+          n.stuck = 0;
+          if (n.idx >= n.path.length) arrive(n);
+        } else {
+          // preso (ex.: outro NPC no caminho): pula para o próximo ponto
+          if (dist > n.lastDist - 0.02 * dt * 60) n.stuck += dt; else n.stuck = Math.max(0, n.stuck - dt);
+          n.lastDist = Math.min(n.lastDist, dist);
+          if (n.stuck > 2.5) { n.idx = Math.min(n.idx + 1, n.path.length - 1); n.stuck = 0; n.lastDist = 1e9; }
+          const sp = n.speed * settings.speed * (n.running ? 2.6 : 1);
+          tmp.multiplyScalar(Math.min(sp, dist / dt) / dist);
+          moving = true;
+        }
+      } else if (n.state === 'idle' && !engaged) {
+        n.timer -= dt;
+        if (n.timer <= 0) think(n);
+      }
+      // velocidade suave
+      const k = 1 - Math.exp(-8 * dt);
+      if (moving) n.vel.lerp(tmp, k); else n.vel.multiplyScalar(1 - k);
+
+      // separação entre aldeões e do jogador
+      for (const o of npcs) {
+        if (o === n || o.hidden || o.dead || o.state === 'air' || o.state === 'down') continue;
+        const dx = n.pos.x - o.pos.x, dz = n.pos.z - o.pos.z, d = Math.hypot(dx, dz);
+        if (d > 0.001 && d < 0.9) { n.vel.x += (dx / d) * (0.9 - d) * 3; n.vel.z += (dz / d) * (0.9 - d) * 3; }
+      }
+      n.pos.addScaledVector(n.vel, dt);
+      // colisão com o cenário (ignora os próprios aldeões; desvio entre eles é a separação acima)
+      for (const c of nearby(colliders, n.pos.x, n.pos.z, 1.5)) if (!c.npc && !c.low) pushOut(n.pos, 0.3 * n.scale, c);
+      n.pos.y = terrainHeight(n.pos.x, n.pos.z);
+      n.collider.x = n.pos.x; n.collider.z = n.pos.z;
+
+      // direção do corpo: andando olha para onde vai; conversando olha para o jogador
+      let want = null;
+      const hs = Math.hypot(n.vel.x, n.vel.z);
+      if (engaged && pp) want = Math.atan2(pp.x - n.pos.x, pp.z - n.pos.z);
+      else if (hs > 0.2) want = Math.atan2(n.vel.x, n.vel.z);
+      else if (n.faceTarget != null) want = n.faceTarget;
+      if (want != null) n.facing += angDiff(n.facing, want) * (1 - Math.exp(-6 * dt));
+      n.bracing = bracing;
+      render(n, dt);
+
+      if (dPlayer < best && !n.running) { best = dPlayer; nearest = n; }
+    }
+
+    if (typeof playerPos !== 'function') interactUI(playerPos, camera);
+  }
+
+  // ---------- rede (multiplayer: o servidor simula, o navegador só desenha) ----------
+  const STATES = ['idle', 'walk', 'air', 'down', 'getup'];
+  const q = (v) => Math.round(v * 100) / 100;
+  const N = 9;
+  // por aldeão: x y z virada giroX giroZ vx vz código (estado + 8 correndo + 16 vento + 32 em casa)
+  function netState() {
+    const out = [];
+    for (const n of npcs) {
+      const o = n.object.rotation;
+      out.push(q(n.pos.x), q(n.pos.y), q(n.pos.z), q(n.facing), q(o.x), q(o.z), q(n.vel.x), q(n.vel.z),
+        Math.max(0, STATES.indexOf(n.state)) + (n.running ? 8 : 0) + (n.bracing ? 16 : 0) + (n.hidden ? 32 : 0));
+    }
+    return out;
+  }
+  function applyNet(A, B, k, dt) {
+    if (!B || B.length !== npcs.length * N) return;
+    if (!A || A.length !== B.length) { A = B; k = 1; }
+    const ang = (a, b) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
+    npcs.forEach((n, i) => {
+      const o = i * N, L = (j) => A[o + j] + (B[o + j] - A[o + j]) * k, c = B[o + 8];
+      n.pos.set(L(0), L(1), L(2));
+      n.facing = ang(A[o + 3], B[o + 3]);
+      n.object.rotation.order = 'YXZ';
+      n.object.rotation.x = ang(A[o + 4], B[o + 4]); n.object.rotation.z = ang(A[o + 5], B[o + 5]);
+      n.vel.set(B[o + 6], 0, B[o + 7]);
+      const was = n.state;
+      n.state = STATES[c & 7] || 'idle';
+      if (n.state === 'air' && was !== 'air' && talking === n) closeDialog();
+      n.running = !!(c & 8); n.bracing = !!(c & 16);
+      const hidden = !!(c & 32);
+      if (!n.dead) { n.hidden = hidden; n.object.visible = !hidden; }
+      const low = n.pos.y - groundAt(n.pos.x, n.pos.z) < 1.5;
+      n.collider.x = !n.hidden && !n.dead && low ? n.pos.x : 1e6; n.collider.z = n.pos.z;
+      render(n, dt);
+    });
+  }
+
+  // parte só do navegador: aviso "E falar", diálogo e nomes (no multiplayer roda sem a simulação)
+  function interactUI(playerPos, camera) {
+    if (talking && (talking.hidden || talking.dead || Math.hypot(playerPos.x - talking.pos.x, playerPos.z - talking.pos.z) > settings.talkDistance + 1.5)) closeDialog();
+    promptEl.style.display = !talking && nearest ? 'block' : 'none';
+    if (!talking && nearest) promptEl.innerHTML = `<kbd>E</kbd>Falar com ${nearest.name}`;
+    // nomes flutuando sobre os aldeões próximos
+    updateLabels(camera, playerPos);
+  }
+
+  // multiplayer (navegador): a simulação está no servidor; aqui só a conversa e os nomes
+  function interact(dt, { playerPos, werewolfPos, dayState, windStrength, destroyed, camera }) {
+    if (npcs.length !== Math.max(0, Math.round(settings.count))) { closeDialog(); spawn(Math.max(0, Math.round(settings.count))); }
+    world.night = dayState ? dayState.night : 0;
+    world.wind = windStrength || 0;
+    world.destroyed = destroyed || 0;
+    world.werewolfDist = 1e9;
+    nearest = null;
+    let best = settings.talkDistance;
+    for (const n of npcs) {
+      if (n.hidden || n.dead) continue;
+      if (werewolfPos) world.werewolfDist = Math.min(world.werewolfDist, Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z));
+      const d = Math.hypot(playerPos.x - n.pos.x, playerPos.z - n.pos.z);
+      if (d < best) { best = d; nearest = n; }
+    }
+    interactUI(playerPos, camera);
+  }
+
+  function updateLabels(camera, playerPos) {
+    for (const n of npcs) {
+      const d = Math.hypot(playerPos.x - n.pos.x, playerPos.z - n.pos.z);
+      const vis = settings.showNames && camera && !n.hidden && !n.dead && d < 14 && n !== talking;
+      if (!vis) { if (n.label) n.label.style.display = 'none'; continue; }
+      if (!n.label) {
+        n.label = document.createElement('div');
+        n.label.className = 'npc-label';
+        labels.appendChild(n.label);
+      }
+      camV.copy(n.pos); camV.y += 2.05 * n.scale;
+      camV.project(camera);
+      if (camV.z > 1) { n.label.style.display = 'none'; continue; }
+      n.label.style.display = 'block';
+      n.label.textContent = n.name;
+      n.label.style.left = `${(camV.x * 0.5 + 0.5) * innerWidth}px`;
+      n.label.style.top = `${(-camV.y * 0.5 + 0.5) * innerHeight}px`;
+      n.label.style.opacity = String(Math.min(1, (14 - d) / 4));
+    }
+    // remove rótulos de NPCs que não existem mais
+    for (const el of [...labels.children]) if (!npcs.some((n) => n.label === el)) el.remove();
+  }
+
+  return {
+    settings,
+    get list() { return npcs; },
+    update,
+    get talking() { return talking; },
+    interact, netState, applyNet, hooks,
+    // multiplayer (servidor): alguém está conversando com o aldeão i (ele fica parado)
+    setNetTalk(i, on) { if (npcs[i]) npcs[i].netTalk = on; },
+    respawn() { closeDialog(); spawn(Math.max(0, Math.round(settings.count))); },
+    attachHealth(h) { health = h; for (const n of npcs) registerLife(n); },
+    // Explosões/poderes: arremessa quem estiver no raio (para longe do centro, ou na direção dada)
+    // Devolve as posições (Vector3 vivos) de quem foi atingido, para os efeitos de fogo seguirem.
+    blast(center, radius, force, { dir = null, coneCos = -2, minR = 0, sphere = false, vTol = Infinity } = {}) {
+      const hits = [];
+      for (const n of npcs) {
+        if (n.hidden) continue;
+        const dx = n.pos.x - center.x, dz = n.pos.z - center.z, dy = n.pos.y + 0.9 - (center.y ?? n.pos.y + 0.9);
+        if (Math.abs(dy) > vTol) continue;
+        const d = sphere ? Math.hypot(dx, dy, dz) : Math.hypot(dx, dz);
+        if (d > radius || d < minR) continue;
+        const nx = d > 0.01 ? dx / d : 1, nz = d > 0.01 ? dz / d : 0;
+        if (dir && coneCos > -1.5 && d > 1 && nx * dir.x + nz * dir.z < coneCos) continue;
+        const f = 1 - (d / radius) * 0.6;
+        launch(n, settings.windLift + 1);
+        const ox = dir ? dir.x * 0.6 + nx * 0.4 : nx, oz = dir ? dir.z * 0.6 + nz * 0.4 : nz;
+        n.vel.set(ox * force * f, 0, oz * force * f);
+        n.air.vy = 4 + force * 0.45 * f;
+        hits.push(n.pos);
+      }
+      return hits;
+    },
+  };
+}

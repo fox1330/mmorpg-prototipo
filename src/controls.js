@@ -1,0 +1,133 @@
+import * as THREE from 'three';
+import { terrainHeight } from './terrain.js';
+
+// Teclado: usa e.code para funcionar em qualquer layout (ABNT, US...).
+export class Keyboard {
+  constructor() {
+    this.down = new Set();
+    this.jumpPressed = false;
+    this.flyPressed = false;
+    addEventListener('keydown', (e) => {
+      // Não mover o personagem enquanto digita no painel dev
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.code === 'KeyF' && !e.repeat) this.flyPressed = true;
+      if (e.code === 'Space') { if (!e.repeat) this.jumpPressed = true; e.preventDefault(); }
+      this.down.add(e.code);
+    });
+    addEventListener('keyup', (e) => this.down.delete(e.code));
+    // Evita tecla "presa" ao trocar de janela
+    addEventListener('blur', () => this.down.clear());
+    document.addEventListener('visibilitychange', () => this.down.clear());
+  }
+  has(...codes) { return codes.some((c) => this.down.has(c)); }
+  read() {
+    const input = {
+      forward: (this.has('KeyW', 'ArrowUp') ? 1 : 0) - (this.has('KeyS', 'ArrowDown') ? 1 : 0),
+      right: (this.has('KeyD', 'ArrowRight') ? 1 : 0) - (this.has('KeyA', 'ArrowLeft') ? 1 : 0),
+      run: this.has('ShiftLeft', 'ShiftRight'),
+      jump: this.jumpPressed,
+      flyToggle: this.flyPressed,
+      up: this.has('Space') ? 1 : 0,
+      down: this.has('KeyC', 'ControlLeft', 'ControlRight') ? 1 : 0,
+    };
+    this.jumpPressed = false;
+    this.flyPressed = false;
+    return input;
+  }
+}
+
+// Câmera em terceira pessoa orbitando o jogador.
+// Clique na tela para travar o mouse (Esc libera). Sem trava, arraste com o botão.
+export class ThirdPersonCamera {
+  constructor(camera, dom) {
+    this.camera = camera;
+    this.yaw = Math.PI;      // começa atrás do jogador (que olha para +Z)
+    this.pitch = 0.35;
+    this.distance = 7;
+    this.targetDistance = 7;
+    this.target = new THREE.Vector3();
+    this.initialized = false;
+    this.dragging = false;
+    // Alvo travado (combate): { pos: Vector3 vivo, height } ou null. Com alvo, a câmera fica
+    // atrás do jogador olhando para o alvo, deslocada para o lado (ombro) para o alvo aparecer.
+    this.lock = null;
+    this.lockSettings = { shoulder: 1.4, pitch: 0.2, focus: 0.75, turn: 7, distance: 6, mouse: 0.35 };
+    this._shoulder = 0;  // deslocamento atual (suave ao entrar/sair)
+    this._lookAt = new THREE.Vector3();
+
+    const sens = 0.0025;
+    dom.addEventListener('click', () => {
+      if (document.pointerLockElement !== dom) {
+        // Em alguns ambientes (iframes) a trava falha; o arrastar com o mouse continua funcionando
+        try { dom.requestPointerLock?.()?.catch?.(() => {}); } catch {}
+      }
+    });
+    dom.addEventListener('mousedown', () => { this.dragging = true; });
+    addEventListener('mouseup', () => { this.dragging = false; });
+    addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement === dom || this.dragging) {
+        // travado no alvo: o mouse só ajusta um pouco (a câmera segue o alvo)
+        const k = this.lock ? this.lockSettings.mouse : 1;
+        this.yaw -= e.movementX * sens * k;
+        this.pitch += e.movementY * sens * k;
+        this.pitch = THREE.MathUtils.clamp(this.pitch, -0.35, 1.35);
+      }
+    });
+    dom.addEventListener('wheel', (e) => {
+      this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + Math.sign(e.deltaY) * 0.8, 2.5, 16);
+      e.preventDefault();
+    }, { passive: false });
+  }
+
+  update(dt, playerPos) {
+    const desired = new THREE.Vector3(playerPos.x, playerPos.y + 1.55, playerPos.z);
+    if (!this.initialized) { this.target.copy(desired); this.initialized = true; this._lookSm = null; }
+    // Segue rápido na horizontal, um pouco mais suave na vertical (suaviza pulos)
+    const kh = 1 - Math.exp(-20 * dt);
+    const kv = 1 - Math.exp(-8 * dt);
+    this.target.x += (desired.x - this.target.x) * kh;
+    this.target.z += (desired.z - this.target.z) * kh;
+    this.target.y += (desired.y - this.target.y) * kv;
+
+    const L = this.lockSettings;
+    let wantDist = this.targetDistance;
+    if (this.lock) {
+      // gira para ficar atrás do jogador, de frente para o alvo
+      const dx = this.lock.pos.x - playerPos.x, dz = this.lock.pos.z - playerPos.z;
+      if (Math.hypot(dx, dz) > 0.3) {
+        const want = Math.atan2(-dx, -dz);
+        const diff = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw));
+        this.yaw += diff * (1 - Math.exp(-L.turn * dt));
+      }
+      this.pitch += (L.pitch - this.pitch) * (1 - Math.exp(-3 * dt));
+      wantDist = Math.max(this.targetDistance, L.distance);
+    }
+    this.distance += (wantDist - this.distance) * (1 - Math.exp(-10 * dt));
+    this._shoulder += ((this.lock ? L.shoulder : 0) - this._shoulder) * (1 - Math.exp(-6 * dt));
+
+    const cp = Math.cos(this.pitch);
+    const pos = this.camera.position;
+    // direita da câmera (o jogador fica à esquerda da tela, o alvo à direita)
+    const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
+    const sx = rx * this._shoulder, sz = rz * this._shoulder;
+    pos.set(
+      this.target.x + Math.sin(this.yaw) * cp * this.distance + sx,
+      this.target.y + Math.sin(this.pitch) * this.distance,
+      this.target.z + Math.cos(this.yaw) * cp * this.distance + sz,
+    );
+    // Não deixa a câmera entrar no chão
+    const minY = terrainHeight(pos.x, pos.z) + 0.4;
+    if (pos.y < minY) pos.y = minY;
+    // olha um pouco na direção do alvo (o alvo fica bem enquadrado)
+    const look = this._lookAt.set(this.target.x + sx, this.target.y, this.target.z + sz);
+    if (this.lock) {
+      const ty = this.lock.pos.y + (this.lock.height || 1.6) * 0.6;
+      look.x += (this.lock.pos.x - look.x) * L.focus;
+      look.z += (this.lock.pos.z - look.z) * L.focus;
+      look.y += (ty - look.y) * L.focus * 0.6;
+    }
+    this._lookSm = this._lookSm || look.clone();
+    this._lookSm.lerp(look, 1 - Math.exp(-14 * dt));
+    this.camera.lookAt(this._lookSm);
+  }
+}

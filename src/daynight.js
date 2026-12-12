@@ -1,0 +1,131 @@
+import * as THREE from 'three';
+import { env } from './env.js';
+
+// ---------------------------------------------------------------------------
+// Ciclo de dia e noite.
+// Calcula a posição do sol/lua pela hora e ajusta: luz direcional (sol de dia,
+// lua de noite), luz ambiente, cores do céu, neblina, estrelas, tinta das
+// superfícies com shader próprio e as cores das nuvens.
+// ---------------------------------------------------------------------------
+
+const C = (hex) => new THREE.Color(hex);
+const PAL = {
+  dayZenith: C(0x2f6fd0), dayHorizon: C(0xa8cdf0),
+  sunsetZenith: C(0x3d5290), sunsetHorizon: C(0xf0a070),
+  nightZenith: C(0x02040c), nightHorizon: C(0x0c1428),
+  sunDay: C(0xfff1d6), sunLow: C(0xff9a50),
+  moon: C(0x9fb4ff),
+  hemiDay: C(0xbfd9ff), hemiNight: C(0x2a3a66),
+  groundDay: C(0x4a6b2a), groundNight: C(0x0d1408),
+};
+
+const smooth = THREE.MathUtils.smoothstep;
+
+export function createDayNight({ sunLight, hemiLight, scene, sky }) {
+  const settings = {
+    time: 10,          // hora do dia (0–24)
+    dayMinutes: 12,    // duração de um dia inteiro em minutos reais
+    paused: false,
+    sunHeight: 62,     // altura máxima do sol ao meio-dia (graus)
+    direction: 25,     // direção do nascente/poente (graus)
+    sunIntensity: 2.6,
+    moonIntensity: 0.4,
+    stars: 1.0,
+  };
+
+  const state = {
+    sunDir: new THREE.Vector3(0, 1, 0),
+    moonDir: new THREE.Vector3(0, -1, 0),
+    lightDir: new THREE.Vector3(0, 1, 0), // direção da luz que projeta sombra (sol ou lua)
+    day: 1, night: 0, sunset: 0,
+    zenith: new THREE.Color(), horizon: new THREE.Color(),
+    sunColor: new THREE.Color(), lightColor: new THREE.Color(), lightIntensity: 1,
+    cloudLit: new THREE.Color(), cloudAmbient: new THREE.Color(),
+  };
+
+  const tmp = new THREE.Color();
+
+  function compute() {
+    const t = settings.time;
+    // 6h nasce, 12h no alto, 18h se põe, 0h meia-noite (sol no ponto mais baixo)
+    const th = ((t - 6) / 24) * Math.PI * 2;
+    const maxEl = THREE.MathUtils.degToRad(settings.sunHeight);
+    const az = THREE.MathUtils.degToRad(settings.direction);
+    const x = Math.cos(th), y = Math.sin(th) * Math.sin(maxEl), z = Math.sin(th) * Math.cos(maxEl);
+    // gira pela direção configurada
+    state.sunDir.set(x * Math.cos(az) + z * Math.sin(az), y, -x * Math.sin(az) + z * Math.cos(az)).normalize();
+    state.moonDir.copy(state.sunDir).negate();
+
+    const sy = state.sunDir.y;
+    const day = smooth(sy, -0.08, 0.2);
+    const twilight = smooth(sy, -0.28, 0.0);
+    const sunset = (1 - smooth(sy, 0.0, 0.3)) * smooth(sy, -0.22, 0.0);
+    state.day = day; state.sunset = sunset; state.night = 1 - twilight;
+
+    // Céu
+    state.zenith.copy(PAL.nightZenith).lerp(PAL.dayZenith, day).lerp(PAL.sunsetZenith, sunset * 0.45);
+    state.horizon.copy(PAL.nightHorizon).lerp(PAL.dayHorizon, day).lerp(PAL.sunsetHorizon, sunset * 0.85);
+    // um pouco de azul do crepúsculo antes de escurecer de vez
+    state.zenith.lerp(PAL.sunsetZenith, (twilight - day) * 0.4);
+
+    // Sol x lua
+    state.sunColor.copy(PAL.sunLow).lerp(PAL.sunDay, smooth(sy, 0.02, 0.35));
+    const sunI = settings.sunIntensity * smooth(sy, -0.04, 0.12);
+    const moonI = settings.moonIntensity * smooth(state.moonDir.y, 0.0, 0.2);
+    if (sunI >= moonI) {
+      state.lightDir.copy(state.sunDir);
+      state.lightColor.copy(state.sunColor);
+      state.lightIntensity = sunI;
+    } else {
+      state.lightDir.copy(state.moonDir);
+      state.lightColor.copy(PAL.moon);
+      state.lightIntensity = moonI;
+    }
+    // a sombra precisa de uma luz acima do horizonte
+    if (state.lightDir.y < 0.05) state.lightDir.y = 0.05;
+    state.lightDir.normalize();
+
+    // Nuvens
+    state.cloudLit.copy(PAL.moon).multiplyScalar(0.22).lerp(state.sunColor, day).multiplyScalar(0.25 + 0.95 * day);
+    state.cloudLit.lerp(tmp.copy(PAL.sunLow).multiplyScalar(1.2), sunset * 0.6);
+    state.cloudAmbient.copy(state.zenith).multiplyScalar(0.7).add(tmp.copy(state.horizon).multiplyScalar(0.35));
+  }
+
+  function apply() {
+    sunLight.color.copy(state.lightColor);
+    sunLight.intensity = state.lightIntensity;
+
+    hemiLight.color.copy(PAL.hemiNight).lerp(PAL.hemiDay, state.day).lerp(PAL.sunsetHorizon, state.sunset * 0.3);
+    hemiLight.groundColor.copy(PAL.groundNight).lerp(PAL.groundDay, state.day);
+    hemiLight.intensity = 0.35 + 0.65 * state.day;
+
+    if (scene.fog) scene.fog.color.copy(state.horizon).multiplyScalar(0.95);
+
+    // superfícies com shader próprio (grama, folhas)
+    const tint = env.uniforms.uLightTint.value;
+    tint.setRGB(0.11, 0.14, 0.26).lerp(tmp.setRGB(1, 1, 1), state.day);
+    tint.multiply(tmp.setRGB(1, 1, 1).lerp(tmp.clone().setRGB(1.05, 0.8, 0.62), state.sunset));
+
+    sky.setState({
+      sunDir: state.sunDir, moonDir: state.moonDir,
+      zenith: state.zenith, horizon: state.horizon,
+      sunColor: state.sunColor,
+      sunVisible: smooth(state.sunDir.y, -0.06, 0.02),
+      moonVisible: smooth(state.moonDir.y, -0.04, 0.05),
+      night: state.night * settings.stars,
+      sunset: state.sunset,
+    });
+  }
+
+  function update(dt) {
+    if (!settings.paused) {
+      settings.time += (dt * 24) / Math.max(settings.dayMinutes * 60, 1);
+      if (settings.time >= 24) settings.time -= 24;
+    }
+    compute();
+    apply();
+  }
+
+  compute();
+  return { settings, state, update };
+}

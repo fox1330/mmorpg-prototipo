@@ -1,0 +1,244 @@
+import { fakeScene } from './headless.js';
+import { Player } from '../src/player.js';
+import { createHealth } from '../src/health.js';
+import { createCombatCore } from '../src/combat/core.js';
+import { createDummy } from '../src/combat/dummy.js';
+import { WEAPONS } from '../src/combat/weapons.js';
+import { spawnPoint, buildWorldLayout } from '../src/world/layout.js';
+import { wind } from '../src/wind.js';
+import { createRoomGlobals, useRoomGlobals } from './room-globals.js';
+import { createWorldSim } from './world-sim.js';
+import { createPowerSim } from './power-sim.js';
+import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
+import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
+
+// ---------------------------------------------------------------------------
+// Simulação de UMA sala no servidor (a verdade do jogo no multiplayer).
+// Roda com os mesmos módulos do navegador: Player (corpo), health (vida), combat/core (golpes),
+// combat/dummy (boneco + IA), world-sim (lobisomem, animais, aldeões, casas, vento) e
+// power-sim (poderes). O navegador só prevê o próprio corpo e desenha.
+//
+//   const sim = new RoomSim({ emit })
+//   sim.addPlayer(id, name) / removePlayer(id)
+//   sim.input(id, msg) / sim.command(id, msg)   (comandos: golpes, esquiva, arma, mira, poder, conversa)
+//   sim.tick(dt)  → avança tudo
+//   sim.snapshot() → estado de todos para mandar aos navegadores
+// emit(evento): eventos que vão para todos (acertos, mortes, renascer...)
+// ---------------------------------------------------------------------------
+// mesmas listas do navegador (src/main.js): o que é de cada um não vai para a sala
+const WIND_KEYS = ['strength', 'direction', 'wander', 'wanderAngle', 'wanderTime', 'gustiness', 'eventGain', 'eventMax', 'eventDecay', 'linger', 'waveRecover', 'waveBounce', 'waveDrag', 'waveSpread'];
+const PERSONAL = ['element', 'hud', 'crosshair'];
+const DESTRUCTION_KEYS = (o) => Object.keys(o).filter((k) => k !== 'destroyed' && k !== 'debris');
+
+export class RoomSim {
+  constructor({ emit }) {
+    this.emit = emit;
+    // cada sala tem o seu mundo (casas quebram só nela), o seu vento e as suas armas
+    this.layout = buildWorldLayout();
+    this.colliders = this.layout.colliders;
+    this.globals = createRoomGlobals(); // vento e tabela de armas desta sala
+    useRoomGlobals(this.globals);
+    this.health = createHealth();
+    this.core = createCombatCore({ health: this.health, authority: true });
+    this.players = new Map();
+    this.time = 0;
+    this.spawnIdx = 0;
+    // tempo do dia e vento (o navegador desenha a partir destes valores)
+    this.day = { time: 10, dayMinutes: 12, paused: false };
+
+    // boneco de treino: luta contra o jogador vivo mais perto
+    this.dummy = createDummy({
+      scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core,
+      position: { x: 3, z: 7 }, enemy: () => this.nearestPlayerFighter(this.dummy.character.position),
+    });
+    this.dummy.life.netId = 'dummy';
+    this.dummy.fighter.netId = 'dummy';
+
+    // mundo vivo e poderes
+    const plist = () => [...this.players.values()];
+    this.world = createWorldSim({ colliders: this.colliders, village: this.layout.village, health: this.health, emit: (e) => this.emit(e), players: plist });
+    this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e) });
+
+    // configurações que o servidor usa de verdade; o resto só é guardado e repassado
+    this.sync = createSettingsSync();
+    this.sync.register('combat', this.core.settings);
+    this.sync.register('health', this.health.settings);
+    this.sync.register('dummy', this.dummy.settings);
+    this.sync.register('weapons', WEAPONS);
+    this.sync.register('day', this.day);
+    this.sync.register('wind', wind, WIND_KEYS);
+    for (const [n, o] of Object.entries(this.world.settings)) this.sync.register(n, o, n === 'destruction' ? DESTRUCTION_KEYS(o) : undefined);
+    this.sync.register('powers', this.powers.settings, Object.keys(this.powers.settings).filter((k) => !PERSONAL.includes(k)));
+    for (const p of this.powers.list) this.sync.register('pw.' + p.id, p.settings);
+    this.store = createSettingsStore();
+    this.store.merge(this.sync.snapshot());
+
+    // eventos do combate → navegadores
+    this.core.on('hit', ({ attacker, target, hit, res, nx, nz }) => {
+      this.emit({ k: 'hit', a: attacker.netId, t: target.netId, w: attacker.weapons.id, mv: attacker.moveId,
+        hi: Math.max(0, attacker.move ? attacker.move.hits.indexOf(hit) : 0), r: res, nx: +nx.toFixed(3), nz: +nz.toFixed(3) });
+    });
+    this.core.on('slam', (f) => this.emit({ k: 'slam', a: f.netId, w: f.weapons.id, mv: f.moveId }));
+    this.health.on('death', (e, mode) => this.emit({ k: 'die', t: e.netId, m: mode }));
+    this.health.on('revive', (e) => this.emit({ k: 'rev', t: e.netId }));
+  }
+
+  nearestPlayerFighter(pos) {
+    let best = null, bd = Infinity;
+    for (const p of this.players.values()) {
+      if (!p.life.alive) continue;
+      const d = p.character.position.distanceToSquared(pos);
+      if (d < bd) { bd = d; best = p.fighter; }
+    }
+    return best;
+  }
+
+  // ---------- jogadores ----------
+  addPlayer(id, name) {
+    useRoomGlobals(this.globals);
+    const sp = spawnPoint(this.spawnIdx++ % 12);
+    const ch = new Player(this.colliders, { position: sp });
+    const spawn = ch.position.clone();
+    const life = this.health.register({
+      kind: 'player', name, maxHp: this.health.settings.playerHp, maxEssence: this.health.settings.playerEssence,
+      pos: ch.position, height: 1.8, radius: 0.4, ownFall: true,
+      knock(vx, vy, vz) { ch.velocity.x += vx; ch.velocity.z += vz; if (!ch.flying) ch.velocity.y = Math.max(ch.velocity.y, vy); },
+      onDeath() { ch.playAction({ dur: 1e9, lockMove: true, pose() {} }); ch.flying = false; },
+      onRevive() { ch.action = null; ch.position.copy(spawn); ch.velocity.set(0, 0, 0); },
+    });
+    life.netId = id;
+    const fighter = this.core.addFighter({ name, character: ch, life, team: 'player' });
+    fighter.netId = id;
+    const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time };
+    this.players.set(id, p);
+    return p;
+  }
+
+  removePlayer(id) {
+    useRoomGlobals(this.globals);
+    const p = this.players.get(id);
+    if (!p) return;
+    this.core.removeFighter(p.fighter);
+    this.health.unregister(p.life);
+    const i = this.colliders.indexOf(p.character.selfCollider);
+    if (i >= 0) this.colliders.splice(i, 1);
+    // quem estava travado nele solta
+    for (const f of this.core.fighters) if (f.target === p.life) f.target = null;
+    this.players.delete(id);
+    this.world.talk({ id }, 0, false);
+    this.powers.forget(id);
+  }
+
+  // input de um quadro do navegador (processado no próximo passo, na ordem)
+  input(id, msg) {
+    const p = this.players.get(id);
+    if (!p || p.queue.length > 120) return;
+    const inp = unpackInput(msg);
+    // posição própria durante poderes (o servidor ainda não simula poderes: confia, com limite)
+    if (msg.own && Array.isArray(msg.own)) inp.own = msg.own.map(Number);
+    p.queue.push(inp);
+  }
+  command(id, msg) {
+    const p = this.players.get(id);
+    if (!p || !msg.c || p.cmds.length > 30) return;
+    p.cmds.push({ s: msg.s | 0, c: msg.c });
+  }
+
+  runCommand(p, c) {
+    const f = p.fighter;
+    switch (c.t) {
+      case 'light': f.command('light'); break;
+      case 'heavy': f.command('heavy'); break;
+      case 'dodge': f.dodge(+c.x || 0, +c.z || 0); break;
+      case 'weapon': f.toggleWeapon(); break;
+      case 'lock': f.target = c.id == null ? null : this.lifeById(c.id); break;
+      case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir }); break;
+      case 'talk': this.world.talk(p, c.i | 0, !!c.on); break;
+    }
+  }
+
+  lifeById(id) {
+    if (id === 'dummy') return this.dummy.life;
+    return this.players.get(id)?.life || this.world.lifeById(id);
+  }
+
+  // ---------- passo ----------
+  tick(dt) {
+    useRoomGlobals(this.globals);
+    this.time += dt;
+    // jogadores: cada input com o mesmo passo que o navegador usou (previsão bate certinho)
+    for (const p of this.players.values()) {
+      p.budget = Math.min(p.budget + dt * 1.3, 0.5); // limite de tempo: impede acelerar o jogo
+      while (p.queue.length && p.queue[0].dt <= p.budget) {
+        const q = p.queue.shift();
+        p.budget -= q.dt;
+        while (p.cmds.length && p.cmds[0].s <= q.s) this.runCommand(p, p.cmds.shift().c);
+        this.stepPlayer(p, q);
+        p.ack = q.s;
+        p.lastIn = this.time;
+      }
+      // sem input há muito tempo (aba escondida): continua caindo/terminando golpes parado
+      if (this.time - p.lastIn > 0.25) { this.stepPlayer(p, { dt, input: null, yaw: 0 }); p.lastIn = this.time - 0.2; }
+    }
+    // boneco e o resto do mundo
+    this.dummy.update(dt);
+    this.dummy.fighter.update(dt);
+    this.world.update(dt, { day: this.day });
+    this.powers.update(dt);
+    this.health.applyMax();
+    this.health.update(dt);
+    // hora do dia
+    if (!this.day.paused) { this.day.time += (dt * 24) / Math.max(this.day.dayMinutes * 60, 1); if (this.day.time >= 24) this.day.time -= 24; }
+  }
+
+  stepPlayer(p, q) {
+    const ch = p.character;
+    if (q.own) {
+      // durante um poder o corpo é do navegador: aceita a posição se for plausível
+      const [x, y, z, f] = q.own;
+      const d = Math.hypot(x - ch.position.x, y - ch.position.y, z - ch.position.z);
+      if (Number.isFinite(d) && d < 60 * Math.max(q.dt, 0.02) + 0.5) { ch.position.set(x, y, z); ch.facing = f; }
+      ch.velocity.set(0, 0, 0);
+      p.fighter.update(q.dt);
+      return;
+    }
+    ch.update(q.dt, q.input || { forward: 0, right: 0, run: false, jump: false, flyToggle: false, up: 0, down: 0 }, q.yaw);
+    this.core.faceLocked(p.fighter);
+    p.fighter.update(q.dt);
+  }
+
+  // ---------- estado ----------
+  snapshot() {
+    const e = [];
+    for (const p of this.players.values()) e.push(packCharacter(p.id, 'p', p.name, p.character, p.fighter, p.life));
+    const d = this.dummy;
+    e.push(packCharacter('dummy', 'd', d.life.name, d.character, d.fighter, d.life));
+    useRoomGlobals(this.globals);
+    const w = this.world.snapshot();
+    return { e, ...w, env: { day: +this.day.time.toFixed(4), wt: w.ws.w, wo: w.ws.o, wb: w.ws.b } };
+  }
+
+  // configurações vindas do host/admin
+  applySettings(patches) {
+    useRoomGlobals(this.globals);
+    this.store.patch(patches);
+    this.sync.apply(patches);
+  }
+  loadSettings(all) {
+    useRoomGlobals(this.globals);
+    this.store.merge(all);
+    this.sync.load(all);
+    this.store.merge(this.sync.snapshot());
+  }
+
+  // comandos de administração (botões do painel)
+  admin(id, msg) {
+    useRoomGlobals(this.globals);
+    const p = this.players.get(id);
+    if (msg.a === 'bringDummy' && p) {
+      this.dummy.bringTo(p.character.position, p.character.facing, +msg.dist || 4);
+    } else this.world.admin(String(msg.a), p);
+  }
+}
+
+export const SIM_DT = 1 / TICK_HZ;

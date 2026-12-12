@@ -1,0 +1,327 @@
+import * as THREE from 'three';
+import { terrainHeight } from '../terrain.js';
+import { wind } from '../wind.js';
+import { createFX } from './fx.js';
+import { createExplosions } from './explosion.js';
+
+// ---------------------------------------------------------------------------
+// Sistema de poderes modular.
+//
+// Um poder é um objeto simples registrado com powers.register(def):
+//   {
+//     id, name, icon, element: 'fire', slot: 1,   // tecla 1..3 do elemento ativo (Q troca)
+//     settings: { cooldown, ... },            // aparece sozinho no painel dev
+//     cast(ctx) -> instância { update(dt) -> true enquanto vivo }
+//   }
+// O ctx dá acesso a tudo que um poder precisa:
+//   ctx.fx      efeitos (partículas, flashes, luzes, queimar, marcas)
+//   ctx.hit()   aplica dano/empurrão/fogo no mundo (aldeões, animais, casas, lobisomem)
+//   ctx.blast() onda de vento (dobra grama/árvores, arrasta poeira e destroços)
+//   ctx.aim()   ponto mirado pela câmera
+//   ctx.player, ctx.camera, ctx.scene, ctx.shake(amount, pos)
+// Novos poderes: crie um arquivo em powers/<elemento>/ e registre em main.js.
+// ---------------------------------------------------------------------------
+
+const _ray = new THREE.Raycaster();
+const _v = new THREE.Vector3();
+
+// scene = cena dos efeitos (fica por cima das nuvens); worldScene = cena do mundo (luzes, marcas)
+export function createPowerSystem({ scene, worldScene = scene, camera, player, world, fx: customFx = null }) {
+  const fx = customFx || createFX(scene, worldScene); // servidor: createNullFX()
+  // explosão reutilizável (clarão → onda de choque → fumaça): ctx.explode(pos, { radius, element, power })
+  const explosions = createExplosions(fx, { camera, scene });
+  const settings = {
+    enabled: true,
+    damage: 1,        // multiplicador global de dano nas casas
+    force: 1,         // multiplicador global de empurrão
+    noCooldown: false,
+    hud: true,
+    crosshair: true,
+    element: 'fire',  // elemento ativo (tecla Q troca)
+    lifeDamage: 1,    // multiplicador global do dano na vida
+    freeCast: false,  // poderes não gastam essência
+  };
+  const ELEMENTS = { fire: { name: 'Fogo', icon: '🔥' }, lightning: { name: 'Relâmpago', icon: '⚡' } };
+  const elementOrder = [];
+  const registry = [];
+  const active = [];
+  const houseFire = new Map(); // casa → posição fixa (para não acender fogos duplicados)
+
+  // ---------- mira ----------
+  const AIM_NDC_Y = 0.12; // mira um pouco acima do centro (o boneco fica no centro)
+  function aim(maxDist = 320) {
+    _ray.setFromCamera(new THREE.Vector2(0, AIM_NDC_Y), camera);
+    const o = _ray.ray.origin, d = _ray.ray.direction;
+    // pula o trecho entre a câmera e o jogador
+    const start = Math.max(0, o.distanceTo(player.position) - 1);
+    // alvos vivos (aldeões, animais, lobisomem)
+    let best = maxDist;
+    const targets = world.targets();
+    for (const t of targets) {
+      _v.set(t.x, t.y + 1, t.z).sub(o);
+      const along = _v.dot(d);
+      if (along < start || along > best) continue;
+      const perp2 = _v.lengthSq() - along * along;
+      if (perp2 < 1.2 * 1.2) best = along;
+    }
+    // chão (marcha simples)
+    let prev = start;
+    for (let s = start; s < best; s += 2) {
+      const y = o.y + d.y * s;
+      if (y < terrainHeight(o.x + d.x * s, o.z + d.z * s)) {
+        let a = prev, b = s;
+        for (let i = 0; i < 6; i++) {
+          const m = (a + b) / 2;
+          if (o.y + d.y * m < terrainHeight(o.x + d.x * m, o.z + d.z * m)) b = m; else a = m;
+        }
+        best = b;
+        break;
+      }
+      prev = s;
+    }
+    return o.clone().addScaledVector(d, best);
+  }
+
+  // ---------- efeitos no mundo ----------
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  // Aplica um golpe em área no mundo.
+  //   sphere: distância 3D a partir de center (explosões no ar)
+  //   vTol:   alcance vertical (cone/anel na altura do personagem)
+  //   status: 'fire' (pega fogo), 'shock' (eletrocutado) ou null
+  //   onHit(pos): chamado para cada alvo atingido (ex.: arcos elétricos até ele)
+  //   power:  dano na vida no centro do golpe (cai com a distância até 30% na borda)
+  //   reach:  alcance total do golpe (ondas que crescem chamam hit várias vezes com radius = frente atual)
+  const SHAPES = {
+    npc: { radius: 0.3, height: 1.8, offY: 0.2, rate: 0.7 },
+    animal: { radius: 0.55, height: 1.3, offY: 0.3, rate: 0.8 },
+    werewolf: { radius: 0.6, height: 2.6, offY: 0.3, rate: 1.1 },
+    house: { radius: 2.8, height: 4, offY: 0, rate: 2.6 },
+  };
+  function hit({ center, radius, minR = 0, force = 10, damage = 1, dir = null, coneDeg = null, sphere = false, vTol = Infinity,
+    status = 'fire', burn = true, burnTime = 6, onHit = null, power = null, reach = null, exclude = undefined }) {
+    if (!burn) status = null;
+    const coneCos = dir && coneDeg ? Math.cos(THREE.MathUtils.degToRad(coneDeg / 2)) : -2;
+    const opts = { dir, coneCos, minR, sphere, vTol, y: center.y };
+    const F = force * settings.force;
+    const R = Math.max(0.1, reach || radius);
+    const P = (power ?? force * 4) * settings.lifeDamage;
+    const element = status === 'shock' ? 'shock' : 'fire';
+    const health = world.health;
+    let count = 0;
+    const visual = (p, kind) => {
+      if (!status) return;
+      const big = kind === 'house', T = burnTime * (big ? 2.2 : rnd(0.6, 1.1));
+      const shape = SHAPES[kind] || SHAPES.npc;
+      if (status === 'shock') fx.shock(p, { ...shape, duration: Math.min(T, big ? 5 : 3.5) });
+      else fx.burn(p, { ...shape, duration: T });
+      return T;
+    };
+    // seres vivos (tudo que está registrado no sistema de vida, menos quem lançou)
+    const self = exclude === undefined ? world.playerLife : exclude;
+    if (health) for (const e of health.entities) {
+      if (e === self || (exclude === undefined && e.kind === 'player') || !e.alive || !e.active()) continue;
+      const cy = e.pos.y + e.height * 0.5;
+      const dx = e.pos.x - center.x, dz = e.pos.z - center.z, dy = cy - center.y;
+      if (Math.abs(dy) > vTol + e.height * 0.5) continue;
+      const dh = Math.hypot(dx, dz);
+      const d = Math.max(0, (sphere ? Math.hypot(dx, dy, dz) : dh) - e.radius);
+      if (d > radius || d < minR) continue;
+      const nx = dh > 0.01 ? dx / dh : 1, nz = dh > 0.01 ? dz / dh : 0;
+      if (dir && coneCos > -1.5 && dh > 1 && nx * dir.x + nz * dir.z < coneCos) continue;
+      count++;
+      const dk = Math.min(1, d / R);
+      const f = F * (1 - dk * 0.6);
+      const ox = dir ? dir.x * 0.6 + nx * 0.4 : nx, oz = dir ? dir.z * 0.6 + nz * 0.4 : nz;
+      onHit?.(e.pos);
+      const res = health.damage(e, P * (1 - 0.7 * dk), { dk, element, knock: { x: ox * f, z: oz * f } });
+      if (res.killed) continue;
+      e.knock(ox * f, 4 + f * 0.45, oz * f);
+      const T = visual(e.pos, e.kind);
+      if (T) health.addDot(e, element === 'shock' ? health.settings.shockDps : health.settings.fireDps, T);
+    }
+    for (const h of world.destruction.damageAt(center.x, center.z, radius, damage * settings.damage, opts)) {
+      const key = Math.round(h.x) + ',' + Math.round(h.z);
+      let p = houseFire.get(key);
+      if (!p) { p = h; houseFire.set(key, p); }
+      count++;
+      onHit?.(p);
+      visual(p, 'house');
+    }
+    return count;
+  }
+
+  // Raio do círculo onde uma esfera (centro, raio) encosta no chão (0 = não alcança)
+  function groundReach(center, radius) {
+    const h = center.y - terrainHeight(center.x, center.z);
+    return h >= radius ? 0 : Math.sqrt(Math.max(0, radius * radius - Math.max(0, h) * Math.max(0, h)));
+  }
+
+  // focos de fogo no chão (grama pegando fogo)
+  function groundFires(center, radius, n, { dir = null, coneDeg = 360, minR = 0, duration = 6 } = {}) {
+    const base = dir ? Math.atan2(dir.x, dir.z) : 0;
+    const half = THREE.MathUtils.degToRad(coneDeg / 2);
+    for (let i = 0; i < n; i++) {
+      const a = dir ? base + rnd(-half, half) : rnd(0, Math.PI * 2);
+      const r = minR + Math.sqrt(Math.random()) * (radius - minR);
+      const x = center.x + Math.sin(a) * r, z = center.z + Math.cos(a) * r;
+      fx.burn(new THREE.Vector3(x, terrainHeight(x, z), z), { duration: duration * rnd(0.6, 1.2), radius: rnd(0.6, 1.4), height: 1.2, offY: 0, rate: 0.9 });
+    }
+  }
+
+  // opts.y (altura do centro no mundo): explosão no ar → onda esférica que desce até o chão
+  function blast(opts) {
+    if (opts.y != null && opts.height == null) opts.height = Math.max(0, opts.y - terrainHeight(opts.x, opts.z));
+    return wind.addBlast(opts);
+  }
+
+  function shake(amount, pos = null) {
+    if (!world.shake) return;
+    const d = pos ? pos.distanceTo(camera.position) : 0;
+    world.shake.impulse(amount / (1 + d * d * 0.0015));
+  }
+
+  function scorch(x, z, r) {
+    world.grass?.addScorch(x, z, r);
+    fx.scorch(x, z, r * 0.8);
+  }
+
+  const ctx = { fx, explode: explosions.explode, hit, blast, aim, shake, scorch, groundFires, groundReach, player, camera, scene, world };
+
+  // ---------- registro e uso ----------
+  function register(def) {
+    const p = { element: 'fire', slot: registry.length + 1, ...def, cooldownLeft: 0, uses: 0 };
+    p.settings = def.settings || {};
+    if (p.settings.cooldown === undefined) p.settings.cooldown = 1;
+    if (!elementOrder.includes(p.element)) elementOrder.push(p.element);
+    registry.push(p);
+    hud.add(p);
+    return p;
+  }
+
+  function cycleElement(step = 1) {
+    if (!elementOrder.length) return;
+    const i = elementOrder.indexOf(settings.element);
+    settings.element = elementOrder[(i + step + elementOrder.length) % elementOrder.length];
+    hud.flashElement();
+  }
+
+  function use(id) {
+    const p = typeof id === 'string' ? registry.find((x) => x.id === id) : id;
+    if (!p || !settings.enabled) return false;
+    if (p.cooldownLeft > 0 && !settings.noCooldown) { hud.deny(p); return false; }
+    if (player.action) return false; // ainda terminando outra ação
+    const me = world.playerLife;
+    if (me && !me.alive) return false;
+    const cost = p.settings.cost || 0;
+    if (me && !settings.freeCast && cost > 0) {
+      if (me.essence < cost) { hud.deny(p); world.onNoEssence?.(); return false; }
+      me.essence -= cost;
+    }
+    // multiplayer: avisa antes de lançar (mira e direção da câmera no momento)
+    if (world.onCast) world.onCast(p, { aim: aim(), dir: camera.getWorldDirection(new THREE.Vector3()), from: player.position.clone() });
+    const inst = p.cast(ctx, p.settings);
+    if (inst) active.push(inst);
+    p.cooldownLeft = p.settings.cooldown;
+    p.uses++;
+    hud.flash(p);
+    return true;
+  }
+
+  // Lança um poder por OUTRO corpo (multiplayer): mesmo poder, no corpo dele, com a mira dele.
+  //   servidor: calcula o golpe de verdade (casterLife não se acerta)
+  //   navegador: desenha o poder dos outros jogadores (o dano vem do servidor)
+  // wrap(fn) roda cada passo do poder.
+  function castRemote(id, { caster, casterLife = null, aim: aimPt, dir, wrap = (fn) => fn() }) {
+    const p = registry.find((x) => x.id === id);
+    if (!p || !caster) return false;
+    const d = new THREE.Vector3().fromArray(dir || [0, 0, 1]).normalize();
+    const a = new THREE.Vector3().fromArray(aimPt || [0, 0, 0]);
+    const fakeCam = { position: caster.position.clone().addScaledVector(d, -4).setY(caster.position.y + 2), getWorldDirection: (v) => v.copy(d) };
+    const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife }) };
+    const inst = wrap(() => p.cast(ctxR, p.settings));
+    if (inst) active.push({ update: (dt) => wrap(() => inst.update(dt)) });
+    return p;
+  }
+
+  addEventListener('keydown', (e) => {
+    if (e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (world.isBusy?.()) return;
+    if (e.code === 'KeyQ') { cycleElement(1); return; }
+    const m = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+    if (!m) return;
+    const p = registry.find((x) => x.element === settings.element && x.slot === +m[2]);
+    if (p) use(p);
+  });
+
+  function update(dt, renderer) {
+    for (const p of registry) p.cooldownLeft = Math.max(0, p.cooldownLeft - dt);
+    for (let i = active.length - 1; i >= 0; i--) {
+      if (!active[i].update(dt)) active.splice(i, 1);
+    }
+    explosions.update(dt);
+    if (!world.headless) { fx.update(dt, camera, renderer); hud.update(); }
+  }
+
+  // ---------- HUD (barra de poderes + mira) ----------
+  const hud = (() => {
+    const css = document.createElement('style');
+    css.textContent = `
+      #powerbar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 10px; z-index: 5; pointer-events: none; font-family: system-ui, sans-serif; }
+      #powerbar .slot { position: relative; width: 58px; height: 58px; border-radius: 12px; background: rgba(20,12,8,.62); border: 2px solid rgba(255,170,80,.55); box-shadow: 0 2px 10px rgba(0,0,0,.35); overflow: hidden; transition: transform .12s, border-color .12s; }
+      #powerbar .slot .ic { position: absolute; inset: 0; display: grid; place-items: center; font-size: 27px; }
+      #powerbar .slot .key { position: absolute; left: 5px; top: 3px; font-size: 11px; font-weight: 700; color: #ffd9a8; text-shadow: 0 1px 2px #000; }
+      #powerbar .slot .cd { position: absolute; inset: 0; background: conic-gradient(rgba(0,0,0,.68) var(--p), transparent 0); }
+      #powerbar .slot .t { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 15px; text-shadow: 0 1px 3px #000; }
+      #powerbar .slot .nm { position: absolute; left: 0; right: 0; bottom: 2px; text-align: center; font-size: 9px; color: #ffe6c8; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+      #powerbar .slot.ready { border-color: rgba(255,190,90,.95); }
+      #powerbar .slot.fire { transform: scale(1.12); border-color: #fff3c0; }
+      #powerbar .slot.deny { border-color: #ff4a3a; }
+      #powerel { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 5; pointer-events: none; font: 700 12px system-ui, sans-serif; color: #ffe6c8; text-shadow: 0 1px 3px #000; padding: 3px 10px; border-radius: 10px; background: rgba(20,12,8,.5); transition: transform .15s; }
+      #powerel.pop { transform: translateX(-50%) scale(1.2); }
+      #powerbar .slot.lightning { border-color: rgba(140,190,255,.6); background: rgba(8,14,30,.62); }
+      #powerbar .slot.lightning.ready { border-color: rgba(170,215,255,.95); }
+      #crosshair { position: fixed; left: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255,230,200,.9); box-shadow: 0 0 0 2px rgba(0,0,0,.35); z-index: 5; pointer-events: none; }
+    `;
+    document.head.appendChild(css);
+    const bar = document.createElement('div');
+    bar.id = 'powerbar';
+    document.body.appendChild(bar);
+    const cross = document.createElement('div');
+    cross.id = 'crosshair';
+    cross.style.top = `${(1 - (AIM_NDC_Y + 1) / 2) * 100}%`;
+    document.body.appendChild(cross);
+    const elLabel = document.createElement('div');
+    elLabel.id = 'powerel';
+    document.body.appendChild(elLabel);
+    const slots = new Map();
+    return {
+      flashElement() { elLabel.classList.add('pop'); setTimeout(() => elLabel.classList.remove('pop'), 180); },
+      add(p) {
+        const el = document.createElement('div');
+        el.className = 'slot ' + p.element;
+        el.innerHTML = `<div class="ic">${p.icon || '✦'}</div><div class="cd"></div><div class="t"></div><div class="key">${p.slot}</div><div class="nm">${p.name}</div>`;
+        bar.appendChild(el);
+        slots.set(p, { el, cd: el.querySelector('.cd'), t: el.querySelector('.t') });
+      },
+      flash(p) { const s = slots.get(p); s.el.classList.add('fire'); setTimeout(() => s.el.classList.remove('fire'), 160); },
+      deny(p) { const s = slots.get(p); s.el.classList.add('deny'); setTimeout(() => s.el.classList.remove('deny'), 200); },
+      update() {
+        bar.style.display = settings.hud ? 'flex' : 'none';
+        const E = ELEMENTS[settings.element] || { name: settings.element, icon: '' };
+        elLabel.style.display = settings.hud ? 'block' : 'none';
+        elLabel.textContent = `${E.icon} ${E.name}${elementOrder.length > 1 ? '  ·  Q troca' : ''}`;
+        cross.style.display = settings.hud && settings.crosshair ? 'block' : 'none';
+        for (const [p, s] of slots) {
+          s.el.style.display = p.element === settings.element ? '' : 'none';
+          const left = settings.noCooldown ? 0 : p.cooldownLeft;
+          const k = p.settings.cooldown > 0 ? left / p.settings.cooldown : 0;
+          s.cd.style.setProperty('--p', `${k * 100}%`);
+          s.t.textContent = left > 0.05 ? left.toFixed(left < 1 ? 1 : 0) : '';
+          s.el.classList.toggle('ready', left <= 0);
+        }
+      },
+    };
+  })();
+
+  return { settings, fx, explosions, ctx, register, use, castRemote, update, cycleElement, elements: elementOrder, list: registry, active };
+}

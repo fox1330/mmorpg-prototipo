@@ -1,0 +1,297 @@
+import * as THREE from 'three';
+import { terrainHeight, WORLD_HALF } from './terrain.js';
+import { resolve } from './collision.js';
+
+const WALK_SPEED = 4.5;
+const RUN_SPEED = 8.5;
+const ACCEL = 14;        // quão rápido alcança a velocidade desejada
+const AIR_CONTROL = 0.35;
+const GRAVITY = 28;
+const JUMP_VEL = 9.5;
+const TURN_SPEED = 12;
+const RADIUS = 0.4;
+
+// Boneco básico (jogador e NPCs). As cores podem ser trocadas para variar os aldeões.
+export function buildModel({ skinColor = 0xf0c9a0, clothColor = 0x2f5fa8, pantsColor = 0x4a3b2a } = {}) {
+  const root = new THREE.Group();
+  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.8 });
+  const cloth = new THREE.MeshStandardMaterial({ color: clothColor, roughness: 0.85 });
+  const pants = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.9 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.5 });
+
+  const mk = (geo, mat, parent, x, y, z) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+
+  // Pernas (pivô no quadril)
+  const legGeo = new THREE.CapsuleGeometry(0.11, 0.5, 4, 8);
+  legGeo.translate(0, -0.36, 0);
+  const legL = new THREE.Group(); legL.position.set(-0.14, 0.82, 0); root.add(legL);
+  const legR = new THREE.Group(); legR.position.set(0.14, 0.82, 0); root.add(legR);
+  mk(legGeo, pants, legL, 0, 0, 0);
+  mk(legGeo, pants, legR, 0, 0, 0);
+
+  // Tronco
+  const torso = new THREE.Group(); torso.position.y = 0.82; root.add(torso);
+  mk(new THREE.CapsuleGeometry(0.26, 0.42, 4, 12), cloth, torso, 0, 0.36, 0);
+
+  // Cabeça
+  const head = new THREE.Group(); head.position.y = 0.9; torso.add(head);
+  mk(new THREE.SphereGeometry(0.22, 20, 16), skin, head, 0, 0.12, 0);
+  mk(new THREE.SphereGeometry(0.035, 8, 8), dark, head, -0.08, 0.15, 0.19);
+  mk(new THREE.SphereGeometry(0.035, 8, 8), dark, head, 0.08, 0.15, 0.19);
+
+  // Braços (pivô no ombro)
+  const armGeo = new THREE.CapsuleGeometry(0.08, 0.45, 4, 8);
+  armGeo.translate(0, -0.3, 0);
+  const armL = new THREE.Group(); armL.position.set(-0.36, 0.66, 0); torso.add(armL);
+  const armR = new THREE.Group(); armR.position.set(0.36, 0.66, 0); torso.add(armR);
+  mk(armGeo, cloth, armL, 0, 0, 0);
+  mk(armGeo, cloth, armR, 0, 0, 0);
+
+  return { root, legL, legR, armL, armR, torso, head, mats: { skin, cloth, pants } };
+}
+
+// Personagem controlável (jogador, boneco de treino, inimigos humanos): o mesmo controlador serve
+// para todos; quem muda é quem dá o input (teclado, IA). opts.model: cores do boneco.
+export class Player {
+  constructor(colliders = [], opts = {}) {
+    this.colliders = colliders;
+    this.speedScale = 1;      // multiplicador de velocidade de caminhada/corrida
+    this.model = buildModel(opts.model);
+    // colisor próprio (outros esbarram nele; ele mesmo ignora o seu)
+    this.selfCollider = opts.collider === false ? null : { x: 0, z: 0, r: RADIUS + 0.05, h: 1.8, dyn: true };
+    if (this.selfCollider) colliders.push(this.selfCollider);
+    // virar para um ângulo fixo em vez da direção do movimento (alvo travado: anda de lado)
+    this.faceTarget = null;
+    this.object = this.model.root;
+    const sp = opts.position || { x: 0, z: 0 };
+    this.position = new THREE.Vector3(sp.x, terrainHeight(sp.x, sp.z), sp.z);
+    this.velocity = new THREE.Vector3();
+    this.facing = 0;          // ângulo Y (modelo olha para +Z)
+    this.grounded = true;
+    this.walkPhase = 0;
+    this.jumpBuffer = 0;      // pulo apertado logo antes de tocar o chão
+    this.coyote = 0;          // pulo logo após sair do chão
+    // Voo (tecla F liga/desliga): Espaço sobe, C/Ctrl desce, Shift acelera
+    this.flying = false;
+    this.fly = { speed: 14, fastSpeed: 34, vertical: 10, maxHeight: 900, collideBelow: 7 };
+    this.object.position.copy(this.position);
+    // Ação em andamento (poderes, golpes): pose por cima da animação normal
+    // { dur, pose(model, t, w), lockMove, face (ângulo ou função), drive(t) -> velocidade {x,z} no mundo,
+    //   blendIn, blendOut (s) }
+    this.action = null;
+    // ao bater em algo, tira a parte da velocidade que entra no obstáculo
+    this._onPush = (n) => {
+      const vn = this.velocity.x * n.nx + this.velocity.z * n.nz;
+      if (vn < 0) { this.velocity.x -= vn * n.nx; this.velocity.z -= vn * n.nz; }
+    };
+  }
+
+  playAction(a) { this.action = { t: 0, ...a }; }
+
+  // Posição da mão no mundo (side: 'L' ou 'R')
+  handPos(side = 'R', out = new THREE.Vector3()) {
+    const arm = side === 'L' ? this.model.armL : this.model.armR;
+    arm.updateWorldMatrix(true, false);
+    return arm.localToWorld(out.set(0, -0.68, 0));
+  }
+
+  applyAction(dt) {
+    // giros que a animação normal não usa voltam ao neutro sozinhos
+    const tr = this.model.torso.rotation, kd = 1 - Math.exp(-10 * dt);
+    tr.y -= tr.y * kd; tr.z -= tr.z * kd;
+    const a = this.action;
+    if (!a) return;
+    a.t += dt;
+    const face = typeof a.face === 'function' ? a.face() : a.face;
+    if (face !== undefined && face !== null) {
+      const diff = Math.atan2(Math.sin(face - this.facing), Math.cos(face - this.facing));
+      this.facing += diff * (1 - Math.exp(-(a.turn || 18) * dt));
+      this.object.rotation.y = this.facing;
+    }
+    // entra e sai suave
+    const w = Math.min(1, a.t / (a.blendIn ?? 0.08), (a.dur - a.t) / (a.blendOut ?? 0.18));
+    if (w > 0) a.pose(this.model, a.t, Math.max(0, w));
+    if (a.t >= a.dur) this.action = null;
+  }
+
+  // input: { forward, right, run, jump } ; camYaw: yaw da câmera
+  update(dt, input, camYaw) {
+    if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: false };
+    if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.z = this.position.z; }
+    this._update(dt, input, camYaw);
+    this.applyAction(dt);
+  }
+
+  _update(dt, input, camYaw) {
+    if (input.flyToggle) {
+      this.flying = !this.flying;
+      if (this.flying) { this.velocity.y = Math.max(this.velocity.y, 4); this.grounded = false; }
+    }
+    if (this.flying) return this.updateFlying(dt, input, camYaw);
+    // Direção relativa à câmera
+    const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+    const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+    let mx = fx * input.forward + rx * input.right;
+    let mz = fz * input.forward + rz * input.right;
+    const len = Math.hypot(mx, mz);
+    if (len > 1e-4) { mx /= len; mz /= len; }
+
+    const speed = (input.run ? RUN_SPEED : WALK_SPEED) * this.speedScale;
+    let tx = len > 1e-4 ? mx * speed : 0;
+    let tz = len > 1e-4 ? mz * speed : 0;
+    // ação que move o corpo (avanço de golpe, esquiva, recuo ao apanhar)
+    const drv = this.action && this.action.drive ? this.action.drive(this.action.t) : null;
+    let acc = ACCEL;
+    if (drv) { tx = drv.x; tz = drv.z; acc = drv.accel || 40; }
+
+    // Aproximação exponencial (independente de framerate)
+    const k = 1 - Math.exp(-acc * (this.grounded || drv ? 1 : AIR_CONTROL) * dt);
+    this.velocity.x += (tx - this.velocity.x) * k;
+    this.velocity.z += (tz - this.velocity.z) * k;
+
+    // Rotação suave: para o alvo travado (anda de lado) ou para a direção do movimento
+    if (this.faceTarget !== null && !(this.action && this.action.face !== undefined)) {
+      const diff = Math.atan2(Math.sin(this.faceTarget - this.facing), Math.cos(this.faceTarget - this.facing));
+      this.facing += diff * (1 - Math.exp(-TURN_SPEED * dt));
+    } else if (len > 1e-4 && !(this.action && this.action.face !== undefined)) {
+      const target = Math.atan2(mx, mz);
+      let diff = target - this.facing;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      this.facing += diff * (1 - Math.exp(-TURN_SPEED * dt));
+    }
+
+    // Pulo (com buffer e coyote time para não "perder" o pulo)
+    this.jumpBuffer = input.jump ? 0.12 : Math.max(0, this.jumpBuffer - dt);
+    this.coyote = this.grounded ? 0.1 : Math.max(0, this.coyote - dt);
+    if (this.jumpBuffer > 0 && this.coyote > 0) {
+      this.velocity.y = JUMP_VEL;
+      this.grounded = false;
+      this.jumpBuffer = 0;
+      this.coyote = 0;
+    }
+
+    // Gravidade e integração (uma ação pode fazer o personagem levitar: action.levitate = altura)
+    const lev = this.action && this.action.levitate ? this.action.levitate(this.action.t) : 0;
+    if (lev > 0) {
+      const gy = terrainHeight(this.position.x, this.position.z);
+      this.velocity.y = (gy + lev - this.position.y) * 5;
+      this.grounded = false;
+    } else this.velocity.y -= GRAVITY * dt;
+    this.position.addScaledVector(this.velocity, dt);
+
+    // Colisão com o mundo (pedras, árvores, casas, cercas, NPCs) levando a altura em conta:
+    // pulando por cima de algo baixo ele passa, e pode ficar em pé em cima.
+    const floorY = resolve(this.colliders, this.position, RADIUS, { onPush: this._onPush, skip: this.selfCollider });
+
+    // Limites do mundo
+    this.position.x = THREE.MathUtils.clamp(this.position.x, -WORLD_HALF, WORLD_HALF);
+    this.position.z = THREE.MathUtils.clamp(this.position.z, -WORLD_HALF, WORLD_HALF);
+
+    // Chão: encaixa no terreno; em descidas mantém o pé no chão
+    const groundY = floorY;
+    const snap = lev <= 0 && this.grounded && this.velocity.y <= 0 && this.position.y - groundY < 0.35;
+    if (lev > 0) {
+      this.grounded = false;
+      if (this.position.y < groundY) this.position.y = groundY;
+    } else if (this.position.y <= groundY || snap) {
+      this.position.y = groundY;
+      this.velocity.y = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
+
+    this.object.position.copy(this.position);
+    this.object.rotation.y = this.facing;
+    this.animate(dt);
+  }
+
+  updateFlying(dt, input, camYaw) {
+    const f = this.fly;
+    const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+    const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+    let mx = fx * input.forward + rx * input.right;
+    let mz = fz * input.forward + rz * input.right;
+    const len = Math.hypot(mx, mz);
+    if (len > 1e-4) { mx /= len; mz /= len; }
+    const sp = input.run ? f.fastSpeed : f.speed;
+    const target = new THREE.Vector3(len > 1e-4 ? mx * sp : 0, (input.up - input.down) * f.vertical * (input.run ? 1.8 : 1), len > 1e-4 ? mz * sp : 0);
+    this.velocity.lerp(target, 1 - Math.exp(-4 * dt));
+    if (len > 1e-4) {
+      let diff = Math.atan2(mx, mz) - this.facing;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      this.facing += diff * (1 - Math.exp(-8 * dt));
+    }
+    this.position.addScaledVector(this.velocity, dt);
+    // perto do chão ainda colide (casas, árvores); lá no alto passa por cima de tudo
+    if (this.heightAboveGround < f.collideBelow) {
+      resolve(this.colliders, this.position, RADIUS, { step: 0, onPush: this._onPush, skip: this.selfCollider });
+    }
+    this.position.x = THREE.MathUtils.clamp(this.position.x, -WORLD_HALF, WORLD_HALF);
+    this.position.z = THREE.MathUtils.clamp(this.position.z, -WORLD_HALF, WORLD_HALF);
+    const groundY = terrainHeight(this.position.x, this.position.z);
+    if (this.position.y < groundY) { this.position.y = groundY; this.velocity.y = Math.max(0, this.velocity.y); }
+    if (this.position.y > groundY + f.maxHeight) { this.position.y = groundY + f.maxHeight; this.velocity.y = Math.min(0, this.velocity.y); }
+    this.grounded = false;
+    this.object.position.copy(this.position);
+    this.object.rotation.y = this.facing;
+    this.animateFlying(dt);
+  }
+
+  animateFlying(dt) {
+    const m = this.model;
+    const hs = Math.hypot(this.velocity.x, this.velocity.z);
+    const amt = Math.min(hs / this.fly.speed, 1.3);
+    const t = performance.now() * 0.001;
+    const k = 1 - Math.exp(-6 * dt);
+    const lerp = (o, key, v) => { o[key] += (v - o[key]) * k; };
+    // parado: flutua com as pernas balançando; rápido: corpo deitado, braço à frente
+    lerp(m.torso.rotation, 'x', amt * 1.05);
+    lerp(m.legL.rotation, 'x', -amt * 1.0 + Math.sin(t * 2.0) * 0.15 * (1.3 - amt));
+    lerp(m.legR.rotation, 'x', -amt * 1.0 - Math.sin(t * 2.0) * 0.15 * (1.3 - amt));
+    lerp(m.armR.rotation, 'x', -amt * 2.4);
+    lerp(m.armL.rotation, 'x', amt * 0.4);
+    lerp(m.armL.rotation, 'z', -0.08 - (1.3 - amt) * 0.4);
+    lerp(m.armR.rotation, 'z', 0.08 + (1.3 - amt) * 0.4);
+    m.torso.position.y = 0.82 + Math.sin(t * 2.2) * 0.05;
+  }
+
+  animate(dt) {
+    const m = this.model;
+    const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const amt = Math.min(hSpeed / RUN_SPEED, 1);
+
+    if (this.grounded) {
+      this.walkPhase += dt * (4 + hSpeed * 1.3);
+      const sw = Math.sin(this.walkPhase) * (0.25 + amt * 0.65) * Math.min(hSpeed / 1.5, 1);
+      m.legL.rotation.x = sw;
+      m.legR.rotation.x = -sw;
+      m.armL.rotation.x = -sw * 0.8;
+      m.armR.rotation.x = sw * 0.8;
+      m.torso.rotation.x = amt * 0.12;
+      const bob = Math.abs(Math.cos(this.walkPhase)) * 0.06 * Math.min(hSpeed / 2, 1);
+      const breathe = Math.sin(performance.now() * 0.002) * 0.01 * (1 - amt);
+      m.torso.position.y = 0.82 + bob + breathe;
+    } else {
+      // Pose no ar
+      const k = 1 - Math.exp(-10 * dt);
+      m.legL.rotation.x += (0.5 - m.legL.rotation.x) * k;
+      m.legR.rotation.x += (-0.25 - m.legR.rotation.x) * k;
+      m.armL.rotation.x += (-0.6 - m.armL.rotation.x) * k;
+      m.armR.rotation.x += (-0.6 - m.armR.rotation.x) * k;
+      m.torso.rotation.x += (0 - m.torso.rotation.x) * k;
+    }
+    m.armL.rotation.z = -0.08;
+    m.armR.rotation.z = 0.08;
+  }
+
+  get heightAboveGround() {
+    return this.position.y - terrainHeight(this.position.x, this.position.z);
+  }
+}

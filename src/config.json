@@ -1,0 +1,10 @@
+{
+  "visual/Céu e tempo/time": 15.897753333337482,
+  "visual/Céu e tempo/paused": true,
+  "beings/Lobisomem/follow": false,
+  "beings/Lobisomem/Ataque/attack": false,
+  "powers/⚡ Relâmpago/Relâmpago  [3]/cooldown": 0,
+  "powers/⚡ Relâmpago/Relâmpago  [3]/radius": 7.5,
+  "powers/⚡ Relâmpago/Relâmpago  [3]/wind": 1.5,
+  "powers/⚡ Relâmpago/Relâmpago  [3]/screenFlash": 0.1
+}

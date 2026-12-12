@@ -1,0 +1,404 @@
+import * as THREE from 'three';
+import { TERRAIN_GLSL } from './terrain.js';
+import { wind, GUST_GLSL } from './wind.js';
+import { env } from './env.js';
+
+// Grama "infinita": um campo de lâminas instanciadas que acompanha o jogador.
+// Cada lâmina tem posição fixa no mundo (via mod no shader), então não "desliza".
+// A distância de renderização é configurável em tempo real: as posições são guardadas
+// normalizadas (0..1) e escaladas no shader; a quantidade de lâminas desenhadas acompanha
+// a área para manter a densidade SEMPRE igual. Se a área pedir mais lâminas do que há
+// alocadas, o buffer cresce automaticamente (sem limite fixo).
+// HARD_LIMIT existe só para um valor digitado errado (ex.: 10000 m) não travar o navegador.
+const HARD_LIMIT = 20_000_000;
+
+function fillBlades(arr, from) {
+  for (let i = from; i < arr.length / 4; i++) {
+    arr[i * 4 + 0] = Math.random();
+    arr[i * 4 + 1] = Math.random();
+    arr[i * 4 + 2] = Math.random() * Math.PI * 2;
+    arr[i * 4 + 3] = 0.35 + Math.random() * 0.5; // altura
+  }
+}
+
+export function createGrass({ distance = 40, density = 22 } = {}) {
+  const settings = {
+    distance,   // raio (m) em volta do jogador onde a grama é desenhada
+    density,    // lâminas por m²
+    blades: 0,  // (só leitura) lâminas desenhadas agora
+    capacity: 0, // (só leitura) lâminas alocadas na memória
+    castShadows: true,    // as lâminas projetam sombra (no chão e umas nas outras)
+    castDistance: 25,     // até que distância do jogador a grama projeta sombra (m)
+    shadows: true,        // recebe a sombra real do sol/lua (árvores, casas, personagens)
+    shadowStrength: 0.6,  // quão escura é a sombra na grama
+    sss: 1.0,             // subsurface scattering: luz atravessando as lâminas (contra o sol)
+    sssPower: 4,          // foco do brilho (maior = só bem contra o sol)
+  };
+  // Geometria de uma lâmina: 4 segmentos afinando até a ponta. y vai de 0 a 1.
+  const segs = 4;
+  const verts = [];
+  const idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const w = 0.055 * (1 - t * 0.85);
+    if (i < segs) {
+      verts.push(-w, t, 0, w, t, 0);
+    } else {
+      verts.push(0, 1, 0);
+    }
+  }
+  for (let i = 0; i < segs - 1; i++) {
+    const a = i * 2;
+    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  const last = (segs - 1) * 2;
+  idx.push(last, last + 1, last + 2);
+
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setIndex(idx);
+
+  let offsets = new Float32Array(0);
+  // Garante espaço para `needed` lâminas; mantém as existentes e sorteia só as novas.
+  function ensureCapacity(needed) {
+    if (needed <= offsets.length / 4) return;
+    const cap = Math.min(HARD_LIMIT, Math.ceil(needed * 1.25)); // folga para não realocar a cada passo
+    const next = new Float32Array(cap * 4);
+    next.set(offsets);
+    fillBlades(next, offsets.length / 4);
+    offsets = next;
+    geo.dispose(); // libera o buffer antigo da GPU; o novo é enviado no próximo frame
+    geo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets, 4));
+    // o three.js guarda o máximo de instâncias do primeiro buffer; zera para recalcular
+    geo._maxInstanceCount = undefined;
+    settings.capacity = cap;
+  }
+
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    {
+      uTime: { value: 0 },
+      uPlayer: { value: new THREE.Vector3() },
+      uPush: { value: 1 },
+      uSize: { value: distance * 2 },
+      uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+      uBase: { value: new THREE.Color(0x2d5a14) },
+      uTip: { value: new THREE.Color(0x9ccf4a) },
+      uGround: { value: new THREE.Color(0x3d7a1c) },
+      uShadowMap: { value: null },
+      uShadowMatrix: { value: new THREE.Matrix4() },
+      uShadowSize: { value: new THREE.Vector2(2048, 2048) },
+      uShadowOn: { value: 0 },
+      uShadowStrength: { value: 0.6 },
+      uSSS: { value: 1 },
+      uSSSPower: { value: 4 },
+      uLightCol: { value: new THREE.Color(1, 1, 1) },
+      uCastDist: { value: 25 },
+      // marcas de queimado: (x, z, raio, intensidade 0..1 — perto de 1 = brasa acesa)
+      uScorch: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 1, 0)) },
+    },
+  ]);
+  // Uniforms de vento são compartilhados (merge clona, então ligamos depois)
+  Object.assign(uniforms, wind.uniforms, env.uniforms);
+
+  const vertexShader = /* glsl */ `
+      #include <common>
+      #include <fog_pars_vertex>
+      ${TERRAIN_GLSL}
+      ${GUST_GLSL}
+      attribute vec4 aOffset;
+      uniform float uTime;
+      uniform vec3 uPlayer;
+      uniform float uPush;
+      uniform float uSize;
+      uniform float uCastDist;
+      uniform vec4 uScorch[12];
+      varying float vScorch;
+      varying float vHeat;
+      // Clareiras (sem grama): círculos e caminhos (segmentos) do vilarejo
+      #define MAX_CLEAR 40
+      uniform vec4 uClearArea;            // xz centro, z raio: fora disso nem testa
+      uniform vec3 uClearC[MAX_CLEAR];    // x, z, raio
+      uniform vec4 uClearS[MAX_CLEAR];    // ax, az, bx, bz
+      uniform float uClearSW[MAX_CLEAR];  // meia-largura do caminho
+      uniform int uClearCN;
+      uniform int uClearSN;
+      float clearMask(vec2 p) {
+        if (length(p - uClearArea.xy) > uClearArea.z) return 1.0;
+        float m = 1.0;
+        for (int i = 0; i < MAX_CLEAR; i++) {
+          if (i >= uClearCN) break;
+          float d = length(p - uClearC[i].xy);
+          m = min(m, smoothstep(uClearC[i].z - 0.5, uClearC[i].z + 0.4, d));
+        }
+        for (int i = 0; i < MAX_CLEAR; i++) {
+          if (i >= uClearSN) break;
+          vec2 a = uClearS[i].xy, b = uClearS[i].zw;
+          vec2 ab = b - a;
+          float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+          float d = length(p - (a + ab * t));
+          m = min(m, smoothstep(uClearSW[i] - 0.25, uClearSW[i] + 0.45, d));
+        }
+        return m;
+      }
+      uniform float uWindTime;
+      uniform float uWindStrength;
+      uniform vec2 uWindDir;
+      varying float vH;
+      varying float vRand;
+      varying float vShadow;
+      varying float vWind;
+      varying float vFar;
+      uniform mat4 uShadowMatrix;
+      varying vec4 vShadowCoord;
+      varying vec3 vWorldPos;
+
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+      void main() {
+        float hs = 0.5 * uSize;
+        vec2 rel = mod(aOffset.xy * uSize - uPlayer.xz + hs, uSize) - hs;
+        vec2 wp = uPlayer.xz + rel;
+        float dist = length(rel);
+        float fade = 1.0 - smoothstep(hs * 0.7, hs * 0.98, dist);
+        float rnd = hash(aOffset.xy * 1000.0);
+        float hgt = aOffset.w * fade * clearMask(wp) * lakeMask(wp);
+        // queimado: grama baixa e preta; brasas logo depois do fogo
+        float sc = 0.0, heat = 0.0;
+        for (int i = 0; i < 12; i++) {
+          vec4 S = uScorch[i];
+          if (S.w <= 0.0) continue;
+          float k = (1.0 - smoothstep(S.z * 0.55, S.z, length(wp - S.xy))) * min(S.w * 3.0, 1.0);
+          if (k > sc) { sc = k; heat = k * smoothstep(0.82, 1.0, S.w); }
+        }
+        hgt *= mix(1.0, 0.35, sc);
+        vScorch = sc;
+        vHeat = heat;
+        #ifdef SHADOW_DEPTH
+          // no passe de sombra, só as lâminas perto do jogador (economiza GPU)
+          hgt *= 1.0 - smoothstep(uCastDist * 0.8, uCastDist, dist);
+        #endif
+
+        float t = position.y;
+        float c = cos(aOffset.z), s = sin(aOffset.z);
+        vec3 local = vec3(position.x * c, t * hgt, position.x * s);
+
+        // Vento: onda grande (rajadas) + ondulação média + tremida fina
+        vec2 wdir = normalize(uWindDir);
+        float wt = uWindTime;
+        float along = dot(wp, wdir);
+        float gust = sin(along * 0.06 - wt * 1.1) * 0.5 + 0.5;
+        gust = gust * gust;
+        float wave = sin(along * 0.45 - wt * 2.4 + rnd * 1.5) * 0.5 + 0.5;
+        float flutter = sin(wt * 7.0 + rnd * 40.0) * 0.08 * min(uWindStrength, 1.5);
+        float wind = 0.15 + gust * 0.7 + wave * 0.25;
+        float bendT = t * t;
+        vec2 bend = wdir * (wind * 0.5 * uWindStrength + 0.04) * hgt * bendT;
+        bend += vec2(-wdir.y, wdir.x) * flutter * hgt * t;
+
+        // Rajada local (ex.: vento em volta do lobisomem)
+        bend += gustOffset(wp, uTime) * 0.55 * hgt * bendT;
+
+        // Jogador empurra a grama ao passar
+        vec2 toP = wp - uPlayer.xz;
+        float d = length(toP);
+        float push = (1.0 - smoothstep(0.2, 1.1, d)) * uPush;
+        bend += (toP / max(d, 0.001)) * push * 0.7 * hgt * bendT;
+
+        // Limita a dobra para a lâmina não "esticar" em ventos fortes
+        float bl = length(bend);
+        bend *= min(1.0, 0.85 * hgt / max(bl, 1e-4));
+        local.xz += bend;
+        // Mantém o comprimento aproximado ao dobrar
+        local.y -= length(bend) * 0.55 * t;
+
+        vec3 world = vec3(wp.x, terrainHeight(wp), wp.y) + local;
+        vWorldPos = world;
+        vShadowCoord = uShadowMatrix * vec4(world, 1.0);
+
+        // Sombra falsa sob o jogador (a grama cobre a sombra real no chão)
+        vShadow = 1.0 - (1.0 - smoothstep(0.0, 0.9, d)) * 0.45 * uPush;
+
+        vH = t;
+        vRand = rnd;
+        vWind = gust;
+        vFar = smoothstep(hs * 0.45, hs * 0.9, dist);
+        vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `;
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    fog: true,
+    side: THREE.DoubleSide,
+    vertexShader,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_fragment>
+      uniform vec3 uBase;
+      uniform vec3 uTip;
+      uniform vec3 uSunDir;
+      varying float vH;
+      varying float vRand;
+      varying float vShadow;
+      varying float vWind;
+      varying float vFar;
+      uniform vec3 uGround;
+      uniform vec3 uLightTint;
+      #include <packing>
+      uniform sampler2D uShadowMap;
+      uniform vec2 uShadowSize;
+      uniform float uShadowOn, uShadowStrength, uSSS, uSSSPower;
+      uniform vec3 uLightCol;
+      varying float vScorch;
+      varying float vHeat;
+      varying vec4 vShadowCoord;
+      varying vec3 vWorldPos;
+
+      // Amostra o shadow map do sol (mesma textura das sombras normais) com PCF de 5 pontos
+      float shadowAt(vec4 sc) {
+        if (uShadowOn < 0.5) return 1.0;
+        vec3 c = sc.xyz / sc.w;
+        if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+        c.z -= 0.00025;
+        vec2 tx = 1.5 / uShadowSize;
+        float s = step(c.z, unpackRGBAToDepth(texture2D(uShadowMap, c.xy)));
+        s += step(c.z, unpackRGBAToDepth(texture2D(uShadowMap, c.xy + vec2(tx.x, 0.0))));
+        s += step(c.z, unpackRGBAToDepth(texture2D(uShadowMap, c.xy - vec2(tx.x, 0.0))));
+        s += step(c.z, unpackRGBAToDepth(texture2D(uShadowMap, c.xy + vec2(0.0, tx.y))));
+        s += step(c.z, unpackRGBAToDepth(texture2D(uShadowMap, c.xy - vec2(0.0, tx.y))));
+        s /= 5.0;
+        // some suavemente na borda da área coberta pela sombra
+        float edge = smoothstep(0.0, 0.06, min(min(c.x, c.y), min(1.0 - c.x, 1.0 - c.y)));
+        return mix(1.0, s, edge);
+      }
+
+      void main() {
+        vec3 tip = uTip * (0.8 + vRand * 0.4);
+        tip = mix(tip, vec3(0.75, 0.78, 0.35), step(0.93, vRand) * 0.6); // algumas mais secas
+        vec3 col = mix(uBase, tip, smoothstep(0.0, 1.0, vH));
+        float ao = mix(0.45, 1.0, smoothstep(0.0, 0.6, vH));
+        float sun = 0.7 + 0.3 * clamp(uSunDir.y, 0.0, 1.0);
+        // brilho nas pontas quando a rajada passa
+        col += vec3(0.08, 0.09, 0.03) * vWind * vH;
+        col *= ao * sun * uLightTint;
+
+        vec3 L = normalize(uSunDir);
+        float lightUp = smoothstep(0.0, 0.12, L.y);
+        float sh = shadowAt(vShadowCoord);
+        col *= mix(1.0, 1.0 - uShadowStrength, (1.0 - sh) * lightUp);
+
+        // Subsurface scattering: olhando contra a luz, a lâmina fina deixa a luz passar
+        // e brilha em verde-amarelado (mais forte nas pontas, nunca na sombra)
+        vec3 V = normalize(vWorldPos - cameraPosition);
+        float back = max(dot(V, L), 0.0);
+        float sss = (pow(back, uSSSPower) + 0.12 * back) * uSSS;
+        sss *= smoothstep(0.15, 1.0, vH) * (0.75 + 0.5 * vRand) * sh * lightUp;
+        col += vec3(0.55, 0.78, 0.12) * uLightCol * sss * 0.6;
+        col = mix(col, uGround * uLightTint, vFar * 0.85);
+        col = mix(col, vec3(0.04, 0.032, 0.025) * uLightTint, vScorch * 0.92);
+        col += vec3(2.2, 0.55, 0.08) * vHeat * step(0.55, vRand) * vH; // brasas
+        col *= vShadow;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  // Material de profundidade próprio: o passe de sombra usa o MESMO vento/dobra das lâminas,
+  // então a sombra da grama balança junto com ela.
+  mesh.customDepthMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    side: THREE.DoubleSide,
+    vertexShader: '#define SHADOW_DEPTH\n' + vertexShader,
+    fragmentShader: /* glsl */ `
+      #include <packing>
+      void main() { gl_FragColor = packDepthToRGBA(gl_FragCoord.z); }
+    `,
+  });
+  mesh.castShadow = settings.castShadows;
+
+  // Clareiras
+  const MAX_CLEAR = 40;
+  uniforms.uClearArea = { value: new THREE.Vector4(0, 0, -1, 0) };
+  uniforms.uClearC = { value: Array.from({ length: MAX_CLEAR }, () => new THREE.Vector3()) };
+  uniforms.uClearS = { value: Array.from({ length: MAX_CLEAR }, () => new THREE.Vector4()) };
+  uniforms.uClearSW = { value: new Array(MAX_CLEAR).fill(0) };
+  uniforms.uClearCN = { value: 0 };
+  uniforms.uClearSN = { value: 0 };
+  function setClearings({ area, circles = [], segments = [] }) {
+    if (circles.length > MAX_CLEAR || segments.length > MAX_CLEAR) console.warn('Grama: clareiras demais, excedentes ignoradas');
+    uniforms.uClearArea.value.set(area.x, area.z, area.r, 0);
+    circles.slice(0, MAX_CLEAR).forEach((c, i) => uniforms.uClearC.value[i].set(c.x, c.z, c.r));
+    segments.slice(0, MAX_CLEAR).forEach((s, i) => {
+      uniforms.uClearS.value[i].set(s.ax, s.az, s.bx, s.bz);
+      uniforms.uClearSW.value[i] = s.halfWidth;
+    });
+    uniforms.uClearCN.value = Math.min(circles.length, MAX_CLEAR);
+    uniforms.uClearSN.value = Math.min(segments.length, MAX_CLEAR);
+  }
+
+  function applySettings() {
+    const size = Math.max(settings.distance, 5) * 2;
+    uniforms.uSize.value = size;
+    let needed = Math.round(size * size * Math.max(settings.density, 0));
+    if (needed > HARD_LIMIT) {
+      console.warn(`Grama: ${needed} lâminas excede o limite de segurança (${HARD_LIMIT}).`);
+      needed = HARD_LIMIT;
+    }
+    ensureCapacity(needed);
+    geo.instanceCount = needed;
+    settings.blades = needed;
+  }
+  applySettings();
+  let lightRef = null, rendererRef = null;
+  const scorches = []; // { x, z, r, born, life }
+  let scorchClock = 0;
+  function addScorch(x, z, r, life = 45) {
+    scorches.push({ x, z, r, born: scorchClock, life });
+    if (scorches.length > 12) scorches.shift();
+  }
+
+  return {
+    mesh,
+    settings,
+    update(time, playerPos, pushAmount) {
+      applySettings();
+      uniforms.uTime.value = time;
+      uniforms.uPlayer.value.copy(playerPos);
+      uniforms.uPush.value = pushAmount;
+      scorchClock = time;
+      for (let i = 0; i < 12; i++) {
+        const s = scorches[i];
+        const v = uniforms.uScorch.value[i];
+        if (!s) { v.w = 0; continue; }
+        const age = time - s.born;
+        v.set(s.x, s.z, s.r, Math.max(0, 1 - age / s.life));
+      }
+      uniforms.uShadowStrength.value = settings.shadowStrength;
+      mesh.castShadow = settings.castShadows;
+      uniforms.uCastDist.value = Math.max(1, settings.castDistance);
+      uniforms.uSSS.value = settings.sss;
+      uniforms.uSSSPower.value = Math.max(0.5, settings.sssPower);
+      if (lightRef) {
+        const sm = lightRef.shadow;
+        const on = settings.shadows && rendererRef.shadowMap.enabled && lightRef.castShadow && sm.map;
+        uniforms.uShadowOn.value = on ? 1 : 0;
+        uniforms.uShadowMap.value = on ? sm.map.texture : null;
+        uniforms.uShadowMatrix.value = sm.matrix; // referência: atualizada no passe de sombra
+        uniforms.uShadowSize.value.copy(sm.mapSize);
+        uniforms.uLightCol.value.copy(lightRef.color).multiplyScalar(lightRef.intensity / 2.6);
+      }
+    },
+    setClearings,
+    addScorch,
+    setSun(dir) { uniforms.uSunDir.value.copy(dir); },
+    // liga a grama à luz principal (sombra + cor do SSS)
+    setLight(light, renderer) { lightRef = light; rendererRef = renderer; },
+  };
+}

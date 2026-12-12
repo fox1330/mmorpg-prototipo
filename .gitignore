@@ -1,0 +1,9 @@
+# dependências (npm install recria)
+node_modules/
+
+# senha de administrador do servidor: NUNCA publicar
+server/config.json
+
+# configurações locais de ferramentas
+.claude/
+.vscode/

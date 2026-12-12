@@ -1,0 +1,395 @@
+import * as THREE from 'three';
+import { createSky } from './sky.js';
+import { createGround, createRocks, terrainHeight, LAKES } from './terrain.js';
+import { createLakes } from './lakes.js';
+import { createDust } from './dust.js';
+import { createAnimals, PENS } from './animals.js';
+import { createGrass } from './grass.js';
+import { Player } from './player.js';
+import { Keyboard, ThirdPersonCamera } from './controls.js';
+import { createTrees } from './trees.js';
+import { wind } from './wind.js';
+import { createDevPanel } from './devpanel.js';
+import { ScreenShake } from './shake.js';
+import { createLeafParticles } from './leafParticles.js';
+import { createWerewolf } from './werewolf.js';
+import { createVillage, VILLAGE, setVillageNight } from './village.js';
+import { createDayNight } from './daynight.js';
+import { createClouds } from './clouds.js';
+import { createGraphics, PRESETS } from './graphics.js';
+import { createMountains } from './mountains.js';
+import { createNPCs } from './npcs.js';
+import { createDestruction } from './destruction.js';
+import { loadModel, enableDropImport, pickFiles } from './models.js';
+import { createPowerSystem } from './powers/index.js';
+import { registerAllPowers } from './powers/all.js';
+import { createHealth } from './health.js';
+import { createDeathFX } from './deathfx.js';
+import { createHUD } from './hud.js';
+import { createWindstorm } from './windstorm.js';
+import { keybinds } from './input/keybinds.js';
+import { createCombat } from './combat/index.js';
+import { createDummy } from './combat/dummy.js';
+import { comboList, WEAPONS } from './combat/weapons.js';
+import { createKeyGuide } from './ui/keyguide.js';
+import { createPerfPanel } from './ui/perf.js';
+import { buildWorldLayout } from './world/layout.js';
+import { dummySettings } from './combat/dummy.js';
+import { openLobby } from './ui/lobby.js';
+import { createMultiplayer } from './net/mp-game.js';
+
+// ---------- Tela inicial: sozinho ou multiplayer ----------
+const session = await openLobby();
+const MP = session.mode === 'mp';
+
+// ---------- Renderer / cena ----------
+// high-performance: em PCs com duas placas (integrada + dedicada), pede a dedicada ao navegador
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xa8cdf0, 90, 520);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 12000);
+
+// ---------- Céu, sol/lua e ciclo de dia e noite ----------
+const sky = createSky();
+scene.add(sky.mesh);
+
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const sc = sun.shadow.camera;
+sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 160;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+
+const hemi = new THREE.HemisphereLight(0xbfd9ff, 0x4a6b2a, 1.0);
+scene.add(hemi);
+
+const dayNight = createDayNight({ sunLight: sun, hemiLight: hemi, scene, sky });
+const sunDir = dayNight.state.sunDir; // direção real do sol (atualizada todo frame)
+
+// ---------- Mundo ----------
+scene.add(createGround());
+
+// Montanhas no horizonte
+const mountains = createMountains();
+scene.add(mountains.mesh);
+
+// Vilarejo, pedras e árvores (montagem fixa, igual à do servidor: src/world/layout.js)
+const layout = buildWorldLayout();
+const { village, villageArea, rocks, trees } = layout;
+scene.add(village.group, rocks.group, trees.group);
+
+const grass = createGrass();
+grass.setSun(sunDir);
+grass.setLight(sun, renderer);
+grass.setClearings({ area: { ...villageArea, r: VILLAGE.z + 2 }, circles: village.clearCircles, segments: village.clearSegs });
+scene.add(grass.mesh);
+
+const leaves = createLeafParticles(sunDir);
+scene.add(leaves.mesh);
+
+const clouds = createClouds({ scene, sky });
+
+// Lagos com reflexo e especular
+const lakes = createLakes({ scene, renderer, sky, hideInReflection: [grass.mesh, leaves.mesh] });
+
+// ---------- Jogador ----------
+// Lista única de colisores do mundo (NPCs e modelos importados entram aqui também)
+const colliders = layout.colliders;
+const player = new Player(colliders);
+scene.add(player.object);
+
+// ---------- Lobisomem ----------
+const werewolf = createWerewolf(scene, colliders);
+
+// Aldeões do vilarejo (andam, conversam com E, fogem do lobisomem)
+const npcs = createNPCs({ scene, village, colliders });
+
+// Cercados com bois, vacas e ovelhas
+const animals = createAnimals({ scene, colliders });
+
+// ---------- Destruição das casas pelo vento ----------
+const destruction = createDestruction(scene, village.houses);
+
+// Poeira: desabamentos e terra levantada pelo vento forte
+// Cena dos efeitos (poderes, partículas, poeira): desenhada DEPOIS das nuvens volumétricas,
+// usando a profundidade do mundo. Assim os efeitos não ficam por baixo das nuvens.
+const fxScene = new THREE.Scene();
+fxScene.fog = scene.fog;
+const dust = createDust({ scene: fxScene });
+destruction.hooks.onBreak = (center, size) => dust.burst(center, size);
+
+// ---------- Importar modelos 3D (arrastar e soltar na tela ou botão no painel) ----------
+const importSettings = { height: 2, lastStatus: 'arraste um .fbx/.glb/.gltf/.obj na tela' };
+const mixers = [];
+async function importModels(files) {
+  importSettings.lastStatus = 'carregando...';
+  try {
+    const m = await loadModel(files, { height: importSettings.height });
+    const f = player.facing;
+    const x = player.position.x + Math.sin(f) * 4, z = player.position.z + Math.cos(f) * 4;
+    m.root.position.set(x, terrainHeight(x, z), z);
+    m.root.rotation.y = f + Math.PI; // de frente para o jogador
+    scene.add(m.root);
+    colliders.push({ x, z, r: Math.max(m.radius * 0.7, 0.3), h: Math.max(1, m.height || 3) });
+    if (m.animations.length) {
+      const mixer = new THREE.AnimationMixer(m.model);
+      mixer.clipAction(m.animations[0]).play();
+      mixers.push(mixer);
+    }
+    importSettings.lastStatus = 'ok: ' + m.name;
+  } catch (e) {
+    console.error(e);
+    importSettings.lastStatus = 'erro: ' + e.message;
+  }
+}
+enableDropImport(importModels);
+
+const keyboard = new Keyboard();
+const tpc = new ThirdPersonCamera(camera, renderer.domElement);
+// ---------- Teclas (registro central: o guia de teclas lê daqui) ----------
+keybinds.attach(renderer.domElement);
+keybinds.doc('Movimento', 'Andar', ['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+keybinds.doc('Movimento', 'Correr (segurar)', ['ShiftLeft']);
+keybinds.doc('Movimento', 'Pular', ['Space']);
+keybinds.doc('Movimento', 'Voar (liga / desliga)', ['KeyF']);
+keybinds.doc('Movimento', 'Voando: subir / descer', ['Space', 'KeyC'], 'Shift voa mais rápido');
+keybinds.doc('Câmera', 'Girar a câmera', ['MouseMove']);
+keybinds.doc('Câmera', 'Aproximar / afastar', ['Wheel']);
+keybinds.doc('Câmera', 'Travar o mouse na tela / soltar', ['Mouse0', 'Escape']);
+const shake = new ScreenShake(camera);
+// Ventania local (módulo reutilizável). O painel escolhe em quem ela fica; começa desligada.
+const windstorm = createWindstorm(scene);
+windstorm.settings.target = 'nenhum'; // nenhum | jogador | lobisomem
+
+// ---------- Vida (todo ser vivo tem vida; poderes e o lobisomem tiram) ----------
+const health = createHealth();
+// multiplayer: aldeões, animais, lobisomem e casas rodam no servidor; aqui só são desenhados
+// (a vida deles também vem do servidor)
+npcs.attachHealth(health);
+animals.attachHealth(health);
+if (MP) destruction.setRemote(true);
+const wolfLife = health.register({
+  kind: 'werewolf', name: 'Lobisomem', maxHp: health.baseHp('werewolf'), pos: werewolf.state.position,
+  get height() { return werewolf.settings.height; }, radius: 0.6,
+  getRoot: () => werewolf.state.root, active: () => werewolf.state.loaded,
+  knock: (vx, vy, vz) => werewolf.knockback(vx * 0.7, vy * 0.6, vz * 0.7),
+  onDeath() { werewolf.state.dead = true; },
+  onRevive() {
+    werewolf.state.dead = false;
+    if (!MP) werewolf.bringNear(player.position, player.facing + Math.PI);
+    werewolf.state.knock.set(0, 0, 0);
+  },
+});
+wolfLife.netId = 'w';
+const playerSpawn = player.position.clone();
+const me = health.register({
+  kind: 'player', name: 'Você', maxHp: health.settings.playerHp, maxEssence: health.settings.playerEssence,
+  pos: player.position, height: 1.8, getRoot: () => player.object, ownFall: true,
+  knock(vx, vy, vz) { player.velocity.x += vx; player.velocity.z += vz; if (!player.flying) player.velocity.y = Math.max(player.velocity.y, vy); },
+  onDeath() {
+    // cai de costas e fica no chão até renascer
+    player.playAction({ dur: 1e9, lockMove: true, pose(m, t) {
+      const k = THREE.MathUtils.smoothstep(t, 0, 0.6);
+      m.root.rotation.x = -1.5 * k;
+      m.armL.rotation.x = -2.4 * k; m.armR.rotation.x = -2.2 * k; m.armL.rotation.z = -0.5 * k; m.armR.rotation.z = 0.5 * k;
+    } });
+    player.flying = false;
+  },
+  onRevive() {
+    player.action = null;
+    player.object.rotation.x = 0;
+    player.position.copy(playerSpawn);
+    player.velocity.set(0, 0, 0);
+  },
+});
+
+// Poderes (modulares: cada poder é um arquivo em src/powers/)
+const powers = createPowerSystem({
+  scene: fxScene, worldScene: scene, camera, player,
+  world: {
+    npcs, animals, destruction, werewolf, grass, shake, colliders, health, playerLife: me,
+    isBusy: () => !!npcs.talking,
+    onNoEssence: () => hud.noEssence(),
+    targets: () => {
+      const out = [];
+      for (const e of health.entities) if (e !== me && e.alive && e.active()) out.push(e.pos);
+      return out;
+    },
+  },
+});
+registerAllPowers(powers);
+
+health.setDeathFX(createDeathFX({ fx: powers.fx, health }));
+
+// ---------- Combate corpo a corpo (modular: src/combat/) ----------
+const isDown = (...c) => keyboard.has(...c);
+const combat = createCombat({
+  fxScene, camera, tpc, keybinds, health, fx: powers.fx, shake, wind,
+  getMoveInput: () => ({
+    forward: (isDown('KeyW', 'ArrowUp') ? 1 : 0) - (isDown('KeyS', 'ArrowDown') ? 1 : 0),
+    right: (isDown('KeyD', 'ArrowRight') ? 1 : 0) - (isDown('KeyA', 'ArrowLeft') ? 1 : 0),
+  }),
+  isBusy: () => !!npcs.talking || keyguide.open,
+  authority: !MP, // multiplayer: o servidor decide acertos e dano
+});
+const playerFighter = combat.addFighter({ name: 'Você', character: player, life: me, team: 'player' });
+if (!MP) combat.setPlayer(playerFighter); // no multiplayer o módulo de rede liga (manda os comandos)
+// boneco de treino perto do início
+// solo: boneco local. Multiplayer: o boneco vive no servidor (aqui só as configurações e botões)
+let mp = null;
+const dummy = MP
+  ? { settings: dummySettings(), get life() { return mp?.dummyProxy.life || null; }, bringTo() { mp?.dummyProxy.bringTo(); }, update() {} }
+  : createDummy({ scene, colliders, health, combat, position: { x: playerSpawn.x + 3, z: playerSpawn.z + 7 }, enemy: () => playerFighter });
+werewolf.onAttack = (dmg, dx, dz) => {
+  if (!me.alive) return;
+  health.damage(me, dmg);
+  if (me.alive) playerFighter.hurt({ stun: 0.35 }, dx * 7, dz * 7, null);
+  shake.impulse(0.5);
+};
+keybinds.doc('Poderes', 'Usar poder 1 / 2 / 3', ['Digit1', 'Digit2', 'Digit3']);
+keybinds.doc('Poderes', 'Trocar elemento', ['KeyQ']);
+keybinds.doc('Mundo', 'Conversar com aldeão / próxima fala', ['KeyE']);
+keybinds.doc('Interface', 'Painel de desenvolvimento', ['Backquote']);
+// guia de teclas (H): mostra também as sequências de cada arma
+const SEQ = { light: '<kbd class="l">Esq</kbd>', heavy: '<kbd class="h">Dir</kbd>', run: '<kbd>Shift</kbd>+' };
+const keyguide = createKeyGuide({
+  keybinds,
+  sections: () => Object.values(WEAPONS).map((w) => ({
+    title: `Sequências — ${w.icon || ''} ${w.name}`,
+    html: comboList(w.id, 4).slice(0, 9).map((c) => `<div class="combo">${c.seq.map((k) => SEQ[k]).join(' ')} <span class="n">${c.names.join(' → ')}</span></div>`).join('')
+      + '<div class="combo n" style="opacity:.55">Esq = botão esquerdo, Dir = botão direito. Aperte no ritmo do golpe.</div>',
+  })),
+});
+const hud = createHUD({ health, camera, me });
+
+const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, clouds, grass, leaves, lakes });
+const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
+  combatCtx: { combat, tpc, dummy, keyguide, player } });
+
+// ---------- Multiplayer ----------
+if (MP) {
+  const WIND_KEYS = ['strength', 'direction', 'wander', 'wanderAngle', 'wanderTime', 'gustiness', 'eventGain', 'eventMax', 'eventDecay', 'linger', 'waveRecover', 'waveBounce', 'waveDrag', 'waveSpread'];
+  const PERSONAL = ['element', 'hud', 'crosshair']; // cada um tem o seu
+  const CLOUD_QUALITY = ['mode', 'steps', 'lightSteps', 'resolution', 'simpleCount']; // qualidade gráfica: de cada computador
+  const toSync = [
+    ['combat', combat.settings],
+    ['health', health.settings, Object.keys(health.settings).filter((k) => k !== 'alive' && k !== 'dead')],
+    ['weapons', WEAPONS],
+    ['day', dayNight.settings],
+    ['wind', wind, WIND_KEYS],
+    ['powers', powers.settings, Object.keys(powers.settings).filter((k) => !PERSONAL.includes(k))],
+    ['fx', powers.fx.settings, Object.keys(powers.fx.settings).filter((k) => k !== 'quality' && k !== 'alive')],
+    ['explosion', powers.explosions.settings],
+    ['clouds', clouds.settings, Object.keys(clouds.settings).filter((k) => !CLOUD_QUALITY.includes(k))],
+    ['werewolf', werewolf.settings],
+    ['windstorm', windstorm.settings],
+    ['animals', animals.settings],
+    ['npcs', npcs.settings],
+    ['destruction', destruction.settings, Object.keys(destruction.settings).filter((k) => k !== 'destroyed' && k !== 'debris')],
+    ...powers.list.map((p) => ['pw.' + p.id, p.settings]),
+  ];
+  mp = createMultiplayer({
+    net: session.net, joined: session.joined, me: session.me,
+    game: { scene, colliders, player, me, health, combat, powers, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+      world: { werewolf, wolfLife, animals, npcs, destruction }, shake,
+      setSpawn: (p) => playerSpawn.copy(p) },
+  });
+}
+
+// ---------- Desempenho (F3): medidas e qualidade gráfica deste computador ----------
+const perf = createPerfPanel({ renderer, gfx, keybinds, presets: PRESETS.filter((p) => p !== 'Personalizado'), getNet: () => mp?.netStats || null });
+// a escolha salva neste navegador vale por cima do config.json (que é de quem hospeda)
+Promise.resolve(panel.ready).then(() => perf.applySaved());
+
+// ---------- Loop ----------
+const clock = new THREE.Clock();
+let time = 0;
+
+function frame() {
+  perf.frame();
+  perf.cpuBegin();
+  const dtReal = Math.min(clock.getDelta(), 1 / 20); // evita saltos após travadas/aba em segundo plano
+  let dt = dtReal * combat.step(dtReal);             // parada de impacto dos golpes
+  // multiplayer: o input vira mensagem para o servidor (e o corpo é previsto com os mesmos valores)
+  let input = keyboard.read(), yaw = tpc.yaw;
+  if (mp) ({ dt, input, yaw } = mp.beginFrame(dt, input, yaw));
+  time += dt;
+
+  player.update(dt, input, yaw);
+  dummy.update(dt);
+  combat.update(dt);
+  wind.update(dt);
+  if (!MP) werewolf.update(dt, player.position, me.alive); // multiplayer: mp.endFrame desenha o do servidor
+  {
+    const t = windstorm.settings.target;
+    const at = t === 'jogador' ? player.position : t === 'lobisomem' && wolfLife.alive ? werewolf.state.position : null;
+    windstorm.update(dt, at, t === 'lobisomem' ? 0.75 + 0.25 * (werewolf.state.moving || 0) : 1);
+  }
+  destruction.update(dt);
+  mixers.forEach((mx) => mx.update(dt));
+  mp?.endFrame(dt); // corrige o próprio corpo e move os outros jogadores
+  tpc.update(dt, player.object.position);
+  // Tremor: vento global + vento local do lobisomem sentido pelo jogador
+  shake.update(dt, wind.current + wind.gustAt(player.position)); // depois da câmera
+
+  const push = 1 - THREE.MathUtils.clamp(player.heightAboveGround / 0.8, 0, 1);
+  grass.update(time, player.position, push);
+  leaves.update(dt, player.position);
+
+  // Dia e noite: sol/lua, céu, luzes, neblina
+  dayNight.update(dt);
+  const ds = dayNight.state;
+  grass.setSun(ds.lightDir);
+  leaves.setSun(ds.lightDir);
+  sky.uniforms.uTime.value = time;
+  setVillageNight(ds.night);
+  // neblina se afasta com a altura da câmera (voando alto dá para ver longe)
+  const camAlt = Math.max(0, camera.position.y - terrainHeight(camera.position.x, camera.position.z));
+  scene.fog.near = 90 + camAlt * 1.5;
+  scene.fog.far = 520 + camAlt * 4;
+  mountains.update(ds, sky.uniforms, scene.fog);
+  lakes.update(dt, ds, sky.uniforms);
+  dust.setSun(ds.lightDir);
+  dust.update(dt, { center: player.position, camera, renderer });
+  powers.update(dt, renderer);
+  health.applyMax();
+  health.update(dt);
+  hud.update(dt);
+  const npcCtx = { playerPos: player.position, werewolfPos: wolfLife.alive ? werewolf.state.position : null, dayState: ds, windStrength: wind.current, destroyed: destruction.settings.destroyed, camera };
+  if (!MP) {
+    animals.update(dt, { werewolfPos: werewolf.state.position, windStrength: wind.current, time });
+    npcs.update(dt, npcCtx);
+  } else npcs.interact(dt, npcCtx); // conversa e nomes (a simulação é do servidor)
+
+  // Luz direcional (sol ou lua) acompanha o jogador para a sombra ficar nítida por perto
+  // (alvo no chão embaixo do jogador: voando alto, a sombra continua no chão)
+  sun.target.position.set(player.position.x, terrainHeight(player.position.x, player.position.z), player.position.z);
+  sun.position.copy(sun.target.position).addScaledVector(ds.lightDir, 80);
+
+  clouds.update(dt, camera, renderer, ds);
+  perf.cpuEnd();
+  gfx.render(ds.sunDir, THREE.MathUtils.smoothstep(ds.sunDir.y, -0.02, 0.08));
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  gfx.resize();
+  lakes.resize();
+});
+// Acesso para depuração no console
+window.__game = { perf, player, tpc, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, health, hud, windstorm, combat, dummy, keybinds, keyguide, get mp() { return mp; } };

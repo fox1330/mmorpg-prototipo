@@ -1,0 +1,270 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Pass } from 'three/addons/postprocessing/Pass.js';
+
+// ---------------------------------------------------------------------------
+// Configuração gráfica + pós-processamento.
+// Presets: 'Simples' (leve, sem pós) e 'Cinematográfico' (sombras suaves em alta,
+// bloom, raios de sol, color grading/vinheta, nuvens volumétricas).
+// Qualquer ajuste manual muda o preset para 'Personalizado'.
+// ---------------------------------------------------------------------------
+
+export const PRESETS = ['Simples', 'Equilibrado', 'Cinematográfico', 'Personalizado'];
+
+// Raios de sol (god rays) em espaço de tela: borra radialmente as partes claras
+// perto do sol em direção a ele. Árvores/casas na frente do sol escurecem os raios.
+const GodRaysShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uSun: { value: new THREE.Vector2(0.5, 0.5) },
+    uAspect: { value: 1 },
+    uIntensity: { value: 0.6 },
+    uVisible: { value: 0 },
+    uThreshold: { value: 1.0 },
+    uDecay: { value: 0.965 },
+    uDensity: { value: 0.85 },
+    uTint: { value: new THREE.Color(1, 0.95, 0.85) },
+  },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uSun; uniform float uAspect, uIntensity, uVisible, uThreshold, uDecay, uDensity;
+    uniform vec3 uTint;
+    varying vec2 vUv;
+    #define SAMPLES 64
+    void main() {
+      vec3 base = texture2D(tDiffuse, vUv).rgb;
+      if (uVisible <= 0.001) { gl_FragColor = vec4(base, 1.0); return; }
+      vec2 delta = (vUv - uSun) * uDensity / float(SAMPLES);
+      vec2 c = vUv;
+      float illum = 1.0;
+      vec3 acc = vec3(0.0);
+      for (int i = 0; i < SAMPLES; i++) {
+        c -= delta;
+        vec3 s = texture2D(tDiffuse, c).rgb;
+        float lum = max(dot(s, vec3(0.299, 0.587, 0.114)) - uThreshold, 0.0);
+        vec2 dd = (c - uSun) * vec2(uAspect, 1.0);
+        float near = 1.0 - smoothstep(0.0, 0.35, length(dd));
+        acc += s * lum * near * illum;
+        illum *= uDecay;
+      }
+      gl_FragColor = vec4(base + acc * (1.0 / float(SAMPLES)) * 2.0 * uIntensity * uVisible * uTint, 1.0);
+    }
+  `,
+};
+
+// Color grading final (em sRGB): saturação, contraste, temperatura e vinheta
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uSat: { value: 1.1 },
+    uContrast: { value: 1.06 },
+    uWarm: { value: 0.3 },
+    uVignette: { value: 0.35 },
+  },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float uSat, uContrast, uWarm, uVignette;
+    varying vec2 vUv;
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, uSat);
+      col = (col - 0.5) * uContrast + 0.5;
+      col *= mix(vec3(1.0), vec3(1.06, 1.0, 0.92), uWarm);
+      float v = smoothstep(0.95, 0.3, length(vUv - 0.5) * 1.25);
+      col *= mix(1.0, v, uVignette);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    }
+  `,
+};
+
+export function createGraphics({ renderer, scene, fxScene = null, camera, sunLight, clouds, grass, leaves, lakes }) {
+  const settings = {
+    preset: 'Cinematográfico',
+    pixelRatio: Math.min(devicePixelRatio, 2),
+    shadows: true,
+    shadowRes: 2048,
+    softShadows: true,
+    exposure: 0.9,
+    bloom: true,
+    bloomStrength: 0.35,
+    bloomThreshold: 0.85,
+    godRays: true,
+    godRayIntensity: 0.7,
+    grading: true,
+    saturation: 1.1,
+    contrast: 1.06,
+    warmth: 0.3,
+    vignette: 0.35,
+  };
+
+  const presets = {
+    'Simples': {
+      gfx: { pixelRatio: 1, shadows: true, shadowRes: 1024, softShadows: false, bloom: false, godRays: false, grading: false },
+      clouds: { mode: 'Simples', simpleCount: 110 },
+      grass: { distance: 30, density: 14, castShadows: false },
+      lakes: { reflections: false },
+      leaves: { count: 2000 },
+    },
+    // meio-termo: boa aparência, bem mais leve (sem raios de sol, nuvens e reflexos em resolução menor)
+    'Equilibrado': {
+      gfx: { pixelRatio: 1, shadows: true, shadowRes: 2048, softShadows: false, bloom: true, bloomStrength: 0.3, godRays: false, grading: true, vignette: 0.3, saturation: 1.08, contrast: 1.04, warmth: 0.25 },
+      clouds: { mode: 'Volumétrica', steps: 28, lightSteps: 2, resolution: 0.33 },
+      grass: { distance: 40, density: 18, castShadows: false },
+      lakes: { reflections: true, resolution: 0.33 },
+      leaves: { count: 3500 },
+    },
+    'Cinematográfico': {
+      gfx: { pixelRatio: Math.min(devicePixelRatio, 2), shadows: true, shadowRes: 4096, softShadows: true, bloom: true, bloomStrength: 0.35, godRays: true, godRayIntensity: 0.7, grading: true, vignette: 0.35, saturation: 1.1, contrast: 1.06, warmth: 0.3 },
+      clouds: { mode: 'Volumétrica', steps: 56, lightSteps: 3, resolution: 0.5 },
+      grass: { distance: 50, density: 22, castShadows: true, castDistance: 25 },
+      lakes: { reflections: true, resolution: 0.5 },
+      leaves: { count: 5000 },
+    },
+  };
+
+  // ---------- Pós-processamento ----------
+  const size = new THREE.Vector2();
+  renderer.getSize(size);
+  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  // profundidade da cena disponível para as nuvens volumétricas (oclusão no espaço)
+  rt.depthTexture = new THREE.DepthTexture(size.x, size.y);
+  rt.depthTexture.type = THREE.UnsignedIntType;
+  const composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(clouds.pass); // nuvens no espaço: antes dos raios de sol e do bloom
+  // efeitos (poderes, partículas): depois das nuvens, no mesmo alvo (usa a profundidade do mundo)
+  class FxPass extends Pass {
+    constructor() { super(); this.needsSwap = false; }
+    render(renderer, writeBuffer, readBuffer) {
+      if (!fxScene) return;
+      const ac = renderer.autoClear;
+      renderer.autoClear = false;
+      renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+      renderer.render(fxScene, camera);
+      renderer.autoClear = ac;
+    }
+  }
+  composer.addPass(new FxPass());
+  const godPass = new ShaderPass(GodRaysShader);
+  composer.addPass(godPass);
+  // proteção: um pixel NaN/infinito (efeito com conta inválida) vira uma tela preta piscando
+  // quando o bloom espalha ele; aqui ele é trocado por 0 e o brilho é limitado antes do bloom
+  const sanitizePass = new ShaderPass({
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+      void main() {
+        vec4 c = texture2D(tDiffuse, vUv);
+        if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+        gl_FragColor = vec4(min(c.rgb, vec3(2000.0)), c.a);
+      }`,
+  });
+  composer.addPass(sanitizePass);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), settings.bloomStrength, 0.6, settings.bloomThreshold);
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+  const gradePass = new ShaderPass(GradeShader);
+  composer.addPass(gradePass);
+
+  // ---------- Aplicação ----------
+  let appliedShadowKey = '';
+  function refreshMaterials() {
+    (fxScene ? [scene, fxScene] : [scene]).forEach((sc) => sc.traverse((o) => {
+      const m = o.material;
+      if (!m) return;
+      (Array.isArray(m) ? m : [m]).forEach((mm) => { mm.needsUpdate = true; });
+    }));
+  }
+
+  function apply() {
+    if (Math.abs(renderer.getPixelRatio() - settings.pixelRatio) > 1e-3) {
+      renderer.setPixelRatio(settings.pixelRatio);
+      composer.setPixelRatio(settings.pixelRatio);
+      resize();
+    }
+    renderer.toneMappingExposure = settings.exposure;
+
+    const key = `${settings.shadows}|${settings.shadowRes}|${settings.softShadows}`;
+    if (key !== appliedShadowKey) {
+      const typeChanged = appliedShadowKey && appliedShadowKey.split('|')[2] !== String(settings.softShadows);
+      appliedShadowKey = key;
+      renderer.shadowMap.enabled = settings.shadows;
+      renderer.shadowMap.type = settings.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      sunLight.castShadow = settings.shadows;
+      const res = Math.max(256, Math.min(8192, Math.round(settings.shadowRes)));
+      if (sunLight.shadow.mapSize.x !== res) {
+        sunLight.shadow.mapSize.set(res, res);
+        sunLight.shadow.map?.dispose();
+        sunLight.shadow.map = null;
+      }
+      if (typeChanged) refreshMaterials();
+    }
+
+    bloomPass.enabled = settings.bloom;
+    bloomPass.strength = settings.bloomStrength;
+    bloomPass.threshold = settings.bloomThreshold;
+    godPass.enabled = settings.godRays;
+    godPass.uniforms.uIntensity.value = settings.godRayIntensity;
+    gradePass.enabled = settings.grading;
+    gradePass.uniforms.uSat.value = settings.saturation;
+    gradePass.uniforms.uContrast.value = settings.contrast;
+    gradePass.uniforms.uWarm.value = settings.warmth;
+    gradePass.uniforms.uVignette.value = settings.vignette;
+  }
+
+  function applyPreset(name) {
+    const p = presets[name];
+    if (!p) return;
+    Object.assign(settings, p.gfx);
+    Object.assign(clouds.settings, p.clouds);
+    Object.assign(grass.settings, p.grass);
+    Object.assign(leaves.settings, p.leaves);
+    if (lakes && p.lakes) Object.assign(lakes.settings, p.lakes);
+    settings.preset = name;
+    apply();
+  }
+
+  function resize() {
+    renderer.getSize(size);
+    composer.setSize(size.x, size.y);
+  }
+
+  const sunWorld = new THREE.Vector3();
+  const sunNdc = new THREE.Vector3();
+  const camDir = new THREE.Vector3();
+  function render(sunDir, sunVisible) {
+    // nuvens volumétricas precisam da profundidade da cena: sempre pelo compositor
+    const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled;
+    if (!usePost) {
+      renderer.render(scene, camera);
+      if (fxScene) {
+        const ac = renderer.autoClear; renderer.autoClear = false;
+        renderer.render(fxScene, camera);
+        renderer.autoClear = ac;
+      }
+      return;
+    }
+    if (settings.godRays) {
+      // posição do sol na tela; some quando sai da tela ou está atrás da câmera
+      sunWorld.copy(camera.position).addScaledVector(sunDir, 1000);
+      sunNdc.copy(sunWorld).project(camera);
+      camera.getWorldDirection(camDir);
+      const facing = camDir.dot(sunDir);
+      const off = Math.max(Math.abs(sunNdc.x), Math.abs(sunNdc.y));
+      const vis = facing > 0 ? (1 - THREE.MathUtils.smoothstep(off, 1.0, 1.6)) * sunVisible : 0;
+      godPass.uniforms.uSun.value.set(sunNdc.x * 0.5 + 0.5, sunNdc.y * 0.5 + 0.5);
+      godPass.uniforms.uVisible.value = vis;
+      godPass.uniforms.uAspect.value = size.x / Math.max(size.y, 1);
+    }
+    composer.render();
+  }
+
+  applyPreset(settings.preset);
+  return { settings, apply, applyPreset, render, resize };
+}

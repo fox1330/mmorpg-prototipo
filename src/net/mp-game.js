@@ -1,0 +1,495 @@
+import * as THREE from 'three';
+import { Player } from '../player.js';
+import { WEAPONS, createWeaponHolder } from '../combat/weapons.js';
+import { CLIPS } from '../combat/anim/clips.js';
+import { sampleClip, applyPose } from '../combat/anim/animator.js';
+import { createSettingsSync, createSettingsStore } from './settings-sync.js';
+import { packInput, unpackInput, canEdit, INTERP_DELAY } from './protocol.js';
+import { httpBaseOf } from './client.js';
+
+// ---------------------------------------------------------------------------
+// Multiplayer no navegador. O servidor é a verdade; aqui:
+//   • o próprio corpo é PREVISTO (responde na hora) e corrigido pela foto do servidor
+//   • os outros (jogadores e boneco) são bonecos que seguem as fotos com um pequeno atraso (interpolação)
+//   • lobisomem, animais, aldeões e casas são simulados no servidor: aqui só desenhados
+//   • poderes: o servidor calcula; cada navegador desenha (o de quem lançou, na hora)
+//   • acertos, mortes e poderes chegam como eventos e viram efeitos
+//   • configurações do painel: host/admin mudam, todos recebem
+//
+//   const mp = createMultiplayer({ net, joined, me: conta, game: { ... } })
+//   no quadro:  const f = mp.beginFrame(dt, input, yaw) → player.update(f.dt, f.input, f.yaw) → ... → mp.endFrame(dt)
+// ---------------------------------------------------------------------------
+const lerpAngle = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
+const COLORS = [0x2f5fa8, 0xa83232, 0x2f8a46, 0x8a4fb0, 0xc07a1e, 0x1e8c8c, 0xb0476f, 0x5a6b2a];
+const colorFor = (id) => COLORS[[...String(id)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
+
+const css = document.createElement('style');
+css.textContent = `
+  #netchip { position: fixed; right: 14px; bottom: 14px; z-index: 7; font: 600 11.5px system-ui, sans-serif; color: #e8edf4; background: rgba(10,12,16,.6);
+    border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 6px 10px; display: flex; gap: 10px; align-items: center; }
+  #netchip b { color: #9fd0ff; }
+  #netchip button { cursor: pointer; border: 0; border-radius: 6px; padding: 3px 8px; font: 600 11px system-ui, sans-serif; background: rgba(255,255,255,.12); color: #fff; }
+  #nettoasts { position: fixed; right: 14px; bottom: 52px; z-index: 7; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none; }
+  #nettoasts div { font: 600 12px system-ui, sans-serif; color: #fff; background: rgba(10,12,16,.7); border-radius: 8px; padding: 5px 10px; transition: opacity .4s; }
+  .nametag { position: fixed; z-index: 5; pointer-events: none; transform: translate(-50%, -100%); font: 700 12px system-ui, sans-serif; color: #fff;
+    text-shadow: 0 1px 3px #000, 0 0 6px rgba(0,0,0,.6); white-space: nowrap; }
+  .nametag i { font-style: normal; color: #ffd27a; margin-left: 4px; }
+`;
+document.head.appendChild(css);
+
+export function createMultiplayer({ net, joined, me: account, game }) {
+  const { scene, colliders, player, me, health, combat, powers, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  let role = joined.you.role;
+  const myId = joined.you.id;
+  me.netId = myId;
+  me.name = account.name;
+  me.localEssence = true; // recarrega aqui entre as fotos (previsão); o valor certo vem do servidor
+  let lastCastAt = -1e9;
+
+  // ---------- modo espelho: a vida é do servidor (o dano daqui não vale) ----------
+  health.setRemote({ damage() {}, dot() {} });
+  // poder: vai como comando na ordem dos inputs (o servidor lança no mesmo ponto do movimento)
+  powers && (powers.ctx.world.onCast = (p, info) => (lastCastAt = performance.now(), net.send({ t: 'cmd', s: seq + 1,
+    c: { t: 'cast', id: p.id, aim: info.aim.toArray().map((v) => +v.toFixed(2)), dir: info.dir.toArray().map((v) => +v.toFixed(3)) } })));
+  // mundo do servidor: botões do painel e conversa viram mensagens
+  if (world) {
+    world.destruction.hooks.onRebuild = () => net.send({ t: 'admin', a: 'rebuild' });
+    world.npcs.respawn = () => net.send({ t: 'admin', a: 'respawnNpcs' });
+    world.werewolf.bringNear = () => net.send({ t: 'admin', a: 'bringWolf' });
+    world.npcs.hooks.onTalk = (n, on) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'talk', i: world.npcs.list.indexOf(n), on } });
+  }
+
+  // ---------- corpo próprio: previsão + correção ----------
+  player.position.set(joined.spawn.x, joined.spawn.y, joined.spawn.z);
+  game.setSpawn?.(player.position);
+  let seq = 0;
+  const history = new Map();             // número do input → posição prevista depois dele
+  const renderOff = new THREE.Vector3(); // diferença só visual (some devagar): correção sem tranco
+  const stats = { err: 0, corrections: 0 };
+  let lastWeaponCmd = -1e9, flyMismatch = 0;
+
+  combat.setPlayer(playerFighter, {
+    send: (c) => { if (c.t === 'weapon') lastWeaponCmd = performance.now(); net.send({ t: 'cmd', s: seq + 1, c }); },
+    netId: (e) => e.netId ?? null,
+  });
+
+  function beginFrame(dt, input, yaw) {
+    // hora do dia mudada no painel (o servidor sobrescreve todo quadro: confere já)
+    if (settingsReady && envDay !== null && canEdit(role) && Math.abs(dayNight.settings.time - lastDaySet) > 1e-6) {
+      net.send({ t: 'set', patches: [{ n: 'day', p: 'time', v: dayNight.settings.time }] });
+      envDay = dayNight.settings.time; envTm = serverNow();
+    }
+    pollSettings(dt); // só pega o que o painel mudou entre os quadros
+    seq++;
+    const msg = packInput(seq, dt, input, yaw);
+    // durante um poder o corpo é deste navegador (o servidor ainda não roda poderes)
+    const a = player.action;
+    const own = a && !a.clip && me.alive;
+    const u = unpackInput(msg); // usa os mesmos valores arredondados que o servidor vai usar
+    if (own) {
+      // manda a posição DEPOIS do quadro (endFrame), quando ela existe
+      pendingOwn = msg;
+      return { dt: u.dt, input: u.input, yaw: u.yaw };
+    }
+    net.send(msg);
+    return { dt: u.dt, input: u.input, yaw: u.yaw };
+  }
+  let pendingOwn = null;
+
+  // ---------- os outros ----------
+  const remotes = new Map(); // id → remoto
+  function lifeOf(id) {
+    if (id === myId) return me;
+    const r = remotes.get(id);
+    if (r) return r.life;
+    if (!world) return null;
+    if (id === 'w') return world.wolfLife;
+    const i = +String(id).slice(1);
+    if (id[0] === 'n') return world.npcs.list[i]?.life || null;
+    if (id[0] === 'a') return world.animals.animals[i]?.life || null;
+    return null;
+  }
+  // vida das criaturas (vem na foto: lobisomem, aldeões, animais)
+  function creatureLives() {
+    if (!world) return [];
+    return [world.wolfLife, ...world.npcs.list.map((n) => n.life), ...world.animals.animals.map((a) => a.life)];
+  }
+  function tagLives() {
+    if (!world) return;
+    world.npcs.list.forEach((n, i) => { if (n.life) n.life.netId = 'n' + i; });
+    world.animals.animals.forEach((a, i) => { if (a.life) a.life.netId = 'a' + i; });
+  }
+  const wbuf = []; // fotos do mundo (lobisomem, animais, aldeões) para interpolar
+  function fighterOf(id) { return id === myId ? playerFighter : remotes.get(id)?.fighter || null; }
+
+  function makeRemote(s) {
+    const isDummy = s.k === 'd';
+    const ch = new Player(colliders, {
+      position: { x: s.x, z: s.z },
+      model: isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
+    });
+    ch.position.set(s.x, s.y, s.z);
+    scene.add(ch.object);
+    if (isDummy) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.14, 20), new THREE.MeshBasicMaterial({ color: 0xc0392b, side: THREE.DoubleSide }));
+      ring.position.set(0, 0.42, 0.27);
+      ch.model.torso.add(ring);
+    }
+    const weapons = createWeaponHolder(ch.model, { start: s.w || 'fists' });
+    const r = { id: s.id, kind: s.k, name: s.n, ch, weapons, buf: [], stanceW: 0, tag: null };
+    // lutador "de vitrine": só o que os efeitos precisam ler (estado vem do servidor)
+    r.fighter = {
+      netId: s.id, character: ch, weapons, state: 'free', move: null, moveId: null, moveT: 0, target: null, hitStreak: 0,
+      get u() { return this.move ? this.moveT / this.move.dur : 0; },
+      get weapon() { return weapons.def; },
+      get alive() { return r.life.alive; },
+    };
+    r.life = health.register({
+      kind: isDummy ? 'dummy' : 'rplayer', name: s.n, maxHp: s.mh, pos: ch.position, height: 1.8, radius: isDummy ? 0.45 : 0.4,
+      getRoot: () => ch.object, ownFall: true,
+      knock() {}, // empurrão: o servidor calcula
+      onDeath() {
+        ch.playAction({ dur: 1e9, lockMove: true, pose(m, t) { m.root.rotation.x = -1.5 * THREE.MathUtils.smoothstep(t, 0, 0.6); } });
+      },
+      onRevive() { ch.action = null; ch.object.rotation.x = 0; ch.object.visible = true; },
+    });
+    r.life.netId = s.id;
+    r.life.hp = s.hp;
+    if (!s.al) { r.life.alive = false; r.life.hp = 0; }
+    if (!isDummy) {
+      r.tag = document.createElement('div');
+      r.tag.className = 'nametag';
+      document.body.appendChild(r.tag);
+    }
+    remotes.set(s.id, r);
+    return r;
+  }
+  function dropRemote(id) {
+    const r = remotes.get(id);
+    if (!r) return;
+    scene.remove(r.ch.object);
+    health.unregister(r.life);
+    const i = colliders.indexOf(r.ch.selfCollider);
+    if (i >= 0) colliders.splice(i, 1);
+    if (playerFighter.target === r.life) combat.setLock(null);
+    r.tag?.remove();
+    remotes.delete(id);
+  }
+
+  // ---------- relógio do servidor ----------
+  let clockOff = null; // tempo do servidor - tempo local (s)
+  const serverNow = () => performance.now() / 1000 + (clockOff ?? 0);
+
+  // ---------- fotos ----------
+  // diagnóstico (tela F3): fotos por segundo e tempo do servidor por passo
+  const netStats = { snapsPerSec: 0, serverMs: 0, get ping() { return net.ping; } };
+  let snapCount = 0, snapT = performance.now();
+  net.on('snap', (m) => {
+    snapCount++;
+    if (performance.now() - snapT >= 1000) { netStats.snapsPerSec = snapCount * 1000 / (performance.now() - snapT); snapCount = 0; snapT = performance.now(); }
+    if (m.sv != null) netStats.serverMs = m.sv;
+    const off = m.tm - performance.now() / 1000;
+    // o atraso da rede só faz a foto chegar "velha": fica com a estimativa mais nova, devagar
+    clockOff = clockOff === null ? off : off > clockOff ? clockOff + (off - clockOff) * 0.5 : clockOff + (off - clockOff) * 0.02;
+    const seen = new Set();
+    for (const s of m.e) {
+      seen.add(s.id);
+      if (s.id === myId) { reconcile(m.ack, s); continue; }
+      const r = remotes.get(s.id) || makeRemote(s);
+      r.buf.push({ tm: m.tm, s });
+      if (r.buf.length > 30) r.buf.shift();
+      if (r.life.alive) health.setHp(r.life, s.hp, s.mh); else r.life.maxHp = s.mh;
+      if (s.al && !r.life.alive) health.revive(r.life);
+      r.name = s.n;
+    }
+    for (const id of [...remotes.keys()]) if (!seen.has(id)) dropRemote(id);
+    // mundo: criaturas (interpoladas no quadro), casas e vida
+    if (world && m.w) {
+      wbuf.push({ tm: m.tm, w: m.w, an: m.an, np: m.np });
+      if (wbuf.length > 30) wbuf.shift();
+      if (m.hs) world.destruction.applyNet(m.hs);
+      if (Array.isArray(m.ch)) {
+        tagLives();
+        creatureLives().forEach((l, i) => {
+          if (!l || 2 * i + 1 >= m.ch.length) return;
+          const hp = m.ch[2 * i], mh = m.ch[2 * i + 1];
+          if (hp > 0 && !l.alive) health.revive(l);
+          if (l.alive) { if (hp <= 0) health.kill(l, 'fall'); else health.setHp(l, hp, mh); }
+        });
+      }
+    }
+    // ambiente: hora do dia e vento
+    if (m.env) {
+      envDay = m.env.day; envTm = m.tm;
+      wind._t = m.env.wt; wind._wOff = m.env.wo; wind._wTarget = m.env.wo; wind._wTimer = 1e9;
+      if (m.env.wb != null) wind.boost = m.env.wb;
+    }
+  });
+  let envDay = null, envTm = 0, lastDaySet = NaN;
+
+  function reconcile(ack, s) {
+    if (me.alive) health.setHp(me, s.hp, s.mh); else me.maxHp = s.mh;
+    if (s.al && !me.alive) health.revive(me);
+    playerFighter.hitStreak = s.sk;
+    // essência: a do servidor (logo depois de lançar, a foto ainda pode ser de antes do gasto)
+    if (s.em != null) {
+      me.maxEssence = s.em;
+      me.essence = performance.now() - lastCastAt < 500 ? Math.min(me.essence, s.es) : s.es;
+    }
+    // arma: o servidor manda (depois de um tempinho do último comando, para não piscar)
+    if (s.w && s.w !== playerFighter.weapons.id && performance.now() - lastWeaponCmd > 600 && playerFighter.state === 'free') playerFighter.weapons.set(s.w);
+    // voo diferente por mais de meio segundo (já confirmado pelo servidor): segue o servidor
+    if (!!s.fl !== player.flying) { flyMismatch ||= performance.now(); if (performance.now() - flyMismatch > 500) { player.flying = !!s.fl; flyMismatch = 0; } }
+    else flyMismatch = 0;
+    const pred = history.get(ack);
+    for (const k of history.keys()) if (k <= ack) history.delete(k);
+    if (!pred) return;
+    const ex = s.x - pred.x, ey = s.y - pred.y, ez = s.z - pred.z;
+    const e = Math.hypot(ex, ey, ez);
+    stats.err = e;
+    if (e < 0.01) return;
+    stats.corrections++;
+    // corrige o estado já (e as previsões ainda não confirmadas); o desenho se ajusta suave
+    player.position.x += ex; player.position.y += ey; player.position.z += ez;
+    for (const p of history.values()) { p.x += ex; p.y += ey; p.z += ez; }
+    if (e < 5) renderOff.x -= ex, renderOff.y -= ey, renderOff.z -= ez;
+    else { renderOff.set(0, 0, 0); player.velocity.set(s.vx, s.vy, s.vz); player.flying = !!s.fl; }
+  }
+
+  // ---------- eventos ----------
+  const toasts = document.createElement('div');
+  toasts.id = 'nettoasts';
+  document.body.appendChild(toasts);
+  function toast(text) {
+    const el = document.createElement('div');
+    el.textContent = text;
+    toasts.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 450); }, 3500);
+  }
+
+  net.on('ev', (m) => {
+    for (const ev of m.l) {
+      try { onEvent(ev); } catch (e) { console.warn('[mp] evento', ev, e); }
+    }
+  });
+  function onEvent(ev) {
+    switch (ev.k) {
+      case 'hit': {
+        const att = fighterOf(ev.a), tl = lifeOf(ev.t);
+        const h = WEAPONS[ev.w]?.moves[ev.mv]?.hits[ev.hi];
+        if (!att || !tl || !h) return;
+        const tf = fighterOf(ev.t);
+        combat.view.hit({ attacker: att, target: tl, fighter: tf, hit: h, res: ev.r, nx: ev.nx, nz: ev.nz });
+        // o meu corpo reage igual ao do servidor (a correção cuida do resto)
+        if (ev.t === myId && me.alive) {
+          if (ev.r === 'hit') playerFighter.hurt(h, ev.nx * h.knock * combat.settings.knock, ev.nz * h.knock * combat.settings.knock, att);
+          else if (ev.r === 'clash') playerFighter.clash(att);
+        } else if (ev.a === myId && ev.r === 'clash' && tf) playerFighter.clash(tf);
+        break;
+      }
+      case 'slam': {
+        const f = fighterOf(ev.a), s = WEAPONS[ev.w]?.moves[ev.mv]?.slam;
+        if (f && s) combat.view.slam(f, s);
+        break;
+      }
+      case 'die': { const l = lifeOf(ev.t); if (l && l.alive) health.kill(l, ev.m || 'fall'); break; }
+      case 'rev': { const l = lifeOf(ev.t); if (l && !l.alive) health.revive(l); if (ev.t === myId) history.clear(); break; }
+      case 'cast': {
+        // poder de outro jogador: desenha aqui (o meu já foi desenhado na hora)
+        const r = remotes.get(ev.a);
+        if (ev.a === myId || !r || !powers) return;
+        powers.castRemote(ev.id, { caster: r.ch, casterLife: r.life, aim: ev.aim, dir: ev.dir });
+        break;
+      }
+      case 'deny': {
+        // o servidor recusou um poder meu (sem essência ou recarregando)
+        if (ev.t === myId) powers?.ctx.world.onNoEssence?.();
+        break;
+      }
+      case 'wolf': {
+        // o lobisomem me acertou (no servidor): o corpo reage igual
+        if (ev.t === myId && me.alive) { playerFighter.hurt({ stun: 0.35 }, ev.dx * 7, ev.dz * 7, null); game.shake?.impulse(0.5); }
+        break;
+      }
+      case 'join': toast(`${ev.n} entrou na sala`); break;
+      case 'leave': toast(`${ev.n} saiu da sala`); break;
+      case 'host': toast(ev.id === myId ? 'Você agora é o host da sala' : `${ev.n} agora é o host`); break;
+    }
+  }
+  net.on('role', (m) => { role = m.role; applyRole(); });
+  net.on('close', () => { toast('Conexão com o servidor perdida'); chip.innerHTML = '<b>Desconectado</b> <button onclick="location.reload()">Voltar ao início</button>'; });
+
+  // ---------- configurações ----------
+  const sync = createSettingsSync();
+  for (const [name, obj, keys] of toSync) sync.register(name, obj, keys);
+  sync.register('dummy', dummySettings);
+  // cópia local do estado da sala (para reaplicar por cima do config.json deste computador)
+  const room = createSettingsStore();
+  room.merge(joined.settings);
+  const creator = role === 'host';
+  if (!creator) sync.load(room.data);
+  sync.poll();
+  let settingsReady = false;
+  Promise.resolve(panel?.ready).then(() => {
+    if (creator) net.send({ t: 'settings', all: sync.snapshot() }); // a sala nasce com as configurações do host
+    else {
+      sync.load(room.data);
+      // a hora é a do servidor (a guardada na sala já ficou velha)
+      if (!Number.isNaN(lastDaySet)) dayNight.settings.time = lastDaySet;
+      panel?.refresh();
+    }
+    sync.poll(); // o que o config.json mudou não conta como mudança do painel
+    settingsReady = true;
+  });
+  net.on('set', (m) => {
+    room.patch(m.patches);
+    sync.apply(m.patches);
+    panel?.refresh();
+  });
+  let pollT = 0;
+  function pollSettings(dt) {
+    pollT += dt;
+    if (pollT < 0.2 || !settingsReady) return;
+    pollT = 0;
+    const patches = sync.poll();
+    if (patches.length && canEdit(role)) net.send({ t: 'set', patches });
+  }
+
+  // ---------- painel: só host/admin ----------
+  function applyRole() {
+    panel?.setAllowed(canEdit(role));
+    panel?.setSaveHeaders(() => ({ 'x-save-token': account.token }));
+    panel?.setSaveBase?.(httpBaseOf(net.url));
+    renderChip();
+  }
+
+  // ---------- chip de status ----------
+  const chip = document.createElement('div');
+  chip.id = 'netchip';
+  document.body.appendChild(chip);
+  const ROLE_NAME = { host: 'host', admin: 'admin', player: 'jogador' };
+  function renderChip() {
+    chip.innerHTML = `🌐 <b>${joined.room.name.replace(/[<>&]/g, '')}</b> <span>${remotes.size ? [...remotes.values()].filter((r) => r.kind === 'p').length + 1 : 1} jogador(es)</span>
+      <span>${Math.round(net.ping)} ms</span> <span>${ROLE_NAME[role] || role}</span> <button>Sair</button>`;
+    chip.querySelector('button').onclick = () => { net.send({ t: 'leave' }); net.close(); location.reload(); };
+  }
+  applyRole();
+  setInterval(renderChip, 1000);
+
+  // ---------- quadro ----------
+  const tmp = new THREE.Vector3();
+  function updateRemote(r, dt, rt) {
+    const b = r.buf;
+    if (!b.length) return;
+    // duas fotos em volta do tempo de desenho
+    let i = b.length - 1;
+    while (i > 0 && b[i - 1].tm > rt) i--;
+    const B = b[i], A = b[Math.max(0, i - 1)];
+    const k = B.tm > A.tm ? THREE.MathUtils.clamp((rt - A.tm) / (B.tm - A.tm), 0, 1.25) : 1;
+    const s = B.s, sa = A.s;
+    const ch = r.ch;
+    ch.position.set(sa.x + (s.x - sa.x) * k, sa.y + (s.y - sa.y) * k, sa.z + (s.z - sa.z) * k);
+    ch.facing = lerpAngle(sa.f, s.f, Math.min(1, k));
+    ch.velocity.set(s.vx, s.vy, s.vz);
+    ch.grounded = !!s.g;
+    ch.flying = !!s.fl;
+    if (ch.selfCollider) { ch.selfCollider.x = ch.position.x; ch.selfCollider.z = ch.position.z; }
+    ch.object.position.copy(ch.position);
+    ch.object.rotation.y = ch.facing;
+    // arma e estado do golpe
+    if (s.w && r.weapons.id !== s.w) r.weapons.set(s.w);
+    const f = r.fighter;
+    f.state = s.st || 'free';
+    f.moveId = s.mv;
+    f.move = s.mv ? WEAPONS[s.w]?.moves[s.mv] || null : null;
+    f.moveT = s.mt + Math.max(0, rt - B.tm);
+    f.target = s.tg ? lifeOf(s.tg) : null;
+    // animação: locomoção + clip do servidor (ou pose local: morte, poder)
+    if (!r.life.alive || (ch.action && !ch.action.clip)) {
+      ch.flying ? ch.animateFlying(dt) : ch.animate(dt);
+      ch.applyAction(dt);
+      ch.object.rotation.y = ch.facing = lerpAngle(sa.f, s.f, Math.min(1, k));
+    } else {
+      ch.flying ? ch.animateFlying(dt) : ch.animate(dt);
+      const tr = ch.model.torso.rotation, kd = 1 - Math.exp(-10 * dt);
+      tr.y -= tr.y * kd; tr.z -= tr.z * kd;
+      const a = s.a;
+      const clip = a && CLIPS[a[0]];
+      if (clip) {
+        const t = Math.min(a[2], a[1] + Math.max(0, rt - B.tm));
+        const w = Math.max(0, Math.min(1, t / Math.max(0.01, a[3]), (a[2] - t) / Math.max(0.01, a[4])));
+        applyPose(ch.model, sampleClip(clip, t / a[2]), w);
+      } else {
+        // guarda de luta / espada empunhada
+        const want = s.tg || s.cw < combat.settings.stanceTime || r.weapons.armed ? 1 : 0;
+        r.stanceW += (want - r.stanceW) * (1 - Math.exp(-8 * dt));
+        const st = CLIPS[r.weapons.def.stance];
+        const moving = Math.hypot(s.vx, s.vz) / 8.5;
+        if (st && r.stanceW > 0.01) applyPose(ch.model, sampleClip(st, 0), r.stanceW * (1 - Math.min(0.6, moving * 0.6)));
+      }
+      if (ch.model.handR && !clip) {
+        const hr = ch.model.handR.rotation, g = r.weapons.id === 'sword' ? 0.35 : 0;
+        hr.x += (g - hr.x) * (1 - Math.exp(-12 * dt)); hr.y *= 0.8; hr.z *= 0.8;
+      }
+    }
+    // nome em cima da cabeça
+    if (r.tag) {
+      tmp.copy(ch.position); tmp.y += 2.15;
+      tmp.project(camera);
+      const vis = tmp.z < 1 && Math.abs(tmp.x) < 1.2 && Math.abs(tmp.y) < 1.2 && camera.position.distanceTo(ch.position) < 80;
+      r.tag.style.display = vis ? 'block' : 'none';
+      if (vis) {
+        r.tag.style.left = (tmp.x * 0.5 + 0.5) * innerWidth + 'px';
+        r.tag.style.top = (-tmp.y * 0.5 + 0.5) * innerHeight + 'px';
+        r.tag.innerHTML = `${r.name.replace(/[<>&]/g, '')}${r.life.alive ? '' : '<i>☠</i>'}`;
+      }
+    }
+  }
+
+  function endFrame(dt) {
+    // posição prevista depois deste input (para comparar com o servidor)
+    history.set(seq, { x: player.position.x, y: player.position.y, z: player.position.z });
+    if (history.size > 240) history.delete(history.keys().next().value);
+    if (pendingOwn) {
+      pendingOwn.own = [player.position.x, player.position.y, player.position.z, player.facing].map((v) => +v.toFixed(3));
+      net.send(pendingOwn);
+      pendingOwn = null;
+    }
+    // correção visual some devagar
+    renderOff.multiplyScalar(Math.exp(-12 * dt));
+    player.object.position.copy(player.position).add(renderOff);
+    // outros
+    const rt = serverNow() - INTERP_DELAY;
+    for (const r of remotes.values()) updateRemote(r, dt, rt);
+    if (world && wbuf.length) {
+      tagLives();
+      let i = wbuf.length - 1;
+      while (i > 0 && wbuf[i - 1].tm > rt) i--;
+      const B = wbuf[i], A = wbuf[Math.max(0, i - 1)];
+      const k = B.tm > A.tm ? THREE.MathUtils.clamp((rt - A.tm) / (B.tm - A.tm), 0, 1) : 1;
+      world.werewolf.applyNet(A.w, B.w, k, dt);
+      world.animals.applyNet(A.an, B.an, k, dt, performance.now() / 1000);
+      world.npcs.applyNet(A.np, B.np, k, dt);
+    }
+    // hora do dia do servidor (anda junto entre as fotos)
+    if (envDay !== null) {
+      const ds = dayNight.settings;
+      let t = envDay + (ds.paused ? 0 : (serverNow() - envTm) * 24 / Math.max(ds.dayMinutes * 60, 1));
+      if (t >= 24) t -= 24;
+      ds.time = t; lastDaySet = t;
+      sync.touch('day', 'time', t);
+    }
+  }
+
+  return {
+    net, remotes, stats, netStats, beginFrame, endFrame,
+    get role() { return role; },
+    get seq() { return seq; },
+    // boneco de treino (para o painel): configurações sincronizadas + botões que vão para o servidor
+    dummyProxy: {
+      settings: dummySettings,
+      get life() { return remotes.get('dummy')?.life || null; },
+      bringTo() { net.send({ t: 'admin', a: 'bringDummy', dist: 4 }); },
+    },
+  };
+}

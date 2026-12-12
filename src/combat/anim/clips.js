@@ -1,0 +1,174 @@
+// ---------------------------------------------------------------------------
+// Clips procedurais TEMPORÁRIOS do boneco de cápsulas (serão trocados pelas animações do
+// modelo 3D). Cada clip: { keys: [[u, pose], ...] } com u de 0 a 1 (fração da duração).
+// A duração real vem do golpe (moves), então o mesmo clip serve rápido ou lento.
+//
+// Convenções do boneco (rotação em radianos):
+//   braço .x negativo = levanta para frente (-1.57 reto à frente, -3 para cima)
+//   braço .z: armR positivo / armL negativo = abre para o lado; o contrário cruza o corpo
+//   braço .y = gira em volta do próprio eixo (vira a lâmina da arma)
+//   tronco .x positivo = inclina para frente; .y negativo = ombro do armR vai à frente
+//   perna .x negativo = perna para frente;  lift = sobe/desce o tronco (m)
+//   grip = giro da mão direita (onde a arma fica): [0,0,0] = lâmina para frente da mão
+// Nomes dos clips = nomes que o modelo 3D deve ter quando for trocado.
+// ---------------------------------------------------------------------------
+
+// poses de guarda (o início/fim dos golpes volta para elas)
+const G = { armL: [-1.85, 0, 0.45], armR: [-1.6, 0, -0.4], torso: [0.08, 0.15, 0], legL: [-0.25, 0, 0], legR: [0.2, 0, 0] };
+const S = { armR: [-0.75, 0.2, 0.2], armL: [-0.35, 0, -0.15], torso: [0.05, 0.1, 0], grip: [0.35, 0, 0] };
+const k = (u, pose) => [u, pose];
+const g = (over = {}) => ({ ...G, ...over });
+const s = (over = {}) => ({ ...S, ...over });
+
+export const CLIPS = {
+  // ---------- posturas contínuas ----------
+  'stance.fists': { keys: [k(0, G)] },
+  'stance.sword': { keys: [k(0, S)] },
+
+  // ---------- punhos ----------
+  jab: { keys: [
+    k(0, g()),
+    k(0.3, g({ armL: [-1.62, 0, 0.05], torso: [0.12, 0.4, 0], lift: -0.02 })),
+    k(0.55, g({ armL: [-1.6, 0, 0.05], torso: [0.12, 0.38, 0] })),
+    k(1, g()),
+  ] },
+  cross: { keys: [
+    k(0, g()),
+    k(0.35, g({ armR: [-1.62, 0, -0.05], armL: [-1.9, 0, 0.6], torso: [0.16, -0.6, 0], legR: [0.45, 0, 0], legL: [-0.35, 0, 0], lift: -0.04 })),
+    k(0.6, g({ armR: [-1.6, 0, -0.05], torso: [0.14, -0.55, 0], legR: [0.4, 0, 0] })),
+    k(1, g()),
+  ] },
+  hook: { keys: [
+    k(0, g()),
+    k(0.22, g({ armL: [-1.4, 0, -1.0], torso: [0.1, -0.35, 0] })),
+    k(0.45, g({ armL: [-1.55, 0, 0.55], torso: [0.12, 0.7, 0.05], lift: -0.05 })),
+    k(0.62, g({ armL: [-1.5, 0, 0.75], torso: [0.1, 0.75, 0.05] })),
+    k(1, g()),
+  ] },
+  uppercut: { keys: [
+    k(0, g()),
+    k(0.25, g({ armR: [-0.25, 0, 0.25], torso: [0.4, -0.25, 0], legL: [-0.5, 0, 0], legR: [0.4, 0, 0], lift: -0.16 })),
+    k(0.5, g({ armR: [-2.9, 0, 0.1], torso: [-0.2, -0.45, 0], legL: [-0.1, 0, 0], lift: 0.08 })),
+    k(0.7, g({ armR: [-2.85, 0, 0.1], torso: [-0.15, -0.4, 0], lift: 0.05 })),
+    k(1, g()),
+  ] },
+  heavyPunch: { keys: [
+    k(0, g()),
+    k(0.42, g({ armR: [0.7, 0, 0.45], armL: [-1.7, 0, 0.3], torso: [-0.05, 0.75, 0], legR: [0.45, 0, 0], legL: [-0.3, 0, 0], lift: -0.08 })),
+    k(0.56, g({ armR: [-1.62, 0, -0.1], armL: [-0.6, 0, -0.3], torso: [0.3, -0.8, 0], legL: [-0.65, 0, 0], legR: [0.55, 0, 0], lift: -0.1 })),
+    k(0.78, g({ armR: [-1.6, 0, -0.1], torso: [0.28, -0.75, 0], legL: [-0.6, 0, 0], legR: [0.5, 0, 0], lift: -0.1 })),
+    k(1, g()),
+  ] },
+  kickFront: { keys: [
+    k(0, g()),
+    k(0.3, g({ legR: [-0.9, 0, 0], torso: [-0.1, 0, 0] })),
+    k(0.45, g({ legR: [-1.65, 0, 0], legL: [0.1, 0, 0], torso: [-0.3, 0, 0], armL: [-1.2, 0, -0.4], armR: [-0.8, 0, 0.5] })),
+    k(0.7, g({ legR: [-1.6, 0, 0], torso: [-0.28, 0, 0], armL: [-1.2, 0, -0.4], armR: [-0.8, 0, 0.5] })),
+    k(1, g()),
+  ] },
+  roundhouse: { keys: [
+    k(0, g()),
+    k(0.22, g({ torso: [0, 0.9, 0], legR: [-0.4, 0, 0.3] })),
+    k(0.45, g({ torso: [-0.35, -0.7, 0.25], legR: [-1.35, 0, 1.25], legL: [0.15, 0, 0], armR: [-0.4, 0, 1.3], armL: [-0.5, 0, -1.3] })),
+    k(0.68, g({ torso: [-0.3, -0.9, 0.2], legR: [-1.2, 0, 1.0], armR: [-0.4, 0, 1.2], armL: [-0.5, 0, -1.2] })),
+    k(1, g()),
+  ] },
+  dashPunch: { keys: [
+    k(0, g({ torso: [0.5, 0, 0] })),
+    k(0.3, g({ armR: [-0.3, 0, 0.3], torso: [0.55, 0.4, 0], legL: [-0.8, 0, 0], legR: [0.6, 0, 0], lift: -0.1 })),
+    k(0.5, g({ armR: [-1.65, 0, -0.1], torso: [0.45, -0.7, 0], legL: [-0.8, 0, 0], legR: [0.7, 0, 0], lift: -0.12 })),
+    k(0.75, g({ armR: [-1.6, 0, -0.1], torso: [0.35, -0.6, 0], lift: -0.08 })),
+    k(1, g()),
+  ] },
+
+  // ---------- espada (1ª espada: golpes largos, segurada na mão direita) ----------
+  slash1: { keys: [
+    k(0, s()),
+    k(0.3, s({ armR: [-2.35, 1.25, 0.95], armL: [-0.6, 0, -0.5], torso: [0, 0.75, 0], grip: [0.2, 0, 0] })),
+    k(0.5, s({ armR: [-1.25, 1.3, -0.75], armL: [-0.4, 0, -0.3], torso: [0.25, -0.75, 0], legL: [-0.45, 0, 0], legR: [0.35, 0, 0], lift: -0.06, grip: [0.2, 0, 0] })),
+    k(0.68, s({ armR: [-1.0, 1.2, -0.9], torso: [0.22, -0.85, 0], lift: -0.05, grip: [0.2, 0, 0] })),
+    k(1, s()),
+  ] },
+  slash2: { keys: [
+    k(0, s({ armR: [-1.0, 1.2, -0.9], torso: [0.2, -0.7, 0] })),
+    k(0.3, s({ armR: [-1.4, -1.3, -0.85], torso: [0.1, -0.75, 0], grip: [0.2, 0, 0] })),
+    k(0.5, s({ armR: [-1.5, -1.3, 1.0], torso: [0.22, 0.8, 0], legR: [-0.4, 0, 0], legL: [0.35, 0, 0], lift: -0.06, grip: [0.2, 0, 0] })),
+    k(0.68, s({ armR: [-1.3, -1.25, 1.15], torso: [0.2, 0.85, 0], lift: -0.05, grip: [0.2, 0, 0] })),
+    k(1, s()),
+  ] },
+  slash3: { keys: [
+    k(0, s()),
+    k(0.35, s({ armR: [-3.05, 0, 0.1], armL: [-2.9, 0, -0.1], torso: [-0.25, 0, 0], lift: 0.04, grip: [0.6, 0, 0] })),
+    k(0.52, s({ armR: [-0.95, 0, 0], armL: [-1.0, 0, 0.1], torso: [0.45, 0, 0], legL: [-0.5, 0, 0], legR: [0.4, 0, 0], lift: -0.12, grip: [0.3, 0, 0] })),
+    k(0.72, s({ armR: [-0.85, 0, 0], armL: [-0.9, 0, 0.1], torso: [0.45, 0, 0], lift: -0.12 })),
+    k(1, s()),
+  ] },
+  thrust: { keys: [
+    k(0, s()),
+    k(0.35, s({ armR: [-1.1, 0, 0.45], torso: [0, 0.6, 0], legR: [0.45, 0, 0], grip: [1.5, 0, 0] })),
+    k(0.52, s({ armR: [-1.62, 0, -0.1], armL: [-0.2, 0, -0.7], torso: [0.35, -0.65, 0], legL: [-0.8, 0, 0], legR: [0.6, 0, 0], lift: -0.14, grip: [1.57, 0, 0] })),
+    k(0.75, s({ armR: [-1.6, 0, -0.1], torso: [0.32, -0.6, 0], legL: [-0.75, 0, 0], legR: [0.55, 0, 0], lift: -0.12, grip: [1.57, 0, 0] })),
+    k(1, s()),
+  ] },
+  heavySlam: { keys: [
+    k(0, s()),
+    k(0.45, s({ armR: [-3.1, 0, 0.2], armL: [-3.0, 0, -0.2], torso: [-0.35, 0, 0], legL: [-0.2, 0, 0], lift: 0.06, grip: [0.8, 0, 0] })),
+    k(0.6, s({ armR: [-0.55, 0, 0], armL: [-0.6, 0, 0.15], torso: [0.75, 0, 0], legL: [-0.7, 0, 0], legR: [0.5, 0, 0], lift: -0.28, grip: [0.4, 0, 0] })),
+    k(0.82, s({ armR: [-0.5, 0, 0], armL: [-0.55, 0, 0.15], torso: [0.7, 0, 0], legL: [-0.65, 0, 0], legR: [0.5, 0, 0], lift: -0.26 })),
+    k(1, s()),
+  ] },
+  // o giro de 360° é do corpo todo (o golpe gira o personagem); aqui só o braço aberto
+  spinSlash: { keys: [
+    k(0, s()),
+    k(0.2, s({ armR: [-1.57, 1.5, 1.35], armL: [-1.0, 0, -1.1], torso: [0.1, 0.5, 0], lift: -0.05, grip: [0.2, 0, 0] })),
+    k(0.7, s({ armR: [-1.57, 1.5, 1.35], armL: [-1.0, 0, -1.1], torso: [0.15, 0.3, 0], lift: -0.1, grip: [0.2, 0, 0] })),
+    k(1, s()),
+  ] },
+
+  // ---------- esquivas ----------
+  dodgeBack: { keys: [
+    k(0, { torso: [0, 0, 0] }),
+    k(0.25, { torso: [-0.3, 0, 0], legL: [-0.6, 0, 0], legR: [0.5, 0, 0], armL: [-0.8, 0, -0.4], armR: [-0.8, 0, 0.4], lift: -0.15 }),
+    k(0.7, { torso: [-0.15, 0, 0], legL: [-0.3, 0, 0], legR: [0.3, 0, 0], armL: [-1.2, 0, 0.2], armR: [-1.2, 0, -0.2], lift: -0.08 }),
+    k(1, { torso: [0, 0, 0] }),
+  ] },
+  dodgeFwd: { keys: [
+    k(0, { torso: [0, 0, 0] }),
+    k(0.25, { torso: [0.75, 0, 0], legL: [-1.1, 0, 0], legR: [0.9, 0, 0], armL: [-0.5, 0, -0.5], armR: [-0.5, 0, 0.5], lift: -0.3 }),
+    k(0.7, { torso: [0.4, 0, 0], legL: [-0.6, 0, 0], legR: [0.5, 0, 0], lift: -0.15 }),
+    k(1, { torso: [0, 0, 0] }),
+  ] },
+  dodgeLeft: { keys: [
+    k(0, { torso: [0, 0, 0] }),
+    k(0.25, { torso: [0.2, 0, -0.45], legL: [0, 0, -0.5], legR: [0, 0, -0.2], armL: [-0.6, 0, -0.9], armR: [-1.4, 0, -0.3], lift: -0.2 }),
+    k(0.7, { torso: [0.1, 0, -0.2], legL: [0, 0, -0.25], lift: -0.1 }),
+    k(1, { torso: [0, 0, 0] }),
+  ] },
+  dodgeRight: { keys: [
+    k(0, { torso: [0, 0, 0] }),
+    k(0.25, { torso: [0.2, 0, 0.45], legR: [0, 0, 0.5], legL: [0, 0, 0.2], armR: [-0.6, 0, 0.9], armL: [-1.4, 0, 0.3], lift: -0.2 }),
+    k(0.7, { torso: [0.1, 0, 0.2], legR: [0, 0, 0.25], lift: -0.1 }),
+    k(1, { torso: [0, 0, 0] }),
+  ] },
+
+  // ---------- reações ----------
+  hitLight: { keys: [
+    k(0, { torso: [0, 0, 0] }),
+    k(0.18, { torso: [-0.4, 0.25, 0.1], armL: [-0.6, 0, -0.5], armR: [-0.6, 0, 0.5], lift: -0.03 }),
+    k(1, { torso: [0, 0, 0] }),
+  ] },
+  hitHeavy: { keys: [
+    k(0, { torso: [0, 0, 0] }),
+    k(0.15, { torso: [-0.8, -0.3, 0.15], armL: [-2.3, 0, -0.9], armR: [-2.1, 0, 0.9], legL: [-0.5, 0, 0], legR: [0.3, 0, 0], lift: -0.05 }),
+    k(0.55, { torso: [-0.4, -0.2, 0.1], armL: [-1.2, 0, -0.6], armR: [-1.0, 0, 0.6], legL: [-0.3, 0, 0], lift: -0.12 }),
+    k(1, { torso: [0, 0, 0] }),
+  ] },
+  clash: { keys: [
+    k(0, g()),
+    k(0.2, { torso: [-0.45, 0, 0], armL: [-2.4, 0, -0.5], armR: [-2.4, 0, 0.5], legL: [-0.4, 0, 0], legR: [0.4, 0, 0], lift: -0.06 }),
+    k(1, g()),
+  ] },
+};
+
+// adiciona clips de outro módulo (ex.: uma espada nova com golpes próprios)
+export function registerClips(map) { Object.assign(CLIPS, map); }

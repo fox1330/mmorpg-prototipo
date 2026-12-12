@@ -1,0 +1,114 @@
+import * as THREE from 'three';
+import { createTrail } from './trail.js';
+import { createCombatHUD } from './hud.js';
+import { RAMPS } from '../powers/particles.js';
+import { terrainHeight } from '../terrain.js';
+
+// ---------------------------------------------------------------------------
+// Parte visual do combate: faíscas, clarões, poeira, rastro da lâmina, marcador do alvo,
+// contador de acertos e a parada de impacto. Só ouve eventos do núcleo (core.js), então
+// funciona igual no solo (eventos locais) e no multiplayer (eventos vindos do servidor).
+//
+//   const view = createCombatView({ core, fxScene, camera, fx, shake, wind, getPlayer })
+//   view.hit({ attacker, target, fighter, hit, res, nx, nz })   (o core já chama sozinho)
+//   view.step(dtReal) → escala de tempo (parada de impacto)
+// ---------------------------------------------------------------------------
+const rnd = (a, b) => a + Math.random() * (b - a);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const A = new THREE.Vector3(), B = new THREE.Vector3();
+
+export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPlayer, hitstopEnabled = () => true }) {
+  const settings = core.settings;
+  const hud = createCombatHUD(camera);
+  const trails = new Map();
+  let stopT = 0;
+
+  const hitstop = (sec) => { if (hitstopEnabled()) stopT = Math.max(stopT, sec); };
+  const mine = (...fs) => fs.some((f) => f && f === getPlayer());
+
+  function hit({ attacker: att, target: e, fighter, hit: h, res, nx, nz }) {
+    const p = V(e.pos.x - nx * (e.radius || 0.4) * 0.8, e.pos.y + (e.height || 1.8) * 0.62, e.pos.z - nz * (e.radius || 0.4) * 0.8);
+    if (res === 'dodged') { hud.pop(p, 'Esquivou!', '#9fe0ff'); return; }
+    if (res === 'clash') {
+      const m = p.clone().lerp(att.character.position.clone().setY(p.y), 0.5);
+      fx.flash(m, 1.1, new THREE.Color(6, 6, 7), 0.12);
+      for (let i = 0; i < 26; i++) {
+        const d = V(rnd(-1, 1), rnd(-0.4, 1), rnd(-1, 1)).normalize();
+        fx.sparks.emit({ pos: m.clone(), vel: d.multiplyScalar(rnd(4, 11)), life: rnd(0.15, 0.45), size: [0.09, 0.02], ramp: RAMPS.spark, drag: 2, buoyancy: -6 });
+      }
+      hud.pop(m, 'Choque!', '#ffe27a');
+      hitstop(settings.hitstopHeavy * 1.4);
+      if (mine(att, fighter)) shake.impulse(0.7 * settings.shake);
+      return;
+    }
+    const heavy = !!h.heavy;
+    const slashy = h.fx === 'slash' || h.fx === 'slam';
+    fx.flash(p, heavy ? 0.75 : 0.45, slashy ? new THREE.Color(5, 5.5, 7) : new THREE.Color(6, 4.5, 3), heavy ? 0.12 : 0.08);
+    const n = heavy ? 18 : 9;
+    for (let i = 0; i < n; i++) {
+      const d = V(nx + rnd(-0.7, 0.7), rnd(-0.2, 0.9), nz + rnd(-0.7, 0.7)).normalize();
+      fx.sparks.emit({ pos: p.clone(), vel: d.multiplyScalar(rnd(3, heavy ? 10 : 7)), life: rnd(0.1, 0.3),
+        size: [slashy ? 0.07 : 0.06, 0.015], ramp: RAMPS.spark, drag: 3, buoyancy: -4 });
+    }
+    if (heavy) for (let i = 0; i < 8; i++) {
+      fx.smoke.emit({ pos: p.clone().add(V(rnd(-0.2, 0.2), rnd(-0.3, 0.2), rnd(-0.2, 0.2))), vel: V(nx * rnd(1, 3) + rnd(-1, 1), rnd(0, 1), nz * rnd(1, 3) + rnd(-1, 1)),
+        life: rnd(0.4, 0.8), size: [0.3, 0.9], ramp: RAMPS.steam, alpha: 0.25, drag: 3, buoyancy: 0.2, turbulence: 1 });
+    }
+    if (res === 'armor') hud.pop(p, 'Aguentou', '#ffb27a');
+    hitstop(heavy ? settings.hitstopHeavy : settings.hitstop);
+    if (mine(att, fighter)) shake.impulse((heavy ? 0.55 : 0.22) * settings.shake);
+  }
+
+  function slam(f, s) {
+    const p = f.character.position;
+    const at = p.clone().add(V(Math.sin(f.character.facing) * 1.6, 0, Math.cos(f.character.facing) * 1.6));
+    at.y = terrainHeight(at.x, at.z) + 0.05;
+    fx.ring(at, s.radius, 0.4, new THREE.Color(1.6, 1.5, 1.4));
+    fx.flash(at.clone().setY(at.y + 0.3), 1.2, new THREE.Color(4, 4, 4.5), 0.1);
+    for (let i = 0; i < 40; i++) {
+      const a = rnd(0, Math.PI * 2), r = rnd(0.2, 1);
+      fx.smoke.emit({ pos: at.clone().add(V(Math.cos(a) * r, 0.1, Math.sin(a) * r)), vel: V(Math.cos(a) * rnd(3, 7), rnd(0.5, 2.5), Math.sin(a) * rnd(3, 7)),
+        life: rnd(0.8, 1.6), size: [0.5, 1.6], ramp: [new THREE.Color(0.5, 0.43, 0.33), new THREE.Color(0.38, 0.33, 0.27), new THREE.Color(0.24, 0.21, 0.18)],
+        alpha: 0.4, drag: 2.5, buoyancy: 0.3, turbulence: 1.4 });
+    }
+    wind.addBlast({ x: at.x, z: at.z, radius: s.radius, strength: 4, speed: 35, width: 3 });
+    if (mine(f)) shake.impulse(0.8 * settings.shake);
+    hitstop(0.05);
+  }
+
+  core.on('hit', hit);
+  core.on('slam', slam);
+  core.on('removed', (f) => { trails.get(f)?.clear(); });
+
+  // rastro da lâmina de quem está cortando (lê o estado do lutador, então vale para remotos)
+  function updateTrails(dt) {
+    for (const f of core.fighters) {
+      const m = f.move;
+      if (!m || !m.trail || !f.weapons.armed) continue;
+      const u = f.u;
+      if (u < m.trail[0] || u > m.trail[1]) continue;
+      let t = trails.get(f);
+      if (!t) { t = createTrail(fxScene); trails.set(f, t); }
+      const b = f.weapons.edgeWorld('base', A), tip = f.weapons.edgeWorld('tip', B);
+      if (b && tip) t.push(b, tip);
+    }
+    for (const t of trails.values()) t.update(dt);
+  }
+
+  return {
+    hud, hit, slam,
+    // escala de tempo do jogo (parada de impacto); chame com o dt real antes de tudo
+    step(dtReal) {
+      if (stopT > 0) { stopT -= dtReal; return settings.hitstopScale; }
+      return 1;
+    },
+    update(dt) {
+      updateTrails(dt);
+      const p = getPlayer();
+      hud.update(dt, {
+        lockPos: p?.target?.pos, lockHeight: p?.target?.height,
+        streak: p?.hitStreak || 0, weaponName: p?.weapon.name || '', weaponIcon: p?.weapon.icon,
+      });
+    },
+  };
+}

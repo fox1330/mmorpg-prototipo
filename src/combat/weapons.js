@@ -1,0 +1,180 @@
+import * as THREE from 'three';
+
+// ---------------------------------------------------------------------------
+// Armas = conjunto de golpes (moveset) + modelo 3D + onde fica no corpo.
+// Para criar uma arma nova: copie um objeto daqui, mude os golpes (e os clips de animação
+// em anim/clips.js ou registerClips) e chame registerWeapon(def). Nada mais precisa mudar.
+//
+// Golpe (move):
+//   clip        nome da animação (anim/clips.js; no modelo 3D, nome do clip)
+//   dur         duração total (s)
+//   hits        janelas de acerto: [{ at:[u0,u1] (fração da duração), range (m), arc (graus),
+//               dmg, knock (empurrão m/s), up (lança para cima m/s), stun (s parado apanhando),
+//               heavy (reação forte), fx ('punch'|'kick'|'slash'|'slam') }]
+//   lunge       avanço durante o golpe: { speed (m/s), at:[u0,u1] }
+//   cancel      a partir dessa fração o próximo golpe do combo pode começar
+//   next        { light: 'golpe', heavy: 'golpe' } = continuação do combo
+//   kind        'light' | 'heavy' (pesado vence leve no choque e não é interrompido por leve)
+//   armor       não para de golpear ao levar golpe leve
+//   spin        gira o corpo (rad) durante [u0,u1]: { angle, at }
+//   trail       rastro da lâmina durante [u0,u1]
+//   slam        impacto no chão { at: u, radius }
+//   finisher    fim do combo (mostra no guia)
+// ---------------------------------------------------------------------------
+
+const FISTS = {
+  id: 'fists', name: 'Punhos', stance: 'stance.fists', icon: '👊',
+  start: { light: 'jab', heavy: 'heavyPunch', dashLight: 'dashPunch' },
+  moves: {
+    jab: { name: 'Jab', clip: 'jab', kind: 'light', dur: 0.36, cancel: 0.42,
+      hits: [{ at: [0.22, 0.5], range: 1.7, arc: 80, dmg: 6, knock: 2, stun: 0.3, fx: 'punch' }],
+      lunge: { speed: 3.5, at: [0.05, 0.35] }, next: { light: 'cross', heavy: 'kickFront' } },
+    cross: { name: 'Direto', clip: 'cross', kind: 'light', dur: 0.4, cancel: 0.46,
+      hits: [{ at: [0.25, 0.52], range: 1.8, arc: 70, dmg: 7, knock: 2.5, stun: 0.32, fx: 'punch' }],
+      lunge: { speed: 3.5, at: [0.05, 0.35] }, next: { light: 'hook', heavy: 'roundhouse' } },
+    hook: { name: 'Gancho', clip: 'hook', kind: 'light', dur: 0.45, cancel: 0.5,
+      hits: [{ at: [0.32, 0.58], range: 1.7, arc: 110, dmg: 8, knock: 3, stun: 0.36, fx: 'punch' }],
+      lunge: { speed: 3, at: [0.1, 0.4] }, next: { light: 'uppercut', heavy: 'heavyPunch' } },
+    uppercut: { name: 'Uppercut', clip: 'uppercut', kind: 'light', dur: 0.62, cancel: 0.9, finisher: true,
+      hits: [{ at: [0.38, 0.6], range: 1.7, arc: 70, dmg: 14, knock: 3, up: 7, stun: 0.8, heavy: true, fx: 'punch' }],
+      lunge: { speed: 3, at: [0.1, 0.4] }, next: {} },
+    heavyPunch: { name: 'Soco pesado', clip: 'heavyPunch', kind: 'heavy', armor: true, dur: 0.85, cancel: 0.82,
+      hits: [{ at: [0.5, 0.68], range: 2.0, arc: 70, dmg: 18, knock: 9, stun: 0.7, heavy: true, fx: 'punch' }],
+      lunge: { speed: 6, at: [0.45, 0.6] }, next: { heavy: 'roundhouse', light: 'jab' } },
+    kickFront: { name: 'Chute frontal', clip: 'kickFront', kind: 'heavy', dur: 0.6, cancel: 0.7,
+      hits: [{ at: [0.38, 0.62], range: 2.1, arc: 60, dmg: 11, knock: 7, stun: 0.55, heavy: true, fx: 'kick' }],
+      lunge: { speed: 2.5, at: [0.2, 0.45] }, next: { light: 'cross', heavy: 'roundhouse' } },
+    roundhouse: { name: 'Chute giratório', clip: 'roundhouse', kind: 'heavy', armor: true, dur: 0.75, cancel: 0.9, finisher: true,
+      hits: [{ at: [0.38, 0.62], range: 2.2, arc: 160, dmg: 20, knock: 10, up: 2, stun: 0.8, heavy: true, fx: 'kick' }],
+      lunge: { speed: 2.5, at: [0.15, 0.45] }, next: {} },
+    dashPunch: { name: 'Soco correndo', clip: 'dashPunch', kind: 'light', dur: 0.5, cancel: 0.6,
+      hits: [{ at: [0.35, 0.6], range: 1.9, arc: 70, dmg: 10, knock: 6, stun: 0.45, fx: 'punch' }],
+      lunge: { speed: 10, at: [0, 0.55] }, next: { light: 'cross', heavy: 'kickFront' } },
+  },
+};
+
+const SWORD = {
+  id: 'sword', name: 'Espada longa', stance: 'stance.sword', icon: '🗡',
+  start: { light: 'slash1', heavy: 'heavySlam', dashLight: 'thrust' },
+  moves: {
+    slash1: { name: 'Corte diagonal', clip: 'slash1', kind: 'light', dur: 0.5, cancel: 0.55, trail: [0.25, 0.7],
+      hits: [{ at: [0.36, 0.6], range: 2.6, arc: 150, dmg: 12, knock: 3, stun: 0.35, fx: 'slash' }],
+      lunge: { speed: 3, at: [0.1, 0.4] }, next: { light: 'slash2', heavy: 'thrust' } },
+    slash2: { name: 'Corte de volta', clip: 'slash2', kind: 'light', dur: 0.5, cancel: 0.55, trail: [0.25, 0.7],
+      hits: [{ at: [0.36, 0.6], range: 2.6, arc: 150, dmg: 12, knock: 3, stun: 0.35, fx: 'slash' }],
+      lunge: { speed: 3, at: [0.1, 0.4] }, next: { light: 'slash3', heavy: 'spinSlash' } },
+    slash3: { name: 'Corte vertical', clip: 'slash3', kind: 'light', dur: 0.6, cancel: 0.62, trail: [0.3, 0.72],
+      hits: [{ at: [0.42, 0.62], range: 2.7, arc: 60, dmg: 16, knock: 4, stun: 0.45, heavy: true, fx: 'slash' }],
+      lunge: { speed: 3.5, at: [0.15, 0.45] }, next: { light: 'thrust', heavy: 'heavySlam' } },
+    thrust: { name: 'Estocada', clip: 'thrust', kind: 'light', dur: 0.62, cancel: 0.9, finisher: true, trail: [0.38, 0.7],
+      hits: [{ at: [0.42, 0.66], range: 3.2, arc: 35, dmg: 22, knock: 8, stun: 0.7, heavy: true, fx: 'slash' }],
+      lunge: { speed: 9, at: [0.35, 0.55] }, next: {} },
+    heavySlam: { name: 'Golpe esmagador', clip: 'heavySlam', kind: 'heavy', armor: true, dur: 1.0, cancel: 0.88, finisher: true, trail: [0.42, 0.66],
+      hits: [{ at: [0.55, 0.7], range: 3.0, arc: 120, dmg: 32, knock: 10, up: 4, stun: 0.9, heavy: true, fx: 'slam' }],
+      slam: { at: 0.58, radius: 3.5 },
+      lunge: { speed: 4, at: [0.4, 0.58] }, next: {} },
+    spinSlash: { name: 'Corte giratório', clip: 'spinSlash', kind: 'heavy', armor: true, dur: 0.8, cancel: 0.9, finisher: true, trail: [0.2, 0.72],
+      spin: { angle: -Math.PI * 2, at: [0.2, 0.7] },
+      hits: [{ at: [0.25, 0.68], range: 2.8, arc: 360, dmg: 20, knock: 7, stun: 0.6, heavy: true, fx: 'slash' }],
+      lunge: { speed: 2, at: [0.2, 0.6] }, next: {} },
+  },
+  // modelo: lâmina ao longo de +Z da mão (cabo na origem)
+  build() {
+    const g = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ color: 0xd8dde4, metalness: 0.9, roughness: 0.25 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.8 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xc49a3a, metalness: 0.8, roughness: 0.35 });
+    const add = (geo, mat, z, y = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(0, y, z); m.castShadow = true; g.add(m); return m; };
+    const blade = new THREE.BoxGeometry(0.075, 0.018, 1.05); blade.translate(0, 0, 0.66);
+    add(blade, steel, 0);
+    const tip = new THREE.ConeGeometry(0.053, 0.14, 4); tip.rotateX(Math.PI / 2); tip.rotateZ(Math.PI / 4); tip.scale(1, 0.24, 1);
+    add(tip, steel, 1.25);
+    add(new THREE.BoxGeometry(0.3, 0.045, 0.05), gold, 0.12);
+    const grip = new THREE.CylinderGeometry(0.025, 0.028, 0.22, 8); grip.rotateX(Math.PI / 2);
+    add(grip, dark, 0);
+    add(new THREE.SphereGeometry(0.04, 10, 8), gold, -0.13);
+    return g;
+  },
+  // pontos da lâmina para o rastro (no espaço da arma)
+  edge: { base: new THREE.Vector3(0, 0, 0.2), tip: new THREE.Vector3(0, 0, 1.3) },
+  // nas costas quando guardada
+  back: { pos: [0.1, 0.55, -0.3], rot: [-0.35, 0, 0.5] },
+};
+
+export const WEAPONS = { fists: FISTS, sword: SWORD };
+export function registerWeapon(def) { WEAPONS[def.id] = def; }
+
+// ---------------------------------------------------------------------------
+// Porta-armas de um personagem: guarda a arma atual, mostra na mão ou nas costas.
+// Funciona com qualquer modelo que tenha armR e torso (o 3D novo só precisa de sockets).
+// ---------------------------------------------------------------------------
+export function createWeaponHolder(model, { start = 'fists', owned = ['fists', 'sword'] } = {}) {
+  // sockets: mão direita (arma em uso) e costas (arma guardada)
+  if (!model.handR) { model.handR = new THREE.Group(); model.handR.position.set(0, -0.66, 0.02); model.armR.add(model.handR); }
+  if (!model.back) { model.back = new THREE.Group(); model.torso.add(model.back); }
+  const meshes = {};
+  let current = start;
+  const holder = {
+    owned: [...owned],
+    get id() { return current; },
+    get def() { return WEAPONS[current] || WEAPONS.fists; },
+    // arma com lâmina que está na mão
+    get armed() { return current !== 'fists' && !!meshes[current]; },
+    mesh(id = current) { return meshes[id]; },
+    // troca de arma: a anterior vai para as costas
+    set(id) {
+      if (!WEAPONS[id]) return;
+      current = id;
+      for (const [wid, m] of Object.entries(meshes)) place(wid, m, wid === current);
+      if (id !== 'fists' && !meshes[id] && WEAPONS[id].build) {
+        meshes[id] = WEAPONS[id].build();
+        place(id, meshes[id], true);
+      }
+    },
+    // ponto da lâmina no mundo (base ou ponta), para rastro e efeitos
+    edgeWorld(which, out) {
+      const def = holder.def, m = meshes[current];
+      if (!m || !def.edge) return null;
+      m.updateWorldMatrix(true, false);
+      return out.copy(def.edge[which]).applyMatrix4(m.matrixWorld);
+    },
+  };
+  function place(id, m, inHand) {
+    const def = WEAPONS[id];
+    if (inHand) { model.handR.add(m); m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); }
+    else {
+      model.back.add(m);
+      const b = def.back || { pos: [0, 0.5, -0.3], rot: [0, 0, 0] };
+      m.position.set(...b.pos); m.rotation.set(...b.rot);
+    }
+  }
+  // a espada começa guardada nas costas
+  for (const id of owned) if (id !== 'fists' && WEAPONS[id]?.build) { meshes[id] = WEAPONS[id].build(); place(id, meshes[id], false); }
+  holder.set(start);
+  return holder;
+}
+
+// Lista de sequências (para o guia): todas as combinações de L/P a partir do primeiro golpe
+export function comboList(weaponId, max = 5) {
+  const def = WEAPONS[weaponId];
+  if (!def) return [];
+  const out = [];
+  const walk = (id, seq, names, ids) => {
+    const m = def.moves[id];
+    if (!m) return;
+    const n2 = [...names, m.name], i2 = [...ids, id];
+    const nexts = Object.entries(m.next || {}).filter(([, nid]) => !i2.includes(nid));
+    if (!nexts.length || m.finisher || seq.length >= max) { out.push({ seq, names: n2 }); return; }
+    for (const [type, nid] of nexts) walk(nid, [...seq, type], n2, i2);
+  };
+  for (const [type, id] of Object.entries(def.start)) {
+    if (type === 'dashLight') continue;
+    walk(id, [type], [], []);
+  }
+  // corrida + leve
+  if (def.start.dashLight) out.push({ seq: ['run', 'light'], names: [def.moves[def.start.dashLight].name] });
+  // remove repetidas e ordena pelas mais curtas
+  const seen = new Set();
+  return out.filter((c) => { const k = c.seq.join(); if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => a.seq.length - b.seq.length);
+}

@@ -1,0 +1,711 @@
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { PRESETS } from './graphics.js';
+import { CLOUD_MODES } from './clouds.js';
+import { buildCombatPanel } from './combat/panel.js';
+
+// ---------------------------------------------------------------------------
+// Painel dev: abas no topo, busca, visual escuro e compacto.
+// Cada aba é um lil-gui próprio; a busca filtra os controles de todas as abas.
+// Tecla ' (ao lado do 1) mostra/esconde. Aba e pastas abertas ficam salvas.
+// ---------------------------------------------------------------------------
+const style = document.createElement('style');
+style.textContent = `
+  #dev { position: fixed; top: 10px; right: 10px; width: 312px; max-height: calc(100vh - 20px); z-index: 20; display: flex; flex-direction: column;
+    background: rgba(16,18,22,.86); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.08); border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45); font-family: system-ui, sans-serif; color: #dfe3ea; overflow: hidden; }
+  #dev.min .dev-body, #dev.min .dev-tabs, #dev.min .dev-search { display: none; }
+  #dev .dev-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px 7px 14px; cursor: move; user-select: none; }
+  #dev .dev-head b { font: 700 12px system-ui, sans-serif; letter-spacing: .6px; text-transform: uppercase; opacity: .8; flex: 1; }
+  #dev .dev-head button { background: none; border: 0; color: #aab2c0; font-size: 15px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+  #dev .dev-head button:hover { background: rgba(255,255,255,.08); color: #fff; }
+  #dev .dev-search { margin: 0 10px 8px; }
+  #dev .dev-search input { width: 100%; box-sizing: border-box; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); border-radius: 8px;
+    color: #eef; padding: 6px 10px; font: 13px system-ui, sans-serif; outline: none; }
+  #dev .dev-search input:focus { border-color: #6aa8ff; background: rgba(255,255,255,.09); }
+  #dev .dev-tabs { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; padding: 0 8px 8px; }
+  #dev .dev-tabs button { background: transparent; border: 0; border-radius: 8px; color: #9aa3b2; cursor: pointer; padding: 5px 0 4px; font: 600 10px system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+  #dev .dev-tabs button span { font-size: 16px; line-height: 18px; filter: grayscale(.6); }
+  #dev .dev-tabs button:hover { background: rgba(255,255,255,.06); color: #dde; }
+  #dev .dev-tabs button.on { background: rgba(106,168,255,.16); color: #fff; }
+  #dev .dev-tabs button.on span { filter: none; }
+  #dev .dev-body { overflow-y: auto; border-top: 1px solid rgba(255,255,255,.07); scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.2) transparent; }
+  #dev .dev-empty { padding: 18px; text-align: center; opacity: .55; font-size: 12px; display: none; }
+  #dev .lil-gui { --background-color: transparent; --text-color: #d6dbe4; --title-background-color: transparent; --title-text-color: #eef1f6;
+    --widget-color: rgba(255,255,255,.07); --hover-color: rgba(255,255,255,.12); --focus-color: rgba(255,255,255,.16); --number-color: #8fc3ff; --string-color: #b6e3a0;
+    --font-size: 12px; --input-font-size: 12px; --padding: 5px; --spacing: 5px; --widget-height: 22px; --name-width: 46%; --widget-border-radius: 5px; --folder-indent: 8px;
+    --scrollbar-width: 6px; width: auto !important; }
+  #dev .lil-gui.root > .title { display: none; }
+  #dev .lil-gui.root > .children { padding: 2px 0 8px; }
+  #dev .lil-gui .lil-gui > .title { font-weight: 600; border-radius: 6px; margin: 2px 6px 0; padding-left: 8px; }
+  #dev .lil-gui .lil-gui > .title:hover { background: rgba(255,255,255,.05); }
+  #dev .lil-gui.root > .children > .lil-gui > .title { font-size: 12.5px; color: #fff; }
+  #dev .lil-gui .lil-gui .lil-gui > .title { opacity: .85; }
+  #dev .lil-gui .controller { padding: 0 10px 0 14px; min-height: 26px; }
+  #dev .lil-gui .controller.function button { background: rgba(106,168,255,.12); }
+  #dev .lil-gui .controller.function button:hover { background: rgba(106,168,255,.25); }
+  #dev .lil-gui .controller .name { color: #b9c1ce; }
+  #dev .lil-gui .slider { border-radius: 5px; }
+  #dev .lil-gui .slider .fill { border-right-color: #6aa8ff; background: rgba(106,168,255,.35); }
+  #dev .lil-gui .controller.disabled { opacity: .6; }
+  #dev .dev-hit .name { color: #fff !important; }
+  #dev .dev-toast { font: 600 11.5px system-ui, sans-serif; padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height .2s, padding .2s; color: #bfe6b0; }
+  #dev .dev-toast.on { max-height: 40px; padding: 7px 12px; border-top: 1px solid rgba(255,255,255,.07); }
+  #dev .dev-toast.err { color: #ff9a8a; }
+  #dev .dev-toast.dirty { color: #ffd88a; }
+`;
+document.head.appendChild(style);
+
+const TABS = [
+  ['visual', '🎨', 'Visual'], ['world', '🌍', 'Mundo'], ['beings', '🐺', 'Seres'],
+  ['life', '❤️', 'Vida'], ['combat', '⚔️', 'Combate'], ['powers', '✨', 'Poderes'], ['tools', '🛠', 'Extras'],
+];
+const SAVE = 'devpanel.v2';
+const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE)) || {}; } catch { return {}; } })();
+const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(saved)); } catch { /* sem storage */ } };
+
+function createShell() {
+  const root = document.createElement('div');
+  root.id = 'dev';
+  root.innerHTML = `<div class="dev-head"><b>Painel Dev</b><button data-a="save" title="Salvar configurações no código (src/config.json)">💾</button><button data-a="reset" title="Voltar para as configurações salvas">↺</button><button data-a="min" title="Minimizar">–</button><button data-a="hide" title="Esconder (tecla ')">×</button></div>
+    <div class="dev-search"><input placeholder="Buscar ajuste…  (ex.: vento, vida, bloom)"></div><div class="dev-tabs"></div><div class="dev-body"><div class="dev-empty">Nada encontrado</div></div><div class="dev-toast"></div>`;
+  document.body.appendChild(root);
+  const tabsEl = root.querySelector('.dev-tabs'), body = root.querySelector('.dev-body'), search = root.querySelector('input');
+  const empty = root.querySelector('.dev-empty');
+  const tabs = {};
+  for (const [id, icon, label] of TABS) {
+    const btn = document.createElement('button');
+    btn.innerHTML = `<span>${icon}</span>${label}`;
+    tabsEl.appendChild(btn);
+    const gui = new GUI({ container: body, title: label });
+    tabs[id] = { btn, gui };
+    btn.onclick = () => { search.value = ''; select(id); };
+  }
+  let current = null;
+  function select(id) {
+    current = tabs[id] ? id : TABS[0][0];
+    saved.tab = current; persist();
+    filter('');
+  }
+  // busca: mostra só os controles cujo nome bate, em todas as abas, com as pastas abertas
+  function filter(q) {
+    q = q.trim().toLowerCase();
+    let any = false;
+    for (const [id, t] of Object.entries(tabs)) {
+      t.btn.classList.toggle('on', !q && id === current);
+      if (!q) {
+        t.gui.domElement.style.display = id === current ? '' : 'none';
+        for (const c of t.gui.controllersRecursive()) { c.domElement.style.display = ''; c.domElement.classList.remove('dev-hit'); }
+        for (const f of t.gui.foldersRecursive()) { f.domElement.style.display = ''; if (f._searchOpened) { f.close(); f._searchOpened = false; } }
+        continue;
+      }
+      let tabHit = false;
+      const folderHit = new Set();
+      for (const f of t.gui.foldersRecursive()) if (f._title.toLowerCase().includes(q)) folderHit.add(f);
+      const under = (c) => { for (let p = c.parent; p; p = p.parent) if (folderHit.has(p)) return true; return false; };
+      for (const c of t.gui.controllersRecursive()) {
+        const hit = c._name.toLowerCase().includes(q) || under(c);
+        c.domElement.style.display = hit ? '' : 'none';
+        c.domElement.classList.toggle('dev-hit', c._name.toLowerCase().includes(q));
+        if (hit) { tabHit = true; for (let p = c.parent; p && p !== t.gui; p = p.parent) if (p._closed) { p.open(); p._searchOpened = true; } }
+      }
+      for (const f of t.gui.foldersRecursive()) {
+        const vis = f.controllersRecursive().some((c) => c.domElement.style.display !== 'none');
+        f.domElement.style.display = vis ? '' : 'none';
+      }
+      t.gui.domElement.style.display = tabHit ? '' : 'none';
+      any ||= tabHit;
+    }
+    empty.style.display = q && !any ? 'block' : 'none';
+  }
+  search.addEventListener('input', () => filter(search.value));
+  search.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { search.value = ''; filter(''); search.blur(); } });
+  search.addEventListener('keyup', (e) => e.stopPropagation());
+  // minimizar / esconder / arrastar
+  const setMin = (v) => { root.classList.toggle('min', v); saved.min = v; persist(); };
+  // permissão (multiplayer: só host/admin usam o painel)
+  let allowed = true;
+  let extraHeaders = () => ({});
+  let saveBase = ''; // multiplayer: endereço do servidor do jogo (a página pode estar em outro site, ex.: GitHub)
+  const setHidden = (v) => { if (!allowed) { root.style.display = 'none'; return; } root.style.display = v ? 'none' : 'flex'; saved.hidden = v; persist(); };
+  root.querySelector('[data-a=min]').onclick = () => setMin(!root.classList.contains('min'));
+  root.querySelector('[data-a=hide]').onclick = () => setHidden(true);
+  const head = root.querySelector('.dev-head');
+  head.addEventListener('dblclick', () => setMin(!root.classList.contains('min')));
+  head.addEventListener('pointerdown', (e) => {
+    if (e.target.tagName === 'BUTTON') return;
+    const r = root.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+    const move = (ev) => {
+      const x = Math.max(0, Math.min(innerWidth - 80, ev.clientX - ox)), y = Math.max(0, Math.min(innerHeight - 40, ev.clientY - oy));
+      root.style.left = x + 'px'; root.style.top = y + 'px'; root.style.right = 'auto';
+      saved.pos = [x, y];
+    };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); persist(); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  });
+  // ---------- salvar / resetar configurações ----------
+  // Cada ajuste tem uma chave "aba/pasta/subpasta/propriedade". O arquivo src/config.json guarda só o que
+  // difere do padrão do código; ao abrir o jogo ele é aplicado por cima. Resetar = padrão do código + arquivo.
+  const toast = root.querySelector('.dev-toast');
+  let toastT = 0;
+  function say(msg, cls = '', ms = 2600) {
+    toast.textContent = msg; toast.className = 'dev-toast on ' + cls;
+    clearTimeout(toastT);
+    if (ms) toastT = setTimeout(() => { toast.className = 'dev-toast'; }, ms);
+  }
+  const SKIP = new Set(['flying']);
+  let entries = null; // [{ key, c, def }]
+  function collect() {
+    entries = [];
+    const seen = new Set();
+    for (const [id, t] of Object.entries(tabs)) {
+      for (const c of t.gui.controllersRecursive()) {
+        if (c._disabled || SKIP.has(c.property)) continue;
+        const v = c.getValue();
+        if (!['number', 'boolean', 'string'].includes(typeof v)) continue;
+        const path = []; for (let g = c.parent; g && g.parent; g = g.parent) path.unshift(g._title);
+        let key = [id, ...path, c.property].join('/');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        entries.push({ key, c, def: v });
+      }
+    }
+  }
+  const same = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-9 : a === b);
+  function apply(cfg, onlyFile = false) {
+    let n = 0;
+    for (const e of entries) {
+      if (onlyFile && !(e.key in cfg)) continue;
+      const want = e.key in cfg ? cfg[e.key] : e.def;
+      if (typeof want !== typeof e.def) continue;
+      if (!same(e.c.getValue(), want)) { e.c.setValue(want); n++; }
+      e.c.updateDisplay();
+    }
+    return n;
+  }
+  async function load() {
+    try {
+      const r = await fetch('./src/config.json?' + Date.now(), { cache: 'no-store' });
+      return r.ok ? await r.json() : {};
+    } catch { return {}; }
+  }
+  async function save() {
+    const out = {};
+    for (const e of entries) { const v = e.c.getValue(); if (!same(v, e.def)) out[e.key] = v; }
+    try {
+      const r = await fetch(saveBase + '/__config', { method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders() }, body: JSON.stringify(out) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || 'reinicie o servidor (node server.js) para ativar o salvar');
+      say(`💾 Salvo em src/config.json · ${Object.keys(out).length} ajustes diferentes do padrão`);
+    } catch (e) { say('Não salvou: ' + e.message, 'err', 6000); }
+  }
+  async function reset() {
+    const n = apply(await load());
+    say(n ? `↺ ${n} ajustes voltaram ao que estava salvo` : '↺ Já está igual ao salvo');
+  }
+  async function factory() {
+    if (!confirm('Apagar todas as configurações salvas e voltar ao padrão original do código?')) return;
+    apply({});
+    try {
+      const r = await fetch(saveBase + '/__config', { method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders() }, body: '{}' });
+      if (!r.ok) throw new Error('reinicie o servidor (node server.js)');
+      say('Configurações salvas apagadas: tudo no padrão original');
+    } catch (e) { say('Não apagou: ' + e.message, 'err', 6000); }
+  }
+  async function setupConfig() {
+    collect();
+    const n = apply(await load(), true);
+    if (n) say(`Configurações salvas aplicadas (${n})`, '', 2000);
+  }
+  root.querySelector('[data-a=save]').onclick = save;
+  root.querySelector('[data-a=reset]').onclick = reset;
+
+  if (saved.pos) { root.style.left = saved.pos[0] + 'px'; root.style.top = saved.pos[1] + 'px'; root.style.right = 'auto'; }
+  if (saved.min) root.classList.add('min');
+  if (saved.hidden) root.style.display = 'none';
+  return {
+    root, tabs, select, filter,
+    finish() {
+      // lembra quais pastas estavam abertas
+      const keyOf = (f) => { const p = []; for (let g = f; g && g.parent; g = g.parent) p.unshift(g._title); return p.join("/"); };
+      // primeira vez: só a primeira pasta de cada aba começa aberta
+      const open = new Set(saved.open || Object.entries(tabs).map(([id, t]) => t.gui.folders[0] && id + "/" + keyOf(t.gui.folders[0])).filter(Boolean));
+      for (const [id, t] of Object.entries(tabs)) {
+        for (const f of t.gui.foldersRecursive()) {
+          const key = id + '/' + keyOf(f);
+          if (open.has(key)) f.open(); else f.close();
+          f.$title.addEventListener("click", () => setTimeout(() => {
+            if (f._searchOpened) return;
+            if (f._closed) open.delete(key); else open.add(key);
+            saved.open = [...open]; persist();
+          }));
+        }
+      }
+      select(saved.tab || TABS[0][0]);
+      this.ready = setupConfig(); // termina quando o config.json salvo foi aplicado
+    },
+    toggle() { if (allowed) setHidden(root.style.display !== 'none'); },
+    get allowed() { return allowed; },
+    // multiplayer: libera ou bloqueia o painel (quem não é host/admin não vê)
+    setAllowed(v) { allowed = v; root.style.display = v && !saved.hidden ? 'flex' : 'none'; },
+    setSaveHeaders(fn) { extraHeaders = fn; },
+    setSaveBase(url) { saveBase = url || ''; },
+    // atualiza os valores mostrados (mudanças vindas da rede)
+    refresh() { for (const t of Object.values(tabs)) for (const c of t.gui.controllersRecursive()) c.updateDisplay(); },
+    save, reset, factory,
+  };
+}
+
+// Slider cujo máximo cresce: ao digitar no campo um valor acima do máximo,
+// o limite do slider passa a ser esse valor (em vez de o lil-gui travar no máximo antigo).
+function expandable(ctrl) {
+  const grow = () => {
+    const v = parseFloat(ctrl.$input.value);
+    if (Number.isFinite(v) && v > ctrl._max) ctrl.max(v);
+  };
+  // fase de captura: roda antes do lil-gui ler e limitar o valor
+  ctrl.domElement.addEventListener('input', grow, true);
+  ctrl.domElement.addEventListener('change', grow, true);
+  ctrl.domElement.addEventListener('keydown', (e) => { if (e.key === 'Enter') grow(); }, true);
+  ctrl.domElement.addEventListener('blur', grow, true);
+  return ctrl;
+}
+
+// Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
+export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, health, hud, windstorm, importer, combatCtx }) {
+  const shell = createShell();
+  const T = (id) => shell.tabs[id].gui;
+  const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
+
+  // ----- Gráficos -----
+  const gs = gfx.settings;
+  const custom = () => { gs.preset = 'Personalizado'; gfx.apply(); };
+  const fgx = visual.addFolder('Gráficos');
+  fgx.add(gs, 'preset', PRESETS).name('Preset').listen().onChange((v) => { if (v !== 'Personalizado') gfx.applyPreset(v); });
+  fgx.add(gs, 'pixelRatio', 0.5, 2, 0.05).name('Resolução (pixel ratio)').listen().onChange(custom);
+  fgx.add(gs, 'exposure', 0.2, 2, 0.01).name('Exposição').listen().onChange(custom);
+  fgx.add(gs, 'shadows').name('Sombras').listen().onChange(custom);
+  fgx.add(gs, 'shadowRes', [512, 1024, 2048, 4096, 8192]).name('Qualidade da sombra').listen().onChange(custom);
+  fgx.add(gs, 'softShadows').name('Sombras suaves').listen().onChange(custom);
+  fgx.add(gs, 'bloom').name('Bloom (brilho)').listen().onChange(custom);
+  fgx.add(gs, 'bloomStrength', 0, 2, 0.01).name('Força do bloom').listen().onChange(custom);
+  fgx.add(gs, 'bloomThreshold', 0, 2, 0.01).name('Limiar do bloom').listen().onChange(custom);
+  fgx.add(gs, 'godRays').name('Raios de sol').listen().onChange(custom);
+  expandable(fgx.add(gs, 'godRayIntensity', 0, 3, 0.01).name('Intensidade dos raios').listen().onChange(custom));
+  fgx.add(gs, 'grading').name('Color grading').listen().onChange(custom);
+  fgx.add(gs, 'saturation', 0, 2, 0.01).name('Saturação').listen().onChange(custom);
+  fgx.add(gs, 'contrast', 0.5, 1.5, 0.01).name('Contraste').listen().onChange(custom);
+  fgx.add(gs, 'warmth', -1, 1, 0.01).name('Temperatura').listen().onChange(custom);
+  fgx.add(gs, 'vignette', 0, 1, 0.01).name('Vinheta').listen().onChange(custom);
+
+  // ----- Céu e tempo -----
+  const dn = dayNight.settings;
+  const fsky = visual.addFolder('Céu e tempo');
+  fsky.add(dn, 'time', 0, 24, 0.01).name('Hora do dia').listen();
+  expandable(fsky.add(dn, 'dayMinutes', 0.5, 60, 0.5).name('Duração do dia (min)'));
+  fsky.add(dn, 'paused').name('Pausar tempo');
+  fsky.add(dn, 'sunHeight', 5, 90, 1).name('Altura máx. do sol (°)');
+  fsky.add(dn, 'direction', -180, 180, 1).name('Direção do nascente (°)');
+  expandable(fsky.add(dn, 'sunIntensity', 0, 6, 0.05).name('Intensidade do sol'));
+  expandable(fsky.add(dn, 'moonIntensity', 0, 2, 0.01).name('Intensidade da lua'));
+  fsky.add(dn, 'stars', 0, 2, 0.01).name('Estrelas');
+  const jump = (h) => () => { dn.time = h; };
+  fsky.add({ f: jump(6) }, 'f').name('Ir para amanhecer (6h)');
+  fsky.add({ f: jump(12) }, 'f').name('Ir para meio-dia (12h)');
+  fsky.add({ f: jump(18) }, 'f').name('Ir para pôr do sol (18h)');
+  fsky.add({ f: jump(0) }, 'f').name('Ir para meia-noite (0h)');
+
+  // ----- Montanhas -----
+  const ms = mountains.settings;
+  const fmt = visual.addFolder('Montanhas');
+  fmt.add(ms, 'visible').name('Visíveis');
+  expandable(fmt.add(ms, 'height', 0.1, 3, 0.05).name('Altura (x)'));
+  expandable(fmt.add(ms, 'distance', 0.5, 3, 0.05).name('Distância (x)'));
+  fmt.add(ms, 'haze', 0, 1, 0.01).name('Névoa');
+  expandable(fmt.add(ms, 'sink', 0, 200, 1).name('Afundar base (m)'));
+  fmt.add(ms, 'mist', 0, 1, 0.01).name('Neblina na base');
+  expandable(fmt.add(ms, 'mistHeight', 5, 300, 1).name('Altura da neblina (m)'));
+  fmt.add(ms, 'snow', 0, 1.1, 0.01).name('Linha da neve');
+
+  // ----- Nuvens -----
+  const cs = clouds.settings;
+  const fcl = visual.addFolder('Nuvens');
+  fcl.add(cs, 'mode', CLOUD_MODES).name('Modo').listen().onChange(() => { gs.preset = 'Personalizado'; });
+  fcl.add(cs, 'coverage', 0, 1, 0.01).name('Cobertura');
+  expandable(fcl.add(cs, 'density', 0, 3, 0.01).name('Densidade'));
+  expandable(fcl.add(cs, 'speed', 0, 5, 0.05).name('Velocidade (x vento)'));
+  const fvol = fcl.addFolder('Volumétrica');
+  expandable(fvol.add(cs, 'bottom', 20, 2000, 5).name('Altura da base (m)'));
+  expandable(fvol.add(cs, 'thickness', 30, 2000, 5).name('Espessura (m)'));
+  expandable(fvol.add(cs, 'maxDistance', 1000, 20000, 100).name('Distância máxima (m)'));
+  fvol.add(cs, 'shadows').name('Sombra no chão');
+  fvol.add(cs, 'shadowStrength', 0, 1, 0.01).name('Força da sombra');
+  fvol.add(cs, 'behindMountains').name('Montanhas atrás das nuvens');
+  expandable(fvol.add(cs, 'backdrop', 200, 5000, 10).name('Fundo a partir de (m)'));
+  expandable(fvol.add(cs, 'scale', 0.2, 4, 0.05).name('Tamanho das formações'));
+  fvol.add(cs, 'steps', 8, 128, 1).name('Qualidade (passos)').listen().onChange(() => { gs.preset = 'Personalizado'; });
+  fvol.add(cs, 'lightSteps', 0, 6, 1).name('Passos de luz').listen();
+  fvol.add(cs, 'resolution', { 'Inteira': 1, 'Metade': 0.5, 'Um terço': 0.34, 'Um quarto': 0.25 }).name('Resolução').listen();
+  const fsim = fcl.addFolder('Simples');
+  fsim.add(cs, 'simpleCount', 0, 400, 1).name('Quantidade').listen();
+  expandable(fsim.add(cs, 'simpleHeight', 100, 1500, 10).name('Altura (m)'));
+  expandable(fsim.add(cs, 'simpleSize', 0.2, 4, 0.05).name('Tamanho'));
+
+  const fg = visual.addFolder('Grama');
+  expandable(fg.add(grass.settings, 'distance', 10, 120, 1).name('Distância (m)').listen());
+  expandable(fg.add(grass.settings, 'density', 2, 40, 1).name('Densidade (/m²)').listen());
+  fg.add(grass.settings, 'blades').name('Lâminas desenhadas').listen().disable();
+  fg.add(grass.settings, 'capacity').name('Lâminas alocadas').listen().disable();
+  fg.add(grass.settings, 'castShadows').name('Projetar sombras').listen();
+  expandable(fg.add(grass.settings, 'castDistance', 5, 60, 1).name('Distância da sombra (m)').listen());
+  fg.add(grass.settings, 'shadows').name('Receber sombras');
+  fg.add(grass.settings, 'shadowStrength', 0, 1, 0.01).name('Força da sombra');
+  expandable(fg.add(grass.settings, 'sss', 0, 3, 0.01).name('Subsurface (SSS)'));
+  fg.add(grass.settings, 'sssPower', 1, 16, 0.1).name('Foco do SSS');
+
+  const flk = visual.addFolder('Lagos');
+  const lks = lakes.settings;
+  flk.add(lks, 'reflections').name('Reflexo real').listen();
+  flk.add(lks, 'resolution', 0.15, 1, 0.05).name('Resolução do reflexo').listen();
+  expandable(flk.add(lks, 'reflectDistance', 50, 800, 10).name('Distância do reflexo (m)'));
+  flk.add(lks, 'reflectGrass').name('Grama no reflexo');
+  flk.add(lks, 'reflectivity', 0, 1.5, 0.01).name('Refletividade');
+  flk.add(lks, 'distortion', 0, 0.15, 0.001).name('Distorção das ondas');
+  expandable(flk.add(lks, 'waveScale', 0.2, 4, 0.05).name('Tamanho das ondas'));
+  expandable(flk.add(lks, 'specular', 0, 4, 0.05).name('Brilho especular'));
+  expandable(flk.add(lks, 'shininess', 10, 1500, 5).name('Foco do brilho'));
+
+  const fdu = world.addFolder('Poeira');
+  const dss = dust.settings;
+  fdu.add(dss, 'enabled').name('Ativa');
+  expandable(fdu.add(dss, 'burst', 0, 3, 0.05).name('Poeira ao desabar (x)'));
+  expandable(fdu.add(dss, 'burstSize', 0.2, 3, 0.05).name('Tamanho da poeira (x)'));
+  expandable(fdu.add(dss, 'burstLife', 1, 20, 0.5).name('Duração da poeira (s)'));
+  fdu.add(dss, 'dirt').name('Terra com vento forte');
+  fdu.add(dss, 'dirtThreshold', 0.3, 3, 0.05).name('Vento que levanta terra');
+  expandable(fdu.add(dss, 'dirtRate', 0, 4, 0.05).name('Quantidade de terra (x)'));
+  expandable(fdu.add(dss, 'dirtRadius', 10, 100, 1).name('Raio da terra (m)'));
+  fdu.add(dss, 'gustDirt').name('Terra no redemoinho');
+  fdu.add(dss, 'opacity', 0, 2, 0.05).name('Opacidade');
+  fdu.add(dss, 'alive').name('Partículas vivas').listen().disable();
+
+  const fan = beings.addFolder('Animais');
+  fan.add(animals.settings, 'visible').name('Visíveis');
+  fan.add(animals.settings, 'speed', 0.2, 3, 0.05).name('Velocidade (x)');
+  fan.add(animals.settings, 'panic').name('Se assustam');
+  expandable(fan.add(animals.settings, 'panicDistance', 5, 80, 1).name('Distância do susto (m)'));
+  fan.add(animals.settings, 'windPanic', 0.5, 3, 0.05).name('Vento que assusta');
+
+  const ffly = life.addFolder('Voo (tecla F)');
+  ffly.add(player, 'flying').name('Voando').listen();
+  expandable(ffly.add(player.fly, 'speed', 2, 60, 0.5).name('Velocidade'));
+  expandable(ffly.add(player.fly, 'fastSpeed', 5, 120, 1).name('Velocidade (Shift)'));
+  expandable(ffly.add(player.fly, 'vertical', 1, 40, 0.5).name('Subir/descer'));
+  expandable(ffly.add(player.fly, 'maxHeight', 10, 600, 5).name('Altura máxima (m)'));
+
+  const fn = beings.addFolder('Aldeões');
+  expandable(fn.add(npcs.settings, 'count', 0, 24, 1).name('Quantidade'));
+  fn.add(npcs.settings, 'speed', 0.2, 3, 0.05).name('Velocidade (x)');
+  fn.add(npcs.settings, 'talkDistance', 1, 6, 0.1).name('Distância p/ falar (m)');
+  fn.add(npcs.settings, 'flee').name('Fogem do lobisomem');
+  expandable(fn.add(npcs.settings, 'fleeDistance', 5, 60, 1).name('Distância da fuga (m)'));
+  fn.add(npcs.settings, 'sleepAtNight').name('Dormem à noite');
+  fn.add(npcs.settings, 'showNames').name('Mostrar nomes');
+  fn.add(npcs.settings, 'windReact', 0.3, 3, 0.05).name('Vento: se proteger');
+  fn.add(npcs.settings, 'windFly').name('Vento arrasta aldeões');
+  fn.add(npcs.settings, 'windLift', 0.5, 4, 0.05).name('Vento: tira do chão');
+  expandable(fn.add(npcs.settings, 'windForce', 0.1, 4, 0.05).name('Força do arrasto'));
+  fn.add({ go: () => npcs.respawn() }, 'go').name('Reposicionar aldeões');
+
+  const fw = world.addFolder('Vento');
+  expandable(fw.add(wind, 'strength', 0, 3, 0.01).name('Intensidade').listen());
+  fw.add(wind, 'direction', 0, 360, 1).name('Direção base (°)');
+  fw.add(wind, 'wander').name('Muda de direção sozinho');
+  expandable(fw.add(wind, 'wanderAngle', 0, 180, 1).name('Desvio máximo (°)'));
+  expandable(fw.add(wind, 'wanderTime', 2, 60, 0.5).name('Tempo entre mudanças (s)'));
+  fw.add(wind, 'gustiness', 0, 1, 0.01).name('Oscilação da força');
+  expandable(fw.add(wind, 'eventGain', 0, 1, 0.01).name('Poderes somam ao vento geral (0 = não)'));
+  expandable(fw.add(wind, 'eventMax', 0, 6, 0.05).name('Máx. somado pelas explosões'));
+  expandable(fw.add(wind, 'eventDecay', 0.5, 30, 0.5).name('Tempo p/ acalmar (s)'));
+  expandable(fw.add(wind, 'linger', 0.2, 10, 0.1).name('Assentar da sucção (s)'));
+  expandable(fw.add(wind, 'waveRecover', 0.1, 3, 0.05).name('Onda: tempo p/ grama voltar (s)'));
+  fw.add(wind, 'waveBounce', 0, 1, 0.01).name('Onda: rebote ao voltar');
+  expandable(fw.add(wind, 'waveDrag', 0.05, 5, 0.01).name('Onda: arrasto do ar (alcance ≈ vel./arrasto)'));
+  fw.add(wind, 'waveSpread', 0, 1.5, 0.01).name('Onda: perda ao se espalhar');
+  fw.add(wind, 'current').name('Força atual').listen().disable();
+  fw.add(wind, 'currentDir').name('Direção atual (°)').listen().disable();
+
+  if (windstorm) {
+    const fst = world.addFolder('Ventania (módulo)');
+    const ss = windstorm.settings;
+    fst.add(ss, 'target', ['nenhum', 'jogador', 'lobisomem']).name('Em volta de');
+    expandable(fst.add(ss, 'radius', 1, 40, 0.5).name('Raio (m)'));
+    expandable(fst.add(ss, 'strength', 0, 4, 0.05).name('Força'));
+    fst.add(ss, 'fade', 0.05, 6, 0.05).name('Ligar/desligar suave (s)');
+    fst.add(ss, 'vortex').name('Redemoinho de folhas');
+    fst.add(windstorm.vortex.settings, 'count', 0, windstorm.vortex.max, 10).name('Folhas no redemoinho');
+  }
+
+  const fs = world.addFolder('Tremor de tela');
+  fs.add(shake, 'enabled').name('Ativo');
+  fs.add(shake, 'amplitude', 0, 1.5, 0.01).name('Amplitude (°)');
+  fs.add(shake, 'hzPerWind', 0, 10, 0.1).name('Hz por vento');
+  fs.add(shake, 'frequency').name('Frequência atual (Hz)').listen().disable();
+
+  const fl = world.addFolder('Folhas ao vento');
+  const ls = leaves.settings;
+  fl.add(ls, 'enabled').name('Ativo');
+  fl.add(ls, 'minWind', 0, 3, 0.05).name('Vento mínimo');
+  fl.add(ls, 'fullWind', 0, 3, 0.05).name('Vento p/ máximo');
+  fl.add(ls, 'count', 0, leaves.maxParticles, 100).name('Quantidade').listen();
+  fl.add(ls, 'size', 0.05, 0.8, 0.01).name('Tamanho (m)');
+  fl.add(ls, 'speed', 0, 3, 0.05).name('Velocidade');
+  fl.add(ls, 'turbulence', 0, 3, 0.05).name('Turbulência');
+  fl.add(ls, 'height', 2, 40, 1).name('Altura máx (m)');
+  fl.add(ls, 'area', 30, 250, 5).name('Área (m)');
+  fl.add(ls, 'autumn', 0, 1, 0.01).name('% folhas secas');
+  fl.add(ls, 'active').name('No ar agora').listen().disable();
+
+  const fd = world.addFolder('Destruição');
+  const ds = destruction.settings;
+  fd.add(ds, 'enabled').name('Ativa');
+  expandable(fd.add(ds, 'threshold', 0, 4, 0.05).name('Vento p/ destruir'));
+  expandable(fd.add(ds, 'rate', 0, 1, 0.01).name('Velocidade'));
+  expandable(fd.add(ds, 'lift', 0, 3, 0.05).name('Força de levantar'));
+  expandable(fd.add(ds, 'windPush', 0, 3, 0.05).name('Arrasto do vento'));
+  expandable(fd.add(ds, 'life', 2, 120, 1).name('Vida dos destroços (s)'));
+  fd.add(ds, 'destroyed').name('Casas destruídas').listen().disable();
+  fd.add(ds, 'debris').name('Destroços ativos').listen().disable();
+  fd.add(destruction, 'rebuild').name('Reconstruir vilarejo');
+  fd.add(destruction, 'clearDebris').name('Limpar destroços');
+
+  const fm = tools.addFolder('Modelos 3D');
+  fm.add(importer, 'pick').name('Importar (FBX/GLB/GLTF/OBJ)...');
+  expandable(fm.add(importer.settings, 'height', 0.2, 10, 0.1).name('Altura ao importar (m)'));
+  fm.add(importer.settings, 'lastStatus').name('Status').listen().disable();
+
+  const fwolf = beings.addFolder('Lobisomem');
+  const ws = werewolf.settings;
+  fwolf.add(ws, 'follow').name('Seguir jogador');
+  expandable(fwolf.add(ws, 'speed', 0, 12, 0.1).name('Velocidade (m/s)'));
+  expandable(fwolf.add(ws, 'stopDistance', 1, 20, 0.1).name('Distância de parada'));
+  expandable(fwolf.add(ws, 'height', 0.5, 8, 0.1).name('Altura (m)'));
+  fwolf.add(ws, 'modelYaw', -180, 180, 1).name('Rotação do modelo (°)');
+  fwolf.add({ near: () => werewolf.bringNear(player.position, player.facing) }, 'near').name('Trazer para perto');
+
+  // ----- Poderes (cada poder registrado ganha sua pasta automaticamente) -----
+  if (powers) {
+    const fp = pw.addFolder('Geral  ·  1 2 3 usa, Q troca');
+    const ps = powers.settings, pfx = powers.fx.settings;
+    const fpe = pw.addFolder('Efeitos');
+    fp.add(ps, 'enabled').name('Ativos');
+    fp.add(ps, 'freeCast').name('Sem gastar essência');
+    expandable(fp.add(ps, 'lifeDamage', 0, 5, 0.05).name('Dano na vida (x)'));
+    fp.add(ps, 'element', powers.elements).name('Elemento ativo').listen();
+    fp.add(ps, 'noCooldown').name('Sem recarga');
+    fp.add(ps, 'hud').name('Mostrar barra');
+    fp.add(ps, 'crosshair').name('Mostrar mira');
+    expandable(fp.add(ps, 'damage', 0, 4, 0.05).name('Dano nas casas (x)'));
+    expandable(fp.add(ps, 'force', 0, 4, 0.05).name('Empurrão (x)'));
+    fpe.add(pfx, 'quality', 0.1, 2, 0.05).name('Qtd. de partículas (x)');
+    fpe.add(pfx, 'lights').name('Luzes do fogo');
+    fpe.add(pfx, 'scorch').name('Marcas de queimado');
+    fpe.add(pfx, 'screenFlash').name('Clarão dos relâmpagos');
+    expandable(fpe.add(pfx, 'electric', 0, 4, 0.05).name('Intensidade elétrica (x)'));
+    expandable(fpe.add(pfx, 'burnTime', 0, 4, 0.05).name('Tempo queimando (x)'));
+    fpe.add(pfx, 'alive').name('Partículas vivas').listen().disable();
+    if (powers.explosions) {
+      const ex = powers.explosions.settings;
+      const fex = pw.addFolder('Explosões (padrão / teste)');
+      fex.add(ex, 'enabled').name('Ativas');
+      const f1 = fex.addFolder('1 · Clarão');
+      expandable(f1.add(ex, 'flash', 0, 3, 0.05).name('Intensidade (x)'));
+      f1.add(ex, 'flashTime', 0.02, 1, 0.01).name('Duração (s)');
+      f1.add(ex, 'screenFlash', 0, 2, 0.05).name('Clarão na tela (x)');
+      const fl = fex.addFolder('Luz projetada');
+      expandable(fl.add(ex, 'light', 0, 50, 0.05).name('Intensidade da luz (0 = sem)'));
+      expandable(fl.add(ex, 'lightRange', 1, 30, 0.1).name('Alcance (x raio)'));
+      expandable(fl.add(ex, 'lightTime', 0.05, 5, 0.05).name('Duração (s)'));
+      expandable(fl.add(ex, 'lightFade', 0.3, 6, 0.05).name('Curva (pico → brilho)'));
+      fl.add(ex, 'lightAttack', 0, 0.5, 0.005).name('Tempo até o pico (s)');
+      fl.add(ex, 'lightFlicker', 0, 1, 0.01).name('Tremulação');
+      fl.add(ex, 'lightLift', 0, 2, 0.05).name('Altura (x raio)');
+      expandable(fl.add(ex, 'lightForce', 0, 2, 0.05).name('Cresce com a força da explosão'));
+      fl.add(ex, 'lightCustom').name('Cor própria (senão: do elemento)');
+      fl.addColor(ex, 'lightColor').name('Cor da luz');
+      const f2 = fex.addFolder('2 · Onda de choque');
+      f2.add(ex, 'shockwave').name('Ativa');
+      expandable(f2.add(ex, 'shockSpeed', 5, 400, 1).name('Velocidade (m/s)'));
+      expandable(f2.add(ex, 'force', 0.1, 40, 0.05).name('Força da explosão (tamanho/alcance)'));
+      expandable(f2.add(ex, 'shockReach', 0.5, 6, 0.05).name('Tamanho base (x raio)'));
+      expandable(f2.add(ex, 'groundDust', 0, 4, 0.05).name('Poeira no chão (x)'));
+      expandable(f2.add(ex, 'wind', 0, 30, 0.1).name('Vento na grama (força)'));
+      expandable(f2.add(ex, 'windReach', 0.5, 4, 0.05).name('Vento além da esfera (x)'));
+      expandable(f2.add(ex, 'windLinger', 0, 4, 0.05).name('Mais força = mais tempo no vento'));
+      const fld = f2.addFolder('Poeira levantada pela onda');
+      expandable(fld.add(ex, 'liftDust', 0, 4, 0.05).name('Quantidade (x, 0 = sem)'));
+      expandable(fld.add(ex, 'liftDustHeight', 0, 4, 0.05).name('Altura (x)'));
+      expandable(fld.add(ex, 'liftDustTime', 0.3, 8, 0.1).name('Tempo no ar (s)'));
+      expandable(fld.add(ex, 'liftDustSize', 0.2, 4, 0.05).name('Tamanho (x)'));
+      expandable(fld.add(ex, 'liftDustMin', 0, 10, 0.1).name('Vento mínimo p/ levantar'));
+      expandable(fld.add(ex, 'liftDustMax', 50, 2000, 10).name('Limite de partículas'));
+      f2.add(ex, 'condensation').name('Nuvem de condensação');
+      const f3 = fex.addFolder('3 · Fogo e fumaça');
+      expandable(f3.add(ex, 'fireball', 0, 4, 0.05).name('Bola de fogo (x)'));
+      expandable(f3.add(ex, 'debris', 0, 4, 0.05).name('Fagulhas (x)'));
+      expandable(f3.add(ex, 'smoke', 0, 4, 0.05).name('Fumaça (x)'));
+      expandable(f3.add(ex, 'smokeTime', 0.5, 30, 0.5).name('Duração da fumaça (s)'));
+      expandable(f3.add(ex, 'smokeRise', 0, 4, 0.05).name('Fumaça sobe (x)'));
+      expandable(f3.add(ex, 'smokeDrag', 0, 8, 0.05).name('Arrasto da fumaça'));
+      const f4 = fex.addFolder('4 · Flare (visto de longe)');
+      expandable(f4.add(ex, 'flare', 0, 4, 0.05).name('Intensidade (x, 0 = sem)'));
+      f4.add(ex, 'flareDelay', 0, 2, 0.01).name('Atraso (s)');
+      expandable(f4.add(ex, 'flareTime', 0.05, 4, 0.01).name('Duração (s)'));
+      expandable(f4.add(ex, 'flareSize', 0.01, 0.6, 0.005).name('Tamanho na tela'));
+      expandable(f4.add(ex, 'flareStreak', 0, 4, 0.05).name('Risco horizontal (x)'));
+      expandable(f4.add(ex, 'flareStreakLen', 1, 12, 0.1).name('Comprimento do risco'));
+      f4.add(ex, 'flareRays', 0, 16, 1).name('Raios da estrela');
+      f4.add(ex, 'flareRayLen', 0.1, 3, 0.05).name('Comprimento dos raios');
+      f4.add(ex, 'flareHalo', 0, 3, 0.05).name('Anel');
+      expandable(f4.add(ex, 'flareNear', 0, 300, 1).name('Some mais perto que (m)'));
+      expandable(f4.add(ex, 'flareFar', 1, 1000, 1).name('Inteiro a partir de (m)'));
+      const test = { element: 'fire', radius: 8, go() {
+        const at = powers.ctx.aim();
+        at.y += test.radius * 0.3;
+        powers.explosions.explode(at, { radius: test.radius, element: test.element });
+        powers.ctx.shake(0.8 * test.radius / 6, at);
+        powers.ctx.blast({ x: at.x, z: at.z, radius: test.radius * 2, strength: 2 * test.radius / 6, speed: 60, duration: 0.8, width: 5 });
+      } };
+      const ft = fex.addFolder('Testar na mira');
+      ft.add(test, 'element', { Fogo: 'fire', 'Relâmpago': 'lightning', Neutro: 'neutral' }).name('Elemento');
+      expandable(ft.add(test, 'radius', 1, 60, 0.5).name('Raio (m)'));
+      ft.add(test, 'go').name('💥 Explodir na mira');
+    }
+    const byEl = { fire: pw.addFolder('🔥 Fogo'), lightning: pw.addFolder('⚡ Relâmpago') };
+    const LABELS = {
+      cooldown: ['Recarga (s)', 0, 20, 0.1], speed: ['Velocidade (m/s)', 5, 120, 1], gravity: ['Gravidade', 0, 20, 0.1],
+      size: ['Tamanho', 0.1, 2, 0.05], radius: ['Raio (m)', 2, 80, 0.5], force: ['Empurrão', 0, 80, 0.5],
+      damage: ['Dano nas casas', 0, 10, 0.05], wind: ['Força do vento', 0, 30, 0.1], burnTime: ['Queimando (s)', 0, 40, 0.5],
+      trail: ['Rastro (x)', 0, 4, 0.05], maxTime: ['Tempo máx. de voo (s)', 0.5, 15, 0.1], range: ['Alcance (m)', 5, 120, 1],
+      angle: ['Abertura do cone (°)', 10, 180, 1], flames: ['Chamas (x)', 0, 4, 0.05], charge: ['⏱ Tempo carregando (s)', 0.05, 5, 0.01],
+      bodyFire: ['Corpo em chamas (s)', 0, 10, 0.1],
+      diameter: ['Diâmetro da explosão (m)', 4, 160, 1], length: ['Comprimento da lança (m)', 0.5, 8, 0.1],
+      shockTime: ['Eletrocutado (s)', 0, 20, 0.1], chain: ['Arcos para alvos', 0, 20, 1], levitate: ['Altura da levitação (m)', 0, 10, 0.1],
+      arcs: ['Arcos (x)', 0, 4, 0.05], delay: ['⏱ Aviso antes do raio (s)', 0.05, 5, 0.01], fireChance: ['Chance de fogo', 0, 1, 0.01],
+      raiseTime: ['⏱ Erguer o braço (s)', 0.05, 3, 0.01], formTime: ['⏱ Lança se formando (s)', 0.01, 3, 0.01],
+      holdTime: ['⏱ Segurar antes de lançar (s)', 0, 3, 0.01], throwTime: ['⏱ Impulso do arremesso (s)', 0.02, 1.5, 0.01],
+      recoverTime: ['⏱ Voltar à pose (s)', 0.1, 3, 0.01], windup: ['⏱ Preparar a palma (s)', 0.12, 3, 0.01],
+      vacuumTime: ['⏱ Vácuo antes do raio (s)', 0, 4, 0.01], vacuumRadius: ['Alcance do vácuo (m)', 1, 30, 0.5],
+      suction: ['Força da sucção', 0, 15, 0.1], holdArcs: ['Raios ao segurar (x)', 0, 5, 0.05],
+      hoverAfter: ['⏱ Flutuar depois (s)', 0, 5, 0.05],
+      power: ['Dano na vida', 0, 1000, 1], cost: ['Custo de essência', 0, 200, 1],
+      restrikes: ['Raios extras', 0, 8, 1], skyHeight: ['Altura de onde cai (m)', 20, 400, 1], screenFlash: ['Clarão na tela', 0, 1, 0.01],
+    };
+    const EX = {
+      exFlash: ['Intensidade do clarão (x)', 0, 4, 0.05], exFlashTime: ['Tempo do clarão (s)', 0.02, 1.5, 0.01],
+      exShockSpeed: ['Velocidade da onda (m/s)', 5, 400, 1], exForce: ['Força da explosão (tamanho/alcance)', 0.1, 40, 0.05], exShockReach: ['Tamanho base da onda (x raio)', 0.3, 8, 0.05], exWindReach: ['Vento além da esfera (x)', 0.5, 4, 0.05], exWindLinger: ['Mais força = mais tempo no vento', 0, 4, 0.05], exLiftDust: ['Poeira levantada (x)', 0, 4, 0.05],
+      exSmoke: ['Quantidade de fumaça (x)', 0, 4, 0.05], exSmokeTime: ['Duração da fumaça (s)', 0.5, 30, 0.5],
+      exSmokeDrag: ['Arrasto da fumaça', 0, 8, 0.05],
+      exLight: ['Intensidade da luz', 0, 50, 0.05], exLightRange: ['Alcance da luz (x raio)', 1, 30, 0.1], exLightTime: ['Duração da luz (s)', 0.05, 5, 0.05],
+      exFlare: ['Flare de longe (x)', 0, 4, 0.05], exFlareDelay: ['Atraso do flare (s)', 0, 2, 0.01],
+      exFlareTime: ['Duração do flare (s)', 0.05, 4, 0.01], exFlareSize: ['Tamanho do flare', 0.01, 0.6, 0.005],
+    };
+    for (const p of powers.list) {
+      const f = (byEl[p.element] || pw).addFolder(`${p.name}  [${p.slot}]`);
+      f.add({ use: () => powers.use(p) }, 'use').name('Usar agora');
+      // tempos da conjuração (rótulos com ⏱) ficam numa subpasta própria
+      const keys = Object.keys(p.settings);
+      const isTime = (k) => (LABELS[k]?.[0] || '').startsWith('⏱');
+      const ft = keys.some(isTime) ? f.addFolder('⏱ Tempos (preparação)') : null;
+      const isEx = (k) => k.startsWith('ex') && k in EX;
+      const fx2 = keys.some(isEx) ? f.addFolder('💥 Explosão') : null;
+      for (const k of keys) {
+        const L = EX[k] || LABELS[k] || [k, 0, 10, 0.01];
+        const v = p.settings[k];
+        const dst = isEx(k) ? fx2 : isTime(k) ? ft : f;
+        const name = isTime(k) ? L[0].replace('⏱ ', '') : L[0];
+        if (typeof v === 'boolean') dst.add(p.settings, k).name(name);
+        else expandable(dst.add(p.settings, k, L[1], Math.max(L[2], v), L[3]).name(name));
+      }
+      f.close();
+    }
+  }
+
+  // ----- Vida e combate -----
+  if (health) {
+    const hs = health.settings;
+    const me = health.entities.find((e) => e.kind === 'player');
+    const fme = life.addFolder('Jogador');
+    fme.add(hs, 'godMode').name('Invencível');
+    expandable(fme.add(hs, 'playerHp', 1, 1000, 1).name('Vida máxima'));
+    expandable(fme.add(hs, 'playerEssence', 1, 1000, 1).name('Essência máxima'));
+    expandable(fme.add(hs, 'essenceRegen', 0, 100, 0.5).name('Essência por segundo'));
+    expandable(fme.add(hs, 'healthRegen', 0, 50, 0.1).name('Vida por segundo'));
+    expandable(fme.add(hs, 'regenDelay', 0, 30, 0.5).name('Regenera após (s) sem dano'));
+    expandable(fme.add(hs, 'playerRespawn', 0.5, 30, 0.5).name('Renascer em (s)'));
+    if (me) {
+      fme.add({ f: () => { me.hp = me.maxHp; me.essence = me.maxEssence; } }, 'f').name('Encher vida e essência');
+      fme.add({ f: () => health.damage(me, 20) }, 'f').name('Levar 20 de dano (teste)');
+    }
+    // voo vai para o fim da aba (Jogador primeiro)
+    life.$children.appendChild(ffly.domElement);
+    for (const arr of [life.folders, life.children]) arr.push(arr.splice(arr.indexOf(ffly), 1)[0]);
+    const fhp = life.addFolder('Vida dos seres');
+    expandable(fhp.add(hs, 'npcHp', 1, 2000, 1).name('Aldeões'));
+    expandable(fhp.add(hs, 'animalHp', 1, 2000, 1).name('Animais (x tipo)'));
+    expandable(fhp.add(hs, 'werewolfHp', 1, 5000, 1).name('Lobisomem'));
+    expandable(fhp.add(hs, 'fireDps', 0, 100, 0.5).name('Fogo: dano/s'));
+    expandable(fhp.add(hs, 'shockDps', 0, 100, 0.5).name('Choque: dano/s'));
+    fhp.add(hs, 'alive').name('Vivos').listen().disable();
+    fhp.add(hs, 'dead').name('Mortos').listen().disable();
+    const fdie = life.addFolder('Morte');
+    fdie.add(hs, 'dustNear', 0, 1, 0.01).name('Vira poeira até (% alcance)');
+    fdie.add(hs, 'burnNear', 0, 1, 0.01).name('Carboniza até (% alcance)');
+    expandable(fdie.add(hs, 'overkill', 0, 5, 0.05).name('Excesso p/ evaporar (vidas)'));
+    fdie.add(hs, 'respawn').name('Renascem');
+    expandable(fdie.add(hs, 'respawnTime', 1, 300, 1).name('Renascem em (s)'));
+    expandable(fdie.add(hs, 'corpseTime', 1, 120, 1).name('Corpo no chão (s)'));
+    const dfx = health.deathfx?.settings;
+    if (dfx) {
+      expandable(fdie.add(dfx, 'particles', 0, 4, 0.05).name('Poeira (x)'));
+      expandable(fdie.add(dfx, 'dustLife', 0.3, 10, 0.1).name('Duração da poeira (s)'));
+      fdie.add(dfx, 'spread', 0, 4, 0.05).name('Espalhar poeira (x)');
+      expandable(fdie.add(dfx, 'charTime', 0.1, 10, 0.1).name('Tempo carbonizado (s)'));
+    }
+    fdie.add({ f: () => { for (const e of health.entities) if (!e.alive && e.kind !== 'player') health.revive(e); } }, 'f').name('Reviver todos agora');
+    if (hud) {
+      const fui = life.addFolder('Interface');
+      fui.add(hud.settings, 'visible').name('Mostrar vida/essência');
+      fui.add(hud.settings, 'showValues').name('Números nas barras');
+      fui.add(hud.settings, 'enemyBars').name('Barras sobre os seres');
+      expandable(fui.add(hud.settings, 'barTime', 0.5, 30, 0.5).name('Barra visível por (s)'));
+      expandable(fui.add(hud.settings, 'barDistance', 5, 300, 1).name('Distância das barras (m)'));
+      fui.add(hud.settings, 'damageNumbers').name('Números de dano');
+      fui.add(hud.settings, 'hurtFlash').name('Tela vermelha ao apanhar');
+      life.$children.appendChild(ffly.domElement);
+      for (const arr of [life.folders, life.children]) arr.push(arr.splice(arr.indexOf(ffly), 1)[0]);
+    }
+    const wa = beings.folders.find((f) => f._title === 'Lobisomem');
+    if (wa) {
+      const fat = wa.addFolder('Ataque');
+      fat.add(werewolf.settings, 'attack').name('Ataca o jogador');
+      expandable(fat.add(werewolf.settings, 'attackDamage', 0, 200, 1).name('Dano por golpe'));
+      fat.add(werewolf.settings, 'attackRate', 0.2, 5, 0.05).name('Intervalo (s)');
+      fat.add(werewolf.settings, 'attackRange', 1, 8, 0.1).name('Alcance (m)');
+      fat.add(werewolf.settings, 'attackHeight', 0.5, 10, 0.1).name('Alcance para cima (m)');
+    }
+  }
+
+  const fcfg = tools.addFolder('Configurações');
+  fcfg.add({ f: () => shell.save() }, 'f').name('💾 Salvar no código (config.json)');
+  fcfg.add({ f: () => shell.reset() }, 'f').name('↺ Voltar ao que está salvo');
+  fcfg.add({ f: () => shell.factory() }, 'f').name('Apagar salvos (padrão original)');
+
+  // ================= COMBATE =================
+  if (combatCtx) buildCombatPanel(T('combat'), combatCtx, expandable);
+
+  shell.finish();
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Backquote') shell.toggle();
+  });
+  return shell;
+}
