@@ -37,7 +37,10 @@ const lobby = createLobby({ config });
 // Configurações salvas pelo painel dev (botão Salvar): grava src/config.json.
 // Só do próprio computador (modo solo) ou de host/admin conectados.
 const CONFIG = path.join(ROOT, 'src', 'config.json');
-const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+// pelo túnel (cloudflared) tudo chega de 127.0.0.1: quem tem cabeçalho de encaminhamento veio de fora
+const FORWARDED = ['cf-connecting-ip', 'x-forwarded-for', 'cf-ray', 'forwarded'];
+const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+  && !FORWARDED.some((h) => req.headers[h]);
 function saveConfig(req, res) {
   if (!isLocal(req) && !lobby.canSaveConfig(req.headers['x-save-token'])) {
     res.writeHead(403, { 'Content-Type': 'application/json' });
