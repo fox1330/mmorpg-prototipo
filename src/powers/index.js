@@ -5,6 +5,7 @@ import { createFX } from './fx.js';
 import { createExplosions } from './explosion.js';
 import { castCost, payCost, COST_DEFAULTS } from './cost.js';
 import { scaleSettings, combineScales } from './scale.js';
+import { ELEMENTS, ELEMENT_IDS, elementInfo } from './elements.js';
 
 // ---------------------------------------------------------------------------
 // Sistema de poderes modular.
@@ -44,8 +45,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     freeCast: false,  // poderes não gastam essência
     ...COST_DEFAULTS, // sem essência: gasta vida (cost.js)
   };
-  const ELEMENTS = { fire: { name: 'Fogo', icon: '🔥' }, lightning: { name: 'Relâmpago', icon: '⚡' } };
-  const elementOrder = [];
+  const elementOrder = [...ELEMENT_IDS]; // elementos de elements.js (mesmo sem poderes ainda)
   const registry = [];
   const active = [];
   const houseFire = new Map(); // casa → posição fixa (para não acender fogos duplicados)
@@ -305,8 +305,9 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       #powerbar .slot.deny { border-color: #ff4a3a; }
       #powerel { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 5; pointer-events: none; font: 700 12px system-ui, sans-serif; color: #ffe6c8; text-shadow: 0 1px 3px #000; padding: 3px 10px; border-radius: 10px; background: rgba(20,12,8,.5); transition: transform .15s; }
       #powerel.pop { transform: translateX(-50%) scale(1.2); }
-      #powerbar .slot.lightning { border-color: rgba(140,190,255,.6); background: rgba(8,14,30,.62); }
-      #powerbar .slot.lightning.ready { border-color: rgba(170,215,255,.95); }
+      ${Object.entries(ELEMENTS).filter(([id]) => id !== 'fire').map(([id, e]) => `
+      #powerbar .slot.${id} { border-color: rgba(${e.border},.6); background: rgba(${e.bg},.62); }
+      #powerbar .slot.${id}.ready { border-color: rgba(${e.border},.95); }`).join('')}
       #crosshair { position: fixed; left: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255,230,200,.9); box-shadow: 0 0 0 2px rgba(0,0,0,.35); z-index: 5; pointer-events: none; }
     `;
     document.head.appendChild(css);
@@ -334,9 +335,14 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       deny(p) { const s = slots.get(p); s.el.classList.add('deny'); setTimeout(() => s.el.classList.remove('deny'), 200); },
       update() {
         bar.style.display = settings.hud ? 'flex' : 'none';
-        const E = ELEMENTS[settings.element] || { name: settings.element, icon: '' };
+        const E = elementInfo(settings.element);
         elLabel.style.display = settings.hud ? 'block' : 'none';
-        elLabel.textContent = `${E.icon} ${E.name}${elementOrder.length > 1 ? '  ·  Q troca' : ''}`;
+        const none = !registry.some((p) => p.element === settings.element);
+        const text = `${E.icon} ${E.name}${none ? ' · sem poderes ainda' : ''}${elementOrder.length > 1 ? '  ·  Q troca' : ''}`;
+        if (elLabel.dataset.t !== text) { // só mexe no DOM quando muda
+          elLabel.dataset.t = text;
+          elLabel.textContent = text;
+        }
         cross.style.display = settings.hud && settings.crosshair ? 'block' : 'none';
         for (const [p, s] of slots) {
           s.el.style.display = p.element === settings.element ? '' : 'none';

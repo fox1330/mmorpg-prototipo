@@ -21,6 +21,8 @@ export const RAMPS = {
   spark: [new THREE.Color(4.0, 4.4, 6.0), new THREE.Color(1.2, 1.8, 4.5), new THREE.Color(0.25, 0.3, 1.4)],
   plasma: [new THREE.Color(1.1, 1.4, 2.6), new THREE.Color(0.35, 0.55, 1.6), new THREE.Color(0.05, 0.08, 0.35)],
   smoke: [new THREE.Color(0.35, 0.3, 0.27), new THREE.Color(0.2, 0.18, 0.17), new THREE.Color(0.12, 0.11, 0.1)],
+  // vento: branco → verde-água claro → azul acinzentado
+  wind: [new THREE.Color(2.2, 2.6, 2.5), new THREE.Color(0.9, 1.7, 1.45), new THREE.Color(0.3, 0.55, 0.55)],
   steam: [new THREE.Color(0.9, 0.92, 0.95), new THREE.Color(0.8, 0.82, 0.85), new THREE.Color(0.7, 0.72, 0.75)],
 };
 

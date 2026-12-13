@@ -273,6 +273,13 @@ export class Player {
     lerp(m.armL.rotation, 'z', -0.08 - (1.3 - amt) * 0.4);
     lerp(m.armR.rotation, 'z', 0.08 + (1.3 - amt) * 0.4);
     m.torso.position.y = 0.82 + Math.sin(t * 2.2) * 0.05;
+    this.relaxHead(dt);
+  }
+
+  // cabeça volta a olhar para a frente depois de poses que a giram (rugido, poderes...)
+  relaxHead(dt) {
+    const h = this.model.head.rotation, k = 1 - Math.exp(-8 * dt);
+    h.x -= h.x * k; h.y -= h.y * k; h.z -= h.z * k;
   }
 
   animate(dt) {
@@ -302,6 +309,7 @@ export class Player {
     }
     m.armL.rotation.z = -0.08;
     m.armR.rotation.z = 0.08;
+    this.relaxHead(dt);
   }
 
   get heightAboveGround() {

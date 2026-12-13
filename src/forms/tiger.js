@@ -48,37 +48,37 @@ export function buildTiger(model) {
 
   // ---------- tronco (origem na cintura) ----------
   const T = model.torso;
-  mk(T, taper(box(0.5, 0.22, 0.34), 1.04), M.pants, 0, -0.02, 0);            // quadril (calça)
-  mk(T, box(0.53, 0.09, 0.37), M.sash, 0, 0.1, 0);                            // faixa
-  mk(T, box(0.12, 0.1, 0.05), M.sash, -0.03, 0.1, 0.19);                      // nó da faixa
-  mk(T, box(0.09, 0.42, 0.03), M.sash, -0.04, -0.14, 0.2, 0, 0, 0.03);        // pontas penduradas
-  mk(T, box(0.07, 0.34, 0.03), M.sash, 0.04, -0.1, 0.205, 0, 0, -0.05);
-  mk(T, taper(box(0.42, 0.26, 0.28), 1.12), M.fur, 0, 0.27, 0);               // abdômen
-  mk(T, taper(box(0.5, 0.36, 0.34), 1.24), M.fur, 0, 0.56, 0);                // peito (V)
-  mk(T, taper(box(0.42, 0.08, 0.22), 0.6, 0.8), M.fur, 0, 0.77, -0.02);       // trapézio
-  mk(T, box(0.2, 0.14, 0.2), M.fur, 0, 0.82, 0);                              // pescoço
-  mk(T, box(0.14, 0.12, 0.02), M.cream, 0, 0.82, 0.1);
-  // frente clara: barriga, peitoral e abdômen marcado
-  mk(T, taper(box(0.26, 0.3, 0.02), 1.15), M.cream, 0, 0.27, 0.145);
-  mk(T, taper(box(0.36, 0.34, 0.02), 1.2), M.cream, 0, 0.55, 0.172);
-  mk(T, box(0.19, 0.13, 0.05), M.cream, -0.1, 0.62, 0.18, 0.12, 0, 0);
-  mk(T, box(0.19, 0.13, 0.05), M.cream, 0.1, 0.62, 0.18, 0.12, 0, 0);
-  mk(T, box(0.008, 0.36, 0.01), M.creamLine, 0, 0.36, 0.157);
-  for (const y of [0.22, 0.31, 0.42]) mk(T, box(0.2, 0.008, 0.01), M.creamLine, 0, y, 0.157);
+  mk(T, taper(box(0.56, 0.22, 0.38), 1.04), M.pants, 0, -0.02, 0);           // quadril (calça)
+  mk(T, box(0.59, 0.09, 0.41), M.sash, 0, 0.1, 0);                            // faixa
+  mk(T, box(0.12, 0.1, 0.05), M.sash, -0.03, 0.1, 0.21);                      // nó da faixa
+  mk(T, box(0.09, 0.42, 0.03), M.sash, -0.04, -0.14, 0.22, 0, 0, 0.03);       // pontas penduradas
+  mk(T, box(0.07, 0.34, 0.03), M.sash, 0.04, -0.1, 0.225, 0, 0, -0.05);
+  mk(T, taper(box(0.5, 0.26, 0.34), 1.16), M.fur, 0, 0.27, 0);                // abdômen
+  mk(T, taper(box(0.6, 0.38, 0.42), 1.3), M.fur, 0, 0.56, 0);                 // peito (V largo)
+  mk(T, taper(box(0.58, 0.14, 0.3), 0.55, 0.75), M.fur, 0, 0.79, -0.03);      // trapézio alto
+  mk(T, box(0.27, 0.14, 0.25), M.fur, 0, 0.84, 0);                            // pescoço grosso
+  mk(T, box(0.18, 0.12, 0.02), M.cream, 0, 0.84, 0.125);
+  // frente clara: barriga, peitoral saltado e abdômen marcado
+  mk(T, taper(box(0.32, 0.3, 0.02), 1.15), M.cream, 0, 0.27, 0.175);
+  mk(T, taper(box(0.44, 0.36, 0.02), 1.2), M.cream, 0, 0.55, 0.212);
+  mk(T, box(0.24, 0.17, 0.08), M.cream, -0.125, 0.62, 0.215, 0.14, 0, 0);
+  mk(T, box(0.24, 0.17, 0.08), M.cream, 0.125, 0.62, 0.215, 0.14, 0, 0);
+  mk(T, box(0.008, 0.36, 0.01), M.creamLine, 0, 0.36, 0.187);
+  for (const y of [0.22, 0.31, 0.42]) mk(T, box(0.25, 0.008, 0.01), M.creamLine, 0, y, 0.187);
   // listras: frente (diagonais perto do braço), lados e costas
   for (const s of [-1, 1]) {
-    mk(T, box(0.13, 0.032, 0.02), M.stripe, s * 0.235, 0.66, 0.176, 0, 0, s * 0.55);
-    mk(T, box(0.11, 0.03, 0.02), M.stripe, s * 0.225, 0.5, 0.176, 0, 0, s * 0.45);
-    mk(T, box(0.08, 0.028, 0.02), M.stripe, s * 0.2, 0.32, 0.146, 0, 0, s * 0.4);
-    for (const [y, hw] of [[0.2, 0.215], [0.32, 0.23], [0.46, 0.262], [0.6, 0.285]]) {
-      mk(T, box(0.02, 0.034, 0.2), M.stripe, s * (hw + 0.006), y, -0.02, 0, 0, -s * 0.17);
+    mk(T, box(0.15, 0.034, 0.02), M.stripe, s * 0.29, 0.66, 0.214, 0, 0, s * 0.55);
+    mk(T, box(0.13, 0.032, 0.02), M.stripe, s * 0.27, 0.5, 0.214, 0, 0, s * 0.45);
+    mk(T, box(0.09, 0.028, 0.02), M.stripe, s * 0.24, 0.32, 0.176, 0, 0, s * 0.4);
+    for (const [y, hw] of [[0.2, 0.258], [0.32, 0.28], [0.46, 0.315], [0.6, 0.35]]) {
+      mk(T, box(0.02, 0.034, 0.24), M.stripe, s * (hw + 0.006), y, -0.02, 0, 0, -s * 0.17);
     }
-    for (const y of [0.24, 0.4, 0.56, 0.7]) mk(T, box(0.15, 0.03, 0.02), M.stripe, s * 0.1, y, y > 0.38 ? -0.172 : -0.142, 0, 0, s * 0.35);
+    for (const y of [0.24, 0.4, 0.56, 0.7]) mk(T, box(0.17, 0.03, 0.02), M.stripe, s * 0.12, y, y > 0.38 ? -0.215 : -0.175, 0, 0, s * 0.35);
   }
 
   // ---------- cauda (balança sozinha) ----------
   const tail = [];
-  let parent = group(T, 0.05, 0.0, -0.17);
+  let parent = group(T, 0.05, 0.0, -0.2);
   parent.rotation.set(0.55, 0, 0.35);
   const tailRoot = parent;
   for (let i = 0; i < 6; i++) {
@@ -119,24 +119,26 @@ export function buildTiger(model) {
 
   // ---------- braços (pivô no ombro; mão em y -0.68) ----------
   for (const [A, s] of [[model.armL, -1], [model.armR, 1]]) {
-    mk(A, box(0.22, 0.2, 0.24), M.fur, 0, -0.04, 0);                          // ombro
-    mk(A, taper(box(0.17, 0.3, 0.19), 1.12), M.fur, 0, -0.25, 0);             // bíceps
-    mk(A, taper(box(0.15, 0.22, 0.16), 1.1), M.fur, 0, -0.47, 0);             // antebraço
-    mk(A, box(0.16, 0.16, 0.17), M.cream, 0, -0.64, 0);                       // mão/punho
-    for (const y of [-0.14, -0.28, -0.43, -0.52]) mk(A, box(0.02, 0.03, 0.15), M.stripe, s * (y > -0.4 ? 0.098 : 0.085), y, 0, 0, 0, s * 0.25);
-    mk(A, box(0.1, 0.026, 0.02), M.stripe, s * 0.03, -0.06, 0.122, 0, 0, s * 0.3);
+    const o = s * 0.07; // braço mais afastado do tronco
+    mk(A, box(0.32, 0.27, 0.32), M.fur, o, -0.03, 0);                         // ombro (deltoide)
+    mk(A, taper(box(0.24, 0.3, 0.25), 1.15), M.fur, o, -0.27, 0.01);          // bíceps
+    mk(A, box(0.15, 0.16, 0.12), M.fur, o, -0.26, 0.1);                        // bíceps saltado
+    mk(A, taper(box(0.2, 0.24, 0.21), 1.2), M.fur, o, -0.49, 0);              // antebraço
+    mk(A, box(0.21, 0.19, 0.21), M.cream, o, -0.66, 0);                       // mão/punho
+    for (const y of [-0.15, -0.29, -0.44, -0.53]) mk(A, box(0.02, 0.03, 0.2), M.stripe, o + s * (y > -0.4 ? 0.128 : 0.112), y, 0, 0, 0, s * 0.25);
+    mk(A, box(0.13, 0.03, 0.02), M.stripe, o + s * 0.04, -0.05, 0.165, 0, 0, s * 0.3);
   }
 
   // ---------- pernas: calça larga balonê, pés de tigre ----------
   for (const [Lg, s] of [[model.legL, -1], [model.legR, 1]]) {
-    mk(Lg, cyl(0.16, 0.2, 0.5), M.pants, s * 0.03, -0.26, 0);
-    mk(Lg, cyl(0.2, 0.15, 0.14), M.pants, s * 0.03, -0.58, 0.01);
-    mk(Lg, cyl(0.115, 0.115, 0.05), M.sash, s * 0.02, -0.67, 0.01);
-    mk(Lg, box(0.13, 0.08, 0.13), M.fur, s * 0.02, -0.72, 0.01);
-    mk(Lg, box(0.17, 0.08, 0.26), M.fur, s * 0.02, -0.78, 0.05);
-    mk(Lg, box(0.175, 0.075, 0.1), M.cream, s * 0.02, -0.785, 0.17);
-    for (const x of [-0.035, 0.035]) mk(Lg, box(0.012, 0.03, 0.05), M.stripe, s * 0.02 + x, -0.77, 0.2);
-    mk(Lg, box(0.135, 0.02, 0.02), M.stripe, s * 0.02, -0.71, 0.076);
+    mk(Lg, cyl(0.19, 0.23, 0.5), M.pants, s * 0.05, -0.26, 0);
+    mk(Lg, cyl(0.23, 0.17, 0.14), M.pants, s * 0.05, -0.58, 0.01);
+    mk(Lg, cyl(0.135, 0.135, 0.05), M.sash, s * 0.04, -0.67, 0.01);
+    mk(Lg, box(0.16, 0.08, 0.16), M.fur, s * 0.04, -0.72, 0.01);
+    mk(Lg, box(0.2, 0.08, 0.3), M.fur, s * 0.04, -0.78, 0.05);
+    mk(Lg, box(0.205, 0.075, 0.1), M.cream, s * 0.04, -0.785, 0.19);
+    for (const x of [-0.04, 0.04]) mk(Lg, box(0.012, 0.03, 0.05), M.stripe, s * 0.04 + x, -0.77, 0.22);
+    mk(Lg, box(0.16, 0.02, 0.02), M.stripe, s * 0.04, -0.71, 0.091);
   }
 
   let time = Math.random() * 10;
@@ -165,11 +167,11 @@ export const tiger = {
   defaults: {
     minLevel: 100,    // level mínimo
     minTech: 70,      // pontos mínimos em Técnica
-    scale: 1.22,      // tamanho do corpo (x)
-    punch: 1.5,       // dano dos golpes (x)
-    power: 1.3,       // dano dos poderes (x)
-    size: 1.15,       // tamanho dos poderes (x)
-    resist: 0.25,     // menos dano sofrido (0..0.9)
+    scale: 1.3,       // tamanho do corpo (x)
+    punch: 1.8,       // dano dos golpes (x)
+    power: 1.5,       // dano dos poderes (x)
+    size: 1.25,       // tamanho dos poderes (x)
+    resist: 0.35,     // menos dano sofrido (0..0.9)
     run: 1.15,        // velocidade de corrida (x)
   },
   // pede: level e técnica

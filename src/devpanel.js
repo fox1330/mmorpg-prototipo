@@ -1,5 +1,6 @@
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 import { PRESETS } from './graphics.js';
+import { ELEMENTS } from './powers/elements.js';
 import { CLOUD_MODES } from './clouds.js';
 import { buildCombatPanel } from './combat/panel.js';
 
@@ -647,7 +648,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     expandable(fp.add(ps, 'bloodRate', 0, 5, 0.05).name('Vida por essência'));
     expandable(fp.add(ps, 'bloodMax', 0.05, 0.95, 0.05).name('Desgaste máx. (vida cheia)'));
     expandable(fp.add(ps, 'lifeDamage', 0, 5, 0.05).name('Dano na vida (x)'));
-    fp.add(ps, 'element', powers.elements).name('Elemento ativo').listen();
+    fp.add(ps, 'element', Object.fromEntries(powers.elements.map((id) => [`${ELEMENTS[id]?.icon || ''} ${ELEMENTS[id]?.name || id}`, id]))).name('Elemento ativo').listen();
     fp.add(ps, 'noCooldown').name('Sem recarga');
     fp.add(ps, 'hud').name('Mostrar barra');
     fp.add(ps, 'crosshair').name('Mostrar mira');
@@ -723,11 +724,13 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
         powers.ctx.blast({ x: at.x, z: at.z, radius: test.radius * 2, strength: 2 * test.radius / 6, speed: 60, duration: 0.8, width: 5 });
       } };
       const ft = fex.addFolder('Testar na mira');
-      ft.add(test, 'element', { Fogo: 'fire', 'Relâmpago': 'lightning', Neutro: 'neutral' }).name('Elemento');
+      ft.add(test, 'element', { Fogo: 'fire', 'Relâmpago': 'lightning', Vento: 'wind', Neutro: 'neutral' }).name('Elemento');
       expandable(ft.add(test, 'radius', 1, 60, 0.5).name('Raio (m)'));
       ft.add(test, 'go').name('💥 Explodir na mira');
     }
-    const byEl = { fire: pw.addFolder('🔥 Fogo'), lightning: pw.addFolder('⚡ Relâmpago') };
+    // uma pasta por elemento que já tem poderes (elementos sem poderes ainda ficam de fora)
+    const byEl = Object.fromEntries(Object.entries(ELEMENTS).filter(([id]) => powers.list.some((p) => p.element === id))
+      .map(([id, e]) => [id, pw.addFolder(`${e.icon} ${e.name}`)]));
     const LABELS = {
       hideWeapon: ['Guardar arma ao usar'], cooldown: ['Recarga (s)', 0, 20, 0.1], speed: ['Velocidade (m/s)', 5, 120, 1], gravity: ['Gravidade', 0, 20, 0.1],
       size: ['Tamanho', 0.1, 2, 0.05], radius: ['Raio (m)', 2, 80, 0.5], force: ['Empurrão', 0, 80, 0.5],

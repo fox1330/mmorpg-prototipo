@@ -11,7 +11,7 @@ import { wind } from '../wind.js';
 //   3. FUMAÇA   – a bola de fogo esfria e vira fumaça, que sobe em cogumelo e se espalha
 //   + FLARE     – visto de longe: brilho com raios em estrela, anel e risco horizontal (lente),
 //                 do tamanho certo na tela a qualquer distância, com atraso configurável
-// Uso:  explosions.explode(pos, { radius: 6, element: 'fire' | 'lightning' | 'neutral', power: 1 })
+// Uso:  explosions.explode(pos, { radius: 6, element: 'fire' | 'lightning' | 'wind' | 'neutral', power: 1 })
 // Tudo usa os sistemas de partículas do fx (sem criar geometria nova por explosão).
 // ---------------------------------------------------------------------------
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -30,6 +30,12 @@ const ELEMENTS = {
     core: [RAMPS.plasma, RAMPS.spark], coreAlpha: 0.16,
     smoke: [C(0.55, 0.58, 0.66), C(0.36, 0.38, 0.42), C(0.2, 0.21, 0.23)], smokeAlpha: 0.6,
     debris: 'sparks', flare: C(0.9, 1.15, 2.0), streak: C(0.45, 0.65, 1.6),
+  },
+  wind: {
+    flash: C(2.2, 2.7, 2.5), glow: C(0.9, 1.5, 1.3), wave: C(1.1, 1.5, 1.4), light: 0xc8fff0, screen: '#effff8',
+    core: [RAMPS.wind], coreAlpha: 0.1,
+    smoke: [C(0.82, 0.88, 0.86), C(0.66, 0.72, 0.71), C(0.5, 0.55, 0.55)], smokeAlpha: 0.35,
+    debris: 'wind', flare: C(1.1, 1.6, 1.4), streak: C(0.7, 1.2, 1.05),
   },
   neutral: {
     flash: C(2.6, 2.3, 1.8), glow: C(1.4, 1.1, 0.7), wave: C(1.0, 0.9, 0.75), light: 0xfff0d0, screen: '#fff4e0',
@@ -226,11 +232,12 @@ export function createExplosions(fx, { camera, scene } = {}) {
 
     // fagulhas / detritos voando
     const nDeb = Math.round(110 * S * q * st.debris * power);
-    const sys = E.debris === 'sparks' ? fx.sparks : fx.embers;
+    const sys = E.debris === 'embers' ? fx.embers : fx.sparks;
+    const debRamp = E.debris === 'embers' ? RAMPS.ember : E.debris === 'wind' ? RAMPS.wind : RAMPS.spark;
     for (let i = 0; i < nDeb; i++) {
       const d = V(rnd(-1, 1), rnd(nearGround ? 0.15 : -0.6, 1.2), rnd(-1, 1)).normalize();
       sys.emit({ pos: p.clone(), vel: d.multiplyScalar(rnd(8, 26) * Math.sqrt(S)), life: rnd(0.6, 1.8),
-        size: [E.debris === 'sparks' ? 0.1 : 0.14, 0.04], ramp: E.debris === 'sparks' ? RAMPS.spark : RAMPS.ember, alpha: 1, drag: 0.6, buoyancy: -8 });
+        size: [E.debris === 'embers' ? 0.14 : 0.1, 0.04], ramp: debRamp, alpha: 1, drag: 0.6, buoyancy: -8 });
     }
 
     spawnFlare(p, R, E, st, power);

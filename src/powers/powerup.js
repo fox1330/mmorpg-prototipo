@@ -27,9 +27,14 @@ const smooth = THREE.MathUtils.smoothstep;
 const COLORS = {
   fire: { beam: new THREE.Color(2.6, 1.05, 0.25), core: new THREE.Color(3.2, 2.2, 1.1), flare: new THREE.Color(3.0, 1.5, 0.5), light: 0xff8a3a },
   lightning: { beam: new THREE.Color(0.8, 1.35, 3.4), core: new THREE.Color(2.4, 2.8, 4.0), flare: new THREE.Color(1.9, 2.5, 4.2), light: 0x8ab8ff },
+  wind: { beam: new THREE.Color(1.1, 2.3, 1.9), core: new THREE.Color(2.6, 3.2, 3.0), flare: new THREE.Color(2.0, 2.9, 2.6), light: 0xb8ffe8 },
   other: { beam: new THREE.Color(2.4, 2.1, 1.2), core: new THREE.Color(3, 3, 2.6), flare: new THREE.Color(3, 2.7, 1.8), light: 0xfff0c0 },
 };
 const colorsOf = (el) => COLORS[el] || COLORS.other;
+// partículas de energia de cada elemento: { sys (nome no fx), ramp }
+const HOT = { fire: ['embers', 'ember'], lightning: ['sparks', 'spark'], wind: ['sparks', 'wind'] };
+const hotOf = (fx, el) => { const [s, r] = HOT[el] || HOT.fire; return { hot: fx[s], ramp: RAMPS[r] }; };
+const EXPLODE = ['fire', 'lightning', 'wind'];
 
 export function createPowerUp({ powers, scene = null }) {
   const ctx = powers.ctx;
@@ -219,7 +224,7 @@ export function createPowerUp({ powers, scene = null }) {
     ctx.shake((ex ? 4 : 0.8 + 2 * lv) * settings.shake, center);
     const g = terrainHeight(p.x, p.z);
     if (ex) {
-      ctx.explode(center, { radius: 14, element: c.element === 'lightning' ? 'lightning' : 'fire', power: 1.4 });
+      ctx.explode(center, { radius: 14, element: EXPLODE.includes(c.element) ? c.element : 'fire', power: 1.4 });
       fx.shell(center, R * 0.8, 1.3, col.beam.clone().multiplyScalar(0.7), { reach: 0.7 });
       fx.flash(center, 9, col.core.clone(), 0.5);
       fx.light(center, col.light, 900, 90, 1.6);
@@ -236,7 +241,7 @@ export function createPowerUp({ powers, scene = null }) {
         vel: new THREE.Vector3(Math.cos(a) * sp, rnd(0, 3), Math.sin(a) * sp), life: rnd(1, 2.4), size: [rnd(1.5, 3), rnd(5, 9)],
         ramp: RAMPS.steam, alpha: 0.16, drag: 1.4, buoyancy: 0.5, turbulence: 2 });
     }
-    const hot = c.element === 'lightning' ? fx.sparks : fx.embers, ramp = c.element === 'lightning' ? RAMPS.spark : RAMPS.ember;
+    const { hot, ramp } = hotOf(fx, c.element);
     for (let i = 0; i < 160 * q; i++) {
       const d = new THREE.Vector3(rnd(-1, 1), rnd(-0.2, 1.4), rnd(-1, 1)).normalize();
       hot.emit({ pos: center.clone(), vel: d.multiplyScalar(rnd(10, 36)), life: rnd(0.8, 2), size: [0.16, 0.05], ramp, drag: 0.5, buoyancy: -6 });
@@ -272,7 +277,7 @@ export function createPowerUp({ powers, scene = null }) {
         size: [rnd(0.6, 1.2), rnd(2.5, 4.5) * (0.6 + k)], ramp: RAMPS.steam, alpha: 0.07 + 0.08 * k, drag: 0.9, buoyancy: 0.2, turbulence: 1.5 });
     }
     // energia em volta do corpo
-    const hot = c.element === 'lightning' ? fx.sparks : fx.embers, ramp = c.element === 'lightning' ? RAMPS.spark : RAMPS.ember;
+    const { hot, ramp } = hotOf(fx, c.element);
     const nHot = Math.round((2 + 10 * k + 30 * beam) * q * dt * 60 / 4);
     for (let i = 0; i < nHot; i++) {
       const a = rnd(0, Math.PI * 2), r = rnd(0.3, 1.2 + 1.5 * beam);
@@ -285,6 +290,17 @@ export function createPowerUp({ powers, scene = null }) {
       for (let i = 0; i < nF; i++) {
         fx.fire.emit({ pos: tmp.set(p.x + rnd(-0.8, 0.8), p.y + rnd(0, 2), p.z + rnd(-0.8, 0.8)), vel: new THREE.Vector3(rnd(-1, 1), rnd(14, 34), rnd(-1, 1)),
           life: rnd(0.35, 0.7), size: [rnd(0.8, 1.6), rnd(0.4, 1)], ramp: RAMPS.fireHot, alpha: 0.35, drag: 0.6, buoyancy: 2, turbulence: 3 });
+      }
+    }
+    // vento: redemoinho de ar girando em volta do corpo
+    if (c.element === 'wind') {
+      c.spin = (c.spin || 0) + dt * (3 + 9 * k + 6 * beam);
+      const nW = Math.round((3 + 14 * k + 12 * beam) * q * dt * 60 / 3);
+      for (let i = 0; i < nW; i++) {
+        const a = c.spin + rnd(-0.4, 0.4) + (i % 3) * 2.1, r = 1 + 1.6 * k + rnd(0, 0.6), y = rnd(0, 2.4 + 2 * beam);
+        const sp = 5 + 12 * k, ca = Math.cos(a), sa = Math.sin(a);
+        fx.smoke.emit({ pos: tmp.set(p.x + ca * r, p.y + y, p.z + sa * r), vel: new THREE.Vector3(-sa * sp - ca * 2, rnd(1, 4 + 10 * beam), ca * sp - sa * 2),
+          life: rnd(0.35, 0.7), size: [rnd(0.3, 0.6), rnd(1.2, 2.2)], ramp: RAMPS.steam, alpha: 0.1 + 0.08 * k, drag: 0.4, buoyancy: 0.3, turbulence: 1 });
       }
     }
     if (c.element === 'lightning' && fx.arc) {
@@ -354,7 +370,7 @@ export function createPowerUp({ powers, scene = null }) {
   function aura(body, b, dt) {
     const p = body.position;
     const q = fx.settings.quality * settings.particles;
-    const hot = b.element === 'lightning' ? fx.sparks : fx.embers, ramp = b.element === 'lightning' ? RAMPS.spark : RAMPS.ember;
+    const { hot, ramp } = hotOf(fx, b.element);
     b.acc = (b.acc || 0) + dt * (6 + 18 * b.level) * q;
     while (b.acc >= 1) {
       b.acc -= 1;
@@ -373,7 +389,7 @@ export function createPowerUp({ powers, scene = null }) {
     const dummy = { position: far, action: null, playAction(a) { this.action = { t: 0, ...a }; } };
     const keep = { ...hooks };
     hooks.onStart = hooks.onRelease = hooks.onBuff = null;
-    for (const el of ['fire', 'lightning']) {
+    for (const el of EXPLODE) {
       start(dummy, { element: el });
       const c = charges.get(dummy);
       if (c) { c.t = settings.maxHold * 0.9; }
