@@ -303,7 +303,7 @@ export function createCreatureTab(E) {
   function syncDurations() {
     if (!draft) return;
     if (assets) draft.clips = { ...assets.durations };
-    for (const a of draft.attacks) { const d = clipDur(a.anim); if (d) a.dur = d; }
+    for (const a of draft.attacks) { const d = clipDur(a.anim); if (d && draft.loops?.[a.anim] !== true) a.dur = d; }
   }
   function pickFiles(accept, fn) {
     const input = el('input', { type: 'file', multiple: true, accept });
@@ -426,6 +426,7 @@ export function createCreatureTab(E) {
   }
 
   // ---------- formulário ----------
+  let loopsOpen = false; // seção "Loop das animações" continua aberta ao redesenhar o formulário
   const head = { mark: el('span', { class: 'ed-sub', style: 'color:#ffcf7a;opacity:1' }) };
   function renderForm() {
     refreshers = [];
@@ -486,6 +487,25 @@ export function createCreatureTab(E) {
       N(d.anims, 'runSpeed', 'Velocidade correr (x)', { min: 0.1, max: 4, step: 0.05 }),
       N(d.anims, 'fade', 'Transição (s)', { min: 0, max: 1, step: 0.01 }));
     form.append(sa);
+
+    // loop: cada animação pode ser marcada para repetir (ou tocar uma vez); automático = como o estado pede
+    if (names.length) {
+      const sl = section('Loop das animações', loopsOpen);
+      sl.addEventListener('toggle', () => { loopsOpen = sl.open; });
+      sl.body.append(el('div', { class: 'ed-note' }, 'Automático: parado, andar e correr repetem; dano, morte, alerta e ataques tocam uma vez. Ataque em loop repete durante a duração escolhida no ataque.'));
+      d.loops ||= {};
+      const LOOP_OPTS = [['', 'Automático'], ['1', '🔁 Loop'], ['0', 'Uma vez']];
+      for (const n of names) {
+        const o = { v: d.loops[n] === true ? '1' : d.loops[n] === false ? '0' : '' };
+        sl.body.append(Sel(o, 'v', n, LOOP_OPTS, { onChange: (v) => {
+          if (v === '') delete d.loops[n]; else d.loops[n] = v === '1';
+          // ataque com essa animação: em loop a duração fica livre; sem loop volta à da animação
+          for (const a of d.attacks) if (a.anim === n && v !== '1') { const dd = clipDur(n); if (dd) a.dur = dd; }
+          visual?.restart(); renderForm();
+        } }));
+      }
+      form.append(sl);
+    }
 
     // corpo
     const sb = section('Corpo e colisão');
@@ -569,9 +589,11 @@ export function createCreatureTab(E) {
       el('button', { class: 'ed-mini', title: 'Duplicar', onclick: () => { const c = clone(a); c.id = a.id + '_2'; c.name = a.name + ' 2'; draft.attacks.splice(i + 1, 0, c); changed(); renderForm(); } }, '⧉'),
       el('button', { class: 'ed-mini', title: 'Remover', onclick: () => { draft.attacks.splice(i, 1); if (prev.attack >= draft.attacks.length) prev.mode = 'idle'; prev.gizmo = null; changed(); renderForm(); } }, '✕')));
     card.addEventListener('pointerdown', () => { if (!(prev.mode === 'attack' && prev.attack === i)) setMode('attack:' + i); });
-    const durRow = N(a, 'dur', 'Duração (s)', { min: 0.1, max: 10, step: 0.01, disabled: !!clipDur(a.anim), hint: 'Vem da animação; sem animação, escolha aqui.' });
+    const looped = draft.loops?.[a.anim] === true;
+    const durRow = N(a, 'dur', 'Duração (s)', { min: 0.1, max: 30, step: 0.01, disabled: !!clipDur(a.anim) && !looped,
+      hint: looped ? 'Animação em loop: repete durante essa duração.' : 'Vem da animação; sem animação (ou com a animação em loop), escolha aqui.' });
     card.append(
-      Sel(a, 'anim', 'Animação', clipOpts(), { onChange: (v) => { const dd = clipDur(v); if (dd) a.dur = dd; renderForm(); } }),
+      Sel(a, 'anim', 'Animação', clipOpts(), { onChange: (v) => { const dd = clipDur(v); if (dd && draft.loops?.[v] !== true) a.dur = dd; renderForm(); } }),
       Sel(a, 'kind', 'Tipo', [['melee', 'Corpo a corpo (hitboxes)'], ['projectile', 'Projétil (bola)']], { onChange: () => { prev.gizmo = null; renderForm(); } }),
       durRow,
       N(a, 'speed', 'Velocidade (x)', { min: 0.1, max: 4, step: 0.05 }),

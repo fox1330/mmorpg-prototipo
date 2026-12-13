@@ -11,6 +11,8 @@
 //   id, name, title (letreiro de boss), model (arquivo em assets/creatures/models/), animFiles (animações extras)
 //   look:   altura, rotação do modelo, ajuste de altura, travar deslocamento das animações
 //   anims:  qual animação do modelo é parada / andar / correr / dano / morte / alerta (+ velocidades)
+//   loops:  { 'nome da animação': true (repete em loop) | false (toca uma vez e para no fim) }
+//           sem entrada = automático (parado/andar/correr repetem; dano, morte, alerta e ataques uma vez)
 //   body:   raio e altura do corpo (onde leva golpes), se bloqueia a passagem
 //   stats:  vida, velocidades, visão, comportamento, XP, renascer...
 //   boss:   é boss? (barra de vida grande, letreiro, fúria)
@@ -158,6 +160,9 @@ export function normalizeCreature(c) {
   o.model = safeFile(o.model);
   o.animFiles = (Array.isArray(c?.animFiles) ? c.animFiles : []).map(safeFile).filter(Boolean).slice(0, 40);
   if (!BEHAVIORS[o.stats.behavior]) o.stats.behavior = 'aggressive';
+  // loop de cada animação (marcado no editor)
+  o.loops = {};
+  if (isObj(c?.loops)) for (const [k, v] of Object.entries(c.loops).slice(0, 200)) if (typeof v === 'boolean') o.loops[String(k).slice(0, 120)] = v;
   // duração de cada animação (s): o servidor não abre o modelo, então o editor grava aqui
   o.clips = {};
   if (isObj(c?.clips)) for (const [k, v] of Object.entries(c.clips).slice(0, 200)) if (Number.isFinite(+v) && +v > 0) o.clips[String(k).slice(0, 120)] = +(+v).toFixed(3);

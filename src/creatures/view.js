@@ -151,9 +151,13 @@ export function createCreatureVisual(def, c, { base = '', debug = () => false, a
     if (!a) { a = mixer.clipAction(clips.get(name)); actions.set(name, a); }
     return a;
   }
-  // toca uma animação (troca suave); once = uma vez e para no fim
+  // a animação foi marcada no editor como loop (true) ou uma vez (false)? (undefined = automático)
+  const loopOf = (name) => def.loops?.[name];
+  // toca uma animação (troca suave); once = uma vez e para no fim (a marcação do editor manda)
   function play(name, { once = false, scale = 1, restart = false } = {}) {
     const a = action(name);
+    const L = loopOf(name);
+    if (L !== undefined) once = !L;
     const key = name + (once ? '!' : '');
     if (!a) return false;
     a.timeScale = scale;
@@ -184,7 +188,15 @@ export function createCreatureVisual(def, c, { base = '', debug = () => false, a
       fallT = 0;
       if (mode === 'attack' && st.attack) {
         const at = st.attack, name = at.def.anim, a = action(name);
-        if (a) {
+        if (a && loopOf(name)) {
+          // ataque com animação em loop: repete durante a duração do ataque (velocidade do ataque)
+          if (curKey !== name + '@') {
+            a.reset(); a.setLoop(THREE.LoopRepeat, Infinity); a.clampWhenFinished = false; a.enabled = true; a.setEffectiveWeight(1);
+            if (cur && cur !== a) a.crossFadeFrom(cur, Math.min(def.anims.fade, 0.12), false);
+            a.play(); cur = a; curKey = name + '@';
+          }
+          a.timeScale = at.def.speed || 1;
+        } else if (a) {
           if (curKey !== name + '#') {
             a.reset(); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.enabled = true; a.setEffectiveWeight(1);
             if (cur && cur !== a) a.crossFadeFrom(cur, Math.min(def.anims.fade, 0.12), false);
