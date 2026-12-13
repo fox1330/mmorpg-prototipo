@@ -9,7 +9,8 @@ import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { loadServerConfig } from './server/admin.js';
+import { loadServerConfig, isLocal } from './server/admin.js';
+import { createCreatureStore } from './server/creature-store.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const config = loadServerConfig();
@@ -22,6 +23,9 @@ const TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.fbx': 'application/octet-stream',
+  '.webp': 'image/webp',
 };
 // só estas pastas vão para o navegador (server/, node_modules e a senha ficam de fora)
 const PUBLIC = ['src', 'assets'];
@@ -32,15 +36,16 @@ const { createLobby } = await import('./server/rooms.js');
 const t0 = performance.now();
 const layout = buildWorldLayout();
 console.log(`[mundo] ${layout.colliders.length} colisores montados em ${(performance.now() - t0).toFixed(0)} ms`);
-const lobby = createLobby({ config });
+// catálogo de criaturas (editor do admin): assets/creatures/; mudou → todas as salas recebem
+let lobby = null;
+const creatures = createCreatureStore({ root: ROOT,
+  allowed: (req) => isLocal(req) || !!lobby?.isAdminToken(req.headers['x-save-token']),
+  onChange: (data, what) => lobby?.creaturesChanged(data, what) });
+lobby = createLobby({ config, creatures: creatures.data });
 
 // Configurações salvas pelo painel dev (botão Salvar): grava src/config.json.
 // Só do próprio computador (modo solo) ou de host/admin conectados.
 const CONFIG = path.join(ROOT, 'src', 'config.json');
-// pelo túnel (cloudflared) tudo chega de 127.0.0.1: quem tem cabeçalho de encaminhamento veio de fora
-const FORWARDED = ['cf-connecting-ip', 'x-forwarded-for', 'cf-ray', 'forwarded'];
-const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
-  && !FORWARDED.some((h) => req.headers[h]);
 function saveConfig(req, res) {
   if (!isLocal(req) && !lobby.canSaveConfig(req.headers['x-save-token'])) {
     res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -73,6 +78,7 @@ const server = http.createServer((req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     if (req.method === 'POST') return saveConfig(req, res);
   }
+  if (creatures.handle(req, res, urlPath)) return;
   if (urlPath === '/') urlPath = '/index.html';
   const top = urlPath.split('/')[1];
   if (urlPath !== '/index.html' && !PUBLIC.includes(top)) { res.writeHead(404); return res.end('404'); }
@@ -80,13 +86,16 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('404'); }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    const head = { 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' };
+    // modelos e catálogo das criaturas: a página pode estar em outro site (GitHub Pages + túnel)
+    if (top === 'assets') head['Access-Control-Allow-Origin'] = '*';
+    res.writeHead(200, head);
     res.end(data);
   });
 });
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
-wss.on('connection', (ws) => lobby.connect(ws));
+wss.on('connection', (ws, req) => lobby.connect(ws, { local: isLocal(req) }));
 
 // porta ocupada (outro servidor já aberto): explica em vez de travar
 const onListenError = (e) => {

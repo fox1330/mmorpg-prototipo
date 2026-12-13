@@ -22,6 +22,12 @@ import { ELEMENTS, ELEMENT_IDS, elementInfo } from './elements.js';
 //   ctx.blast() onda de vento (dobra grama/árvores, arrasta poeira e destroços)
 //   ctx.aim()   ponto mirado pela câmera
 //   ctx.player, ctx.camera, ctx.scene, ctx.shake(amount, pos)
+//   ctx.aimRay()  raio da mira { origin, dir } (muda enquanto o poder dura: no multiplayer vem do navegador)
+//   ctx.damage(vida, valor, opts)  dano direto num ser (quem lançou não se acerta)
+//   ctx.self      vida de quem lançou · ctx.world.mirror  true = só desenha (o servidor decide)
+//   ctx.net(dados) servidor → navegadores: chega em inst.onNet(dados) do mesmo poder lá
+// Instância (opcional): liveAim (manda a mira ao servidor enquanto dura), recast() (tecla de novo),
+//   onNet(dados), release() (soltou a tecla: poderes seguráveis, ex.: Tornado).
 // Novos poderes: crie um arquivo em powers/<elemento>/ e registre em main.js.
 // ---------------------------------------------------------------------------
 
@@ -84,6 +90,11 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     }
     return o.clone().addScaledVector(d, best);
   }
+  // raio da mira (câmera passando pela mira): { origin, dir }
+  function aimRay() {
+    _ray.setFromCamera(new THREE.Vector2(0, AIM_NDC_Y), camera);
+    return { origin: _ray.ray.origin.clone(), dir: _ray.ray.direction.clone() };
+  }
 
   // ---------- efeitos no mundo ----------
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -91,8 +102,9 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   //   sphere: distância 3D a partir de center (explosões no ar)
   //   vTol:   alcance vertical (cone/anel na altura do personagem)
   //   status: 'fire' (pega fogo), 'shock' (eletrocutado) ou null
+  //   element: elemento do golpe (muda como o ser morre; padrão: o do status). 'wind' = cortado/arremessado
   //   onHit(pos): chamado para cada alvo atingido (ex.: arcos elétricos até ele)
-  //   power:  dano na vida no centro do golpe (cai com a distância até 30% na borda)
+  //   power:  dano na vida no centro do golpe (cai com a distância até edge (30%) na borda)
   //   reach:  alcance total do golpe (ondas que crescem chamam hit várias vezes com radius = frente atual)
   const SHAPES = {
     npc: { radius: 0.3, height: 1.8, offY: 0.2, rate: 0.7 },
@@ -101,14 +113,14 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     house: { radius: 2.8, height: 4, offY: 0, rate: 2.6 },
   };
   function hit({ center, radius, minR = 0, force = 10, damage = 1, dir = null, coneDeg = null, sphere = false, vTol = Infinity,
-    status = 'fire', burn = true, burnTime = 6, onHit = null, power = null, reach = null, exclude = undefined }) {
+    status = 'fire', burn = true, burnTime = 6, onHit = null, power = null, reach = null, exclude = undefined, element: elementOpt = null, edge = 0.3 }) {
     if (!burn) status = null;
     const coneCos = dir && coneDeg ? Math.cos(THREE.MathUtils.degToRad(coneDeg / 2)) : -2;
     const opts = { dir, coneCos, minR, sphere, vTol, y: center.y };
     const F = force * settings.force;
     const R = Math.max(0.1, reach || radius);
     const P = (power ?? force * 4) * settings.lifeDamage;
-    const element = status === 'shock' ? 'shock' : 'fire';
+    const element = elementOpt || (status === 'shock' ? 'shock' : 'fire');
     const health = world.health;
     let count = 0;
     const visual = (p, kind) => {
@@ -136,7 +148,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       const f = F * (1 - dk * 0.6);
       const ox = dir ? dir.x * 0.6 + nx * 0.4 : nx, oz = dir ? dir.z * 0.6 + nz * 0.4 : nz;
       onHit?.(e.pos);
-      const res = health.damage(e, P * (1 - 0.7 * dk), { dk, element, knock: { x: ox * f, z: oz * f } });
+      const res = health.damage(e, P * (1 - (1 - edge) * dk), { dk, element, knock: { x: ox * f, z: oz * f } });
       if (res.killed) continue;
       e.knock(ox * f, 4 + f * 0.45, oz * f);
       const T = visual(e.pos, e.kind);
@@ -188,7 +200,14 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     fx.scorch(x, z, r * 0.8);
   }
 
-  const ctx = { fx, explode: explosions.explode, hit, blast, aim, shake, scorch, groundFires, groundReach, player, camera, scene, world };
+  // dano direto num ser (ex.: alvo preso)
+  function damageLife(e, amount, opts = {}, self = world.playerLife) {
+    if (!world.health || !e || e === self || !e.alive || !(amount > 0)) return { killed: false };
+    return world.health.damage(e, amount * settings.lifeDamage, { dk: 1, ...opts });
+  }
+
+  const ctx = { fx, explode: explosions.explode, hit, blast, aim, aimRay, damage: damageLife, shake, scorch, groundFires, groundReach, player, camera, scene, world,
+    get self() { return world.playerLife; }, net: () => {} };
 
   // ---------- arma guardada durante o poder ----------
   // Poder com settings.hideWeapon: a arma da mão vai para as costas enquanto a pose do poder
@@ -230,6 +249,9 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   function use(id) {
     const p = typeof id === 'string' ? registry.find((x) => x.id === id) : id;
     if (!p || !settings.enabled) return false;
+    // poder ainda ativo que aceita a tecla de novo (ex.: soltar o alvo preso)
+    const live = active.find((a) => a.body === player && a.id === p.id && a.inst.recast);
+    if (live) { live.inst.recast(); world.onRecast?.(p); return true; }
     if (p.cooldownLeft > 0 && !settings.noCooldown) { hud.deny(p); return false; }
     if (player.action) return false; // ainda terminando outra ação
     const me = world.playerLife;
@@ -239,10 +261,10 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     if (!c.ok) { hud.deny(p); world.onNoEssence?.(c.reason); return false; }
     if (me) payCost(me, c, world.health?.drain);
     // multiplayer: avisa antes de lançar (mira e direção da câmera no momento)
-    if (world.onCast) world.onCast(p, { aim: aim(), dir: camera.getWorldDirection(new THREE.Vector3()), from: player.position.clone() });
+    if (world.onCast) world.onCast(p, { aim: aim(), dir: camera.getWorldDirection(new THREE.Vector3()), from: player.position.clone(), ray: aimRay() });
     // Power Up, Técnica...: o poder sai maior e mais forte
-    const inst = p.cast(ctx, scaleSettings(p.settings, scaleOf(player)));
-    if (inst) active.push(inst);
+    const inst = p.cast({ ...ctx, self: world.playerLife, net: (d) => world.onPowerNet?.(player, p.id, d) }, scaleSettings(p.settings, scaleOf(player)));
+    if (inst) active.push({ update: (dt) => inst.update(dt), inst, body: player, id: p.id });
     stowFor(p, player, p.settings);
     p.cooldownLeft = p.settings.cooldown;
     p.uses++;
@@ -255,19 +277,60 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   //   navegador: desenha o poder dos outros jogadores (o dano vem do servidor)
   // wrap(fn) roda cada passo do poder.
   // scale: { dmg, size } do Power Up de quem lançou (ou null)
-  function castRemote(id, { caster, casterLife = null, aim: aimPt, dir, scale = null, wrap = (fn) => fn() }) {
+  // aimRay: () => { origin, dir } mira que muda enquanto o poder dura (servidor: vem do navegador)
+  function castRemote(id, { caster, casterLife = null, aim: aimPt, dir, scale = null, wrap = (fn) => fn(), aimRay: liveRay = null }) {
     const p = registry.find((x) => x.id === id);
     if (!p || !caster) return false;
     const d = new THREE.Vector3().fromArray(dir || [0, 0, 1]).normalize();
     const a = new THREE.Vector3().fromArray(aimPt || [0, 0, 0]);
     const fakeCam = { position: caster.position.clone().addScaledVector(d, -4).setY(caster.position.y + 2), getWorldDirection: (v) => v.copy(d) };
-    const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife }) };
+    const ray = () => liveRay?.() || { origin: fakeCam.position.clone(), dir: d.clone() };
+    const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife }),
+      aimRay: ray, damage: (e, n, o) => damageLife(e, n, o, casterLife), self: casterLife, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
     const s = scaleSettings(p.settings, scale);
     const inst = wrap(() => p.cast(ctxR, s));
     stowFor(p, caster, p.settings);
-    if (inst) active.push({ update: (dt) => wrap(() => inst.update(dt)) });
+    if (inst) active.push({ update: (dt) => wrap(() => inst.update(dt)), inst, body: caster, id: p.id, wrap });
     return p;
   }
+  // poder ativo de um corpo (o mais recente)
+  function activeOf(body, id) {
+    for (let i = active.length - 1; i >= 0; i--) if (active[i].body === body && active[i].id === id) return active[i];
+    return null;
+  }
+  // mensagem do servidor para o poder ativo de um corpo (inst.onNet)
+  function deliver(body, id, data) {
+    const a = activeOf(body, id);
+    if (a?.inst.onNet) (a.wrap || ((f) => f()))(() => a.inst.onNet(data));
+    return !!a;
+  }
+  // tecla de novo, vinda de outro lugar (servidor: o navegador pediu)
+  function recastRemote(body, id) {
+    const a = activeOf(body, id);
+    if (a?.inst.recast) (a.wrap || ((f) => f()))(() => a.inst.recast());
+  }
+
+  // soltar a tecla do poder (poderes seguráveis): inst.release() e avisa o servidor
+  function release(id) {
+    const a = activeOf(player, id);
+    if (!a?.inst.release) return;
+    a.inst.release();
+    world.onRelease?.(id);
+  }
+  // soltou vinda de outro lugar (servidor: o navegador soltou a tecla)
+  function releaseRemote(body, id) {
+    const a = activeOf(body, id);
+    if (a?.inst.release) (a.wrap || ((f) => f()))(() => a.inst.release());
+  }
+  const keyPower = new Map(); // tecla apertada → poder que ela lançou
+
+  addEventListener('keyup', (e) => {
+    const id = keyPower.get(e.code);
+    if (id === undefined) return;
+    keyPower.delete(e.code);
+    release(id);
+  });
+  addEventListener('blur', () => { for (const id of keyPower.values()) release(id); keyPower.clear(); });
 
   addEventListener('keydown', (e) => {
     if (e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -276,11 +339,15 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     const m = /^(Digit|Numpad)([1-9])$/.exec(e.code);
     if (!m) return;
     const p = registry.find((x) => x.element === settings.element && x.slot === +m[2]);
-    if (p) use(p);
+    if (p && use(p)) keyPower.set(e.code, p.id);
   });
 
+  let aimSendT = 0;
   function update(dt, renderer) {
     for (const p of registry) p.cooldownLeft = Math.max(0, p.cooldownLeft - dt);
+    // poder próprio que segue a mira: manda o raio (multiplayer) umas 20 vezes por segundo
+    aimSendT -= dt;
+    if (world.onAim && aimSendT <= 0 && active.some((a) => a.body === player && a.inst.liveAim)) { aimSendT = 0.05; world.onAim(aimRay()); }
     for (let i = active.length - 1; i >= 0; i--) {
       if (!active[i].update(dt)) active.splice(i, 1);
     }
@@ -374,6 +441,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       catch (e) { console.warn("[poderes] aquecimento:", p.id, e); }
     }
     for (let i = 0; i < steps; i++) { update(dt); onStep?.(i); }
+    for (const a of active) if (a.body === dummy) a.inst.release?.(); // poderes seguráveis acabam aqui
   }
 
   // Quanto o poder de um corpo aumenta: Power Up (attachPowerUp) × body.powerScale (atributo
@@ -383,5 +451,5 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   function scaleOf(body) { return combineScales(scalers.map((f) => f(body))); }
   function attachPowerUp(pu) { addScale((body) => pu.buffOf(body)); }
 
-  return { settings, fx, explosions, ctx, register, use, castRemote, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
+  return { settings, fx, explosions, ctx, register, use, castRemote, deliver, recastRemote, release, releaseRemote, activeOf, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
 }

@@ -470,6 +470,16 @@ export function createNPCs({ scene, village, colliders }) {
         n.collider.x = 1e6;
         continue;
       }
+      // preso (combat/hold.js): quem prende move a posição; aqui só se debate no ar
+      if (n.life?.held) {
+        if (n.state !== 'air') launch(n, settings.windLift);
+        n.air.vy = 0; n.vel.set(0, 0, 0);
+        n.object.rotation.x += n.air.spin.x * dt * 0.3;
+        n.object.rotation.z += n.air.spin.z * dt * 0.3;
+        n.collider.x = 1e6;
+        render(n, dt);
+        continue;
+      }
       const sleepy = settings.sleepAtNight && world.night > 0.6 && !n.nightOwl;
       if (werewolfPos) world.werewolfDist = Math.min(world.werewolfDist, Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z));
       const eff = windAt(n.pos, wv);

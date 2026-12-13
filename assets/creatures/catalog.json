@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "creatures": [
+    {
+      "id": "criatura-nova",
+      "name": "Criatura nova",
+      "model": "bixo2.fbx",
+      "animFiles": [],
+      "look": {
+        "height": 2.5,
+        "yaw": 0,
+        "offsetY": 0,
+        "inPlace": true,
+        "tint": ""
+      },
+      "anims": {
+        "idle": "rig|rigAction.005",
+        "walk": "rig|rigAction",
+        "run": "",
+        "hurt": "",
+        "death": "",
+        "alert": "",
+        "walkSpeed": 1,
+        "runSpeed": 1,
+        "fade": 0.2
+      },
+      "body": {
+        "radius": 0.6,
+        "height": 2,
+        "solid": true
+      },
+      "stats": {
+        "hp": 200,
+        "behavior": "neutral",
+        "walkSpeed": 2.2,
+        "runSpeed": 5,
+        "turnRate": 4,
+        "aggroRange": 18,
+        "leashRange": 45,
+        "stopDistance": 1.6,
+        "wander": 6,
+        "wanderPause": 4,
+        "restTime": 0.6,
+        "damage": 1,
+        "attackSpeed": 1,
+        "knockResist": 0.3,
+        "hurtStun": 0.35,
+        "xp": 20,
+        "xpRange": 60,
+        "respawn": 30,
+        "corpseTime": 6,
+        "fleeHp": 0
+      },
+      "boss": {
+        "enabled": false,
+        "title": "",
+        "hudRange": 80,
+        "enrageAt": 0.4,
+        "enrageSpeed": 1.3,
+        "enrageDamage": 1.3,
+        "cameraPull": 4
+      },
+      "attacks": [
+        {
+          "id": "atk1",
+          "name": "Ataque 1",
+          "anim": "",
+          "kind": "melee",
+          "enabled": true,
+          "dur": 1.2,
+          "speed": 1,
+          "damage": 12,
+          "cooldown": 2,
+          "minRange": 0,
+          "maxRange": 1.79,
+          "weight": 1,
+          "knock": 8,
+          "up": 3,
+          "stun": 0.4,
+          "lunge": 0,
+          "lungeFrom": 0.2,
+          "lungeTo": 0.45,
+          "trackUntil": 0.3,
+          "hitOnce": true,
+          "hitboxes": [
+            {
+              "x": 0,
+              "y": 1.1,
+              "z": 0.95,
+              "r": 0.44,
+              "from": 0.35,
+              "to": 0.55,
+              "sweep": false,
+              "x2": 0,
+              "y2": 1,
+              "z2": 1.2
+            }
+          ],
+          "fireAt": 0.5,
+          "from": {
+            "x": 0,
+            "y": 1.4,
+            "z": 0.8
+          },
+          "projSpeed": 22,
+          "projRadius": 0.7,
+          "blast": 2,
+          "projRange": 40,
+          "color": "#ff7a30"
+        }
+      ],
+      "clips": {
+        "rig|rigAction": 1.667
+      }
+    }
+  ]
+}

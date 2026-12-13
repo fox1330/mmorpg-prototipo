@@ -11,12 +11,14 @@ import { SNAP_HZ, canEdit } from '../src/net/protocol.js';
 const MAX_ROOMS = 50, MAX_PLAYERS = 16;
 const clean = (s, n = 24) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 
-export function createLobby({ config }) {
+export function createLobby({ config, creatures = null }) {
   const rooms = new Map();   // id → sala
   const clients = new Set();
   let nextClient = 1;
 
   const send = (c, msg) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(msg)); };
+  // editor de criaturas: admin (senha) ou o próprio computador do servidor
+  const isEditor = (c) => !!(c.admin || c.local);
   const roleOf = (room, c) => (c.admin ? 'admin' : room && room.host === c ? 'host' : 'player');
   const listRooms = () => [...rooms.values()].map((r) => ({
     id: r.id, name: r.name, players: r.members.size, max: MAX_PLAYERS, locked: !!r.password, host: r.host?.name || '',
@@ -30,7 +32,7 @@ export function createLobby({ config }) {
       id, name: clean(name, 32) || `Sala de ${c.name}`, password: clean(password, 32) || null,
       members: new Set(), host: c, events: [], timer: null, snapAcc: 0,
     };
-    room.sim = new RoomSim({ emit: (ev) => room.events.push(ev) });
+    room.sim = new RoomSim({ emit: (ev) => room.events.push(ev), creatures });
     rooms.set(id, room);
     // laço da sala: simula em passos fixos e manda fotos
     let last = performance.now(), acc = 0;
@@ -69,7 +71,8 @@ export function createLobby({ config }) {
     broadcast(room, { t: 'ev', l: [{ k: 'join', id: c.id, n: c.name }] }, c);
     send(c, {
       t: 'joined', room: { id: room.id, name: room.name },
-      you: { id: c.id, role: roleOf(room, c), name: c.name },
+      you: { id: c.id, role: roleOf(room, c), name: c.name, editor: isEditor(c) },
+      creatures,
       settings: room.sim.store.data,
       spawn: { x: p.character.position.x, y: p.character.position.y, z: p.character.position.z },
       players: [...room.members].map((m) => ({ id: m.id, name: m.name, role: roleOf(room, m) })),
@@ -103,7 +106,7 @@ export function createLobby({ config }) {
         c.name = clean(msg.name) || `Jogador ${c.id}`;
         c.admin = !!msg.admin && checkPassword(config, msg.admin);
         c.saveToken = crypto.randomBytes(12).toString('hex');
-        send(c, { t: 'welcome', you: { id: c.id, name: c.name, admin: c.admin }, token: c.saveToken, adminDenied: !!msg.admin && !c.admin });
+        send(c, { t: 'welcome', you: { id: c.id, name: c.name, admin: c.admin, editor: isEditor(c) }, token: c.saveToken, adminDenied: !!msg.admin && !c.admin });
         send(c, { t: 'rooms', list: listRooms() });
         break;
       case 'list': send(c, { t: 'rooms', list: listRooms() }); break;
@@ -125,6 +128,8 @@ export function createLobby({ config }) {
         if (room && room.host === c && !room.settingsLoaded) { room.settingsLoaded = true; room.sim.loadSettings(msg.all); }
         break;
       case 'admin':
+        // criaturas do editor (invocar/limpar): só quem pode editar o catálogo
+        if (typeof msg.a === 'string' && msg.a.startsWith('cr')) { if (room && isEditor(c)) room.sim.admin(c.id, msg); break; }
         if (room && canEdit(roleOf(room, c))) room.sim.admin(c.id, msg);
         break;
     }
@@ -132,8 +137,8 @@ export function createLobby({ config }) {
 
   return {
     // nova conexão WebSocket
-    connect(ws) {
-      const c = { id: 'p' + nextClient++, ws, name: null, admin: false, room: null };
+    connect(ws, { local = false } = {}) {
+      const c = { id: 'p' + nextClient++, ws, name: null, admin: false, local, room: null };
       clients.add(c);
       ws.on('message', (data) => {
         if (data.length > 64 * 1024) return;
@@ -148,6 +153,19 @@ export function createLobby({ config }) {
     canSaveConfig(token) {
       for (const c of clients) if (c.saveToken && c.saveToken === token && (c.admin || c.room?.host === c)) return true;
       return false;
+    },
+    // token de um admin conectado (editor de criaturas pela internet)
+    isAdminToken(token) {
+      if (!token) return false;
+      for (const c of clients) if (c.admin && c.saveToken === token) return true;
+      return false;
+    },
+    // o editor salvou o catálogo ou os pontos do mapa: todas as salas usam e todos recebem
+    creaturesChanged(data, what) {
+      for (const room of rooms.values()) {
+        room.sim.setCreatures?.(data, what);
+        broadcast(room, { t: 'creatures', [what]: data[what] });
+      }
     },
     rooms,
   };

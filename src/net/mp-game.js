@@ -7,6 +7,7 @@ import { createSettingsSync, createSettingsStore } from './settings-sync.js';
 import { packInput, unpackInput, canEdit, INTERP_DELAY } from './protocol.js';
 import { httpBaseOf } from './client.js';
 import { newProgress, unpackProgress } from '../progress.js';
+import { createGrabber } from '../combat/grab.js';
 
 // ---------------------------------------------------------------------------
 // Multiplayer no navegador. O servidor é a verdade; aqui:
@@ -50,8 +51,22 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   // ---------- modo espelho: a vida é do servidor (o dano daqui não vale) ----------
   health.setRemote({ damage() {}, dot() {} });
   // poder: vai como comando na ordem dos inputs (o servidor lança no mesmo ponto do movimento)
+  const r2 = (v) => +v.toFixed(2), r3 = (v) => +v.toFixed(3);
+  const packRay = (r) => ({ o: r.origin.toArray().map(r2), d: r.dir.toArray().map(r3) });
   powers && (powers.ctx.world.onCast = (p, info) => (lastCastAt = performance.now(), net.send({ t: 'cmd', s: seq + 1,
-    c: { t: 'cast', id: p.id, aim: info.aim.toArray().map((v) => +v.toFixed(2)), dir: info.dir.toArray().map((v) => +v.toFixed(3)) } })));
+    c: { t: 'cast', id: p.id, aim: info.aim.toArray().map(r2), dir: info.dir.toArray().map(r3), ...(info.ray ? { ray: packRay(info.ray) } : {}) } })));
+  if (powers) {
+    const w = powers.ctx.world;
+    w.mirror = true;                 // poderes aqui só desenham: alvo, posição e dano vêm do servidor
+    w.lifeOf = (id) => lifeOf(id);   // { t: id } nas mensagens dos poderes
+    // poder que segue a mira (ex.: Prisão de Vento): manda o raio da câmera enquanto dura
+    w.onAim = (r) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'aim', ...packRay(r) } });
+    w.onRecast = (p) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'recast', id: p.id } });
+    w.onRelease = (id) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'release', id } });
+  }
+  // preso por um poder (combat/hold.js no servidor): o corpo segue a posição do servidor
+  const srvPos = new THREE.Vector3();
+  const serverHold = createGrabber({ socket: (out) => out.copy(player.position).lerp(srvPos, 0.25) });
   // Power Up: começar/soltar vira comando (o servidor conta o tempo e dá o buff de verdade)
   if (powerUp) {
     const h = powerUp.hooks, prevStart = h.onStart, prevRel = h.onRelease;
@@ -89,6 +104,16 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       clear: () => net.send({ t: 'admin', a: 'bossClear' }),
       hurt: (k) => net.send({ t: 'admin', a: 'bossHurt:' + k }),
     };
+    // criaturas do editor: catálogo vem na entrada e a cada vez que o admin salva
+    if (world.creatures) {
+      if (joined.creatures) { world.creatures.setCatalog(joined.creatures.catalog); world.creatures.setSpawns(joined.creatures.spawns); }
+      net.on('creatures', (m) => { if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); });
+      world.creatures.actions = {
+        spawn: (id) => net.send({ t: 'admin', a: 'crSpawn:' + id }),
+        clear: () => net.send({ t: 'admin', a: 'crClear' }),
+        respawn: () => net.send({ t: 'admin', a: 'crRespawn' }),
+      };
+    }
     world.npcs.hooks.onTalk = (n, on) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'talk', i: world.npcs.list.indexOf(n), on } });
   }
 
@@ -138,6 +163,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (!world) return null;
     if (id === 'w') return world.wolfLife;
     if (id[0] === 'B') return world.bosses?.lifeById(id) || null;
+    if (id[0] === 'C') return world.creatures?.lifeById(id) || null;
     const i = +String(id).slice(1);
     if (id[0] === 'n') return world.npcs.list[i]?.life || null;
     if (id[0] === 'a') return world.animals.animals[i]?.life || null;
@@ -242,7 +268,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     for (const id of [...remotes.keys()]) if (!seen.has(id)) dropRemote(id);
     // mundo: criaturas (interpoladas no quadro), casas e vida
     if (world && m.w) {
-      wbuf.push({ tm: m.tm, w: m.w, an: m.an, np: m.np, bs: m.bs });
+      wbuf.push({ tm: m.tm, w: m.w, an: m.an, np: m.np, bs: m.bs, cr: m.cr });
       if (wbuf.length > 30) wbuf.shift();
       if (m.hs) world.destruction.applyNet(m.hs);
       if (Array.isArray(m.ch)) {
@@ -278,7 +304,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     // voo diferente por mais de meio segundo (já confirmado pelo servidor): segue o servidor
     if (!!s.fl !== player.flying) { flyMismatch ||= performance.now(); if (performance.now() - flyMismatch > 500) { player.flying = !!s.fl; flyMismatch = 0; } }
     else flyMismatch = 0;
-    // agarrado: a posição vem da mão do boss (desenhada aqui); não corrige até soltar
+    // agarrado: a posição vem da mão do boss (desenhada aqui) ou do servidor (preso por poder)
+    srvPos.set(s.x, s.y, s.z);
     if (player.heldBy) { history.clear(); return; }
     const pred = history.get(ack);
     for (const k of history.keys()) if (k <= ack) history.delete(k);
@@ -319,6 +346,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       const B = world?.bosses, b = B?.byId(ev.b);
       if (!b && now - at < 1000 && ev.e === 'spawn') break; // a foto com o boss ainda não chegou
       bossQueue.shift();
+      if (ev.k === 'cr') { runCreatureEvent(ev); continue; }
       if (!B) continue;
       B.onEvent(ev);
       if (ev.t !== myId || !b) continue;
@@ -327,6 +355,14 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       else if (ev.e === 'grab' && me.alive) b.grabber.take(player, { life: me, fighter: playerFighter });
       else if (ev.e === 'drop') b.grabber.drop({ x: 0, y: -30, z: 0 });
     }
+  }
+  // criatura do editor: efeitos + reação do meu corpo (o servidor já aplicou o dano)
+  function runCreatureEvent(ev) {
+    const C = world?.creatures;
+    if (!C) return;
+    C.onEvent(ev);
+    if (ev.t !== myId) return;
+    if (ev.e === 'hurt' && me.alive) { playerFighter.hurt({ stun: ev.st, heavy: ev.st > 0.5, up: ev.up }, ev.kx, ev.kz, null); game.shake?.impulse(0.4); }
   }
   function onEvent(ev) {
     switch (ev.k) {
@@ -350,6 +386,23 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       }
       case 'die': { const l = lifeOf(ev.t); if (l && l.alive) health.kill(l, ev.m || 'fall'); break; }
       case 'rev': { const l = lifeOf(ev.t); if (l && !l.alive) health.revive(l); if (ev.t === myId) history.clear(); break; }
+      case 'pwx': {
+        // mensagem de um poder ativo (ex.: quem a Prisão de Vento prendeu)
+        const body = ev.a === myId ? player : remotes.get(ev.a)?.ch;
+        if (body && powers) powers.deliver(body, ev.id, ev.d || {});
+        break;
+      }
+      case 'held': {
+        // eu fui preso/solto por um poder
+        if (ev.t !== myId) break;
+        if (ev.on) { if (me.alive && !player.heldBy) { srvPos.copy(player.position); serverHold.take(player, { life: me, fighter: playerFighter }); } }
+        else if (player.heldBy === serverHold) {
+          const v = Array.isArray(ev.v) ? { x: +ev.v[0] || 0, y: +ev.v[1] || 0, z: +ev.v[2] || 0 } : null;
+          serverHold.drop(v);
+          history.clear();
+        }
+        break;
+      }
       case 'cast': {
         // poder de outro jogador: desenha aqui (o meu já foi desenhado na hora)
         const r = remotes.get(ev.a);
@@ -390,8 +443,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         if (ev.t === myId) powers?.ctx.world.onNoEssence?.(ev.r);
         break;
       }
-      case 'boss': {
-        // efeitos e reações do boss: esperam o atraso da interpolação (batem com a animação)
+      case 'boss': case 'cr': {
+        // efeitos e reações do boss / das criaturas: esperam o atraso da interpolação (batem com a animação)
         bossQueue.push({ at: performance.now() + INTERP_DELAY * 1000, ev });
         break;
       }
@@ -560,6 +613,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       const k = B.tm > A.tm ? THREE.MathUtils.clamp((rt - A.tm) / (B.tm - A.tm), 0, 1) : 1;
       world.werewolf.applyNet(A.w, B.w, k, dt);
       world.bosses?.applyNet(A.bs, B.bs, k, dt);
+      world.creatures?.applyNet(A.cr, B.cr, k, dt);
       world.animals.applyNet(A.an, B.an, k, dt, performance.now() / 1000);
       world.npcs.applyNet(A.np, B.np, k, dt);
     }

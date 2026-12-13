@@ -14,16 +14,40 @@ import { createPowerUp } from '../src/powers/powerup.js';
 //
 //   const pw = createPowerSim({ health, destruction, colliders, emit })
 //   pw.cast(jogador, { id, aim:[x,y,z], dir:[x,y,z] })  → confere (recarga, essência) e lança
+//   pw.aim(jogador, { o, d })  mira atual (poderes que seguem a mira enquanto duram)
+//   pw.recast(jogador, id)     tecla de novo (ex.: soltar o alvo preso)
+//   pw.release(jogador, id)    soltou a tecla (poderes seguráveis, ex.: Tornado)
 //   pw.update(dt)
 // ---------------------------------------------------------------------------
 const MAX_AIM = 450; // mira mais longe que isso é puxada para perto
 
 export function createPowerSim({ health, destruction, colliders, emit, onRelease = null }) {
+  const bodyOwner = new Map(); // corpo → jogador (quem lançou)
   const powers = createPowerSystem({
     scene: fakeScene, camera: new THREE.PerspectiveCamera(), player: { position: new THREE.Vector3() },
     fx: createNullFX(),
-    world: { headless: true, health, destruction, colliders, playerLife: null, targets: () => [] },
+    world: {
+      headless: true, health, destruction, colliders, playerLife: null, targets: () => [],
+      // mensagem do poder para os navegadores (inst.onNet lá)
+      onPowerNet: (body, id, d) => { const p = bodyOwner.get(body); if (p) emit({ k: 'pwx', a: p.id, id, d }); },
+      // jogador preso/solto por um poder (combat/hold.js): o navegador dele segue o servidor
+      onHold: (life, on, vel) => {
+        if (life.kind !== 'player' || life.netId == null) return;
+        emit({ k: 'held', t: life.netId, on: on ? 1 : 0, ...(vel ? { v: [vel.x, vel.y, vel.z].map((x) => +x.toFixed(2)) } : {}) });
+      },
+    },
   });
+  // mira atual de cada jogador (raio da câmera), para poderes que seguem a mira
+  const aims = new Map();
+  const vec = (a) => (Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) ? new THREE.Vector3(...a) : null);
+  function aimOf(p, c) {
+    const o = vec(c.o), d = vec(c.d);
+    if (!o || !d || d.lengthSq() < 1e-6) return;
+    if (o.distanceTo(p.character.position) > 40) return; // câmera longe demais do corpo: ignora
+    aims.set(p.id, { origin: o, dir: d.normalize() });
+  }
+  function recast(p, id) { powers.recastRemote(p.character, id); }
+  function release(p, id) { powers.releaseRemote(p.character, id); }
   registerAllPowers(powers);
 
   // Power Up: o servidor conta o tempo, dá o buff (poderes e golpes mais fortes) e avisa a sala
@@ -62,7 +86,11 @@ export function createPowerSim({ health, destruction, colliders, emit, onRelease
     const aim = v(c.aim, from.clone().addScaledVector(dir, 30));
     if (aim.distanceTo(from) > MAX_AIM) aim.copy(from).addScaledVector(aim.sub(from).normalize(), MAX_AIM);
     const buff = powers.scaleOf(p.character); // Power Up × Técnica
-    powers.castRemote(def.id, { caster: p.character, casterLife: p.life, aim: aim.toArray(), dir: dir.toArray(), scale: buff });
+    bodyOwner.set(p.character, p);
+    if (c.ray) aimOf(p, c.ray); else aims.delete(p.id);
+    const id = p.id;
+    powers.castRemote(def.id, { caster: p.character, casterLife: p.life, aim: aim.toArray(), dir: dir.toArray(), scale: buff,
+      aimRay: () => { const r = aims.get(id); return r && { origin: r.origin.clone(), dir: r.dir.clone() }; } });
     emit({ k: 'cast', a: p.id, id: def.id, aim: aim.toArray().map((x) => +x.toFixed(2)), dir: dir.toArray().map((x) => +x.toFixed(3)),
       ...(buff ? { b: [+buff.dmg.toFixed(3), +buff.size.toFixed(3)] } : {}) });
     return true;
@@ -83,8 +111,10 @@ export function createPowerSim({ health, destruction, colliders, emit, onRelease
   }
   function forget(id) {
     last.delete(id);
+    aims.delete(id);
+    for (const [body, p] of bodyOwner) if (p.id === id) bodyOwner.delete(body);
     for (const [body, p] of owner) if (p.id === id) { pu.clear(body); owner.delete(body); }
   }
 
-  return { powers, cast, powerUp, update, forget, settings: powers.settings, list: powers.list, powerUpSettings: pu.settings };
+  return { powers, cast, aim: aimOf, recast, release, powerUp, update, forget, settings: powers.settings, list: powers.list, powerUpSettings: pu.settings };
 }

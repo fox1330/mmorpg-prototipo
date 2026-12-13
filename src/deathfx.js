@@ -90,6 +90,10 @@ export function createDeathFX({ fx, health }) {
         vel: new THREE.Vector3(rnd(-1, 1), rnd(0.2, 1.2), rnd(-1, 1)), life: rnd(1.5, 3), size: [0.6, 2.2], ramp: RAMPS.smoke, alpha: 0.35, drag: 1, buoyancy: 0.4, turbulence: 1 });
     }
     if (element === 'shock') fx.sparkBurst(center, Math.round(40 * fx.settings.quality), 6, 0.5);
+    else if (element === 'wind') for (let i = 0; i < 40 * fx.settings.quality; i++) {
+      fx.sparks.emit({ pos: center.clone().add(new THREE.Vector3(rnd(-0.4, 0.4), rnd(-e.height * 0.45, e.height * 0.45), rnd(-0.4, 0.4))),
+        vel: new THREE.Vector3(rnd(-6, 6), rnd(0, 4), rnd(-6, 6)), life: rnd(0.2, 0.5), size: [0.08, 0.02], ramp: RAMPS.wind, drag: 2 });
+    }
     else if (element) for (let i = 0; i < 30 * fx.settings.quality; i++) {
       fx.embers.emit({ pos: center.clone().add(new THREE.Vector3(rnd(-0.4, 0.4), rnd(-e.height * 0.45, e.height * 0.45), rnd(-0.4, 0.4))),
         vel: new THREE.Vector3(rnd(-2, 2), rnd(0.5, 3.5), rnd(-2, 2)), life: rnd(0.6, 1.6), size: [0.06, 0.02], ramp: RAMPS.ember, drag: 1.5, buoyancy: 1.5, turbulence: 2 });
@@ -128,7 +132,7 @@ export function createDeathFX({ fx, health }) {
     settings,
     dust(e, element) {
       disintegrate(e, { burst: 1.3, element });
-      fx.flash(center, 1.2, element === 'shock' ? new THREE.Color(0.6, 0.8, 1.6) : new THREE.Color(1.4, 0.6, 0.2), 0.12);
+      fx.flash(center, 1.2, element === 'shock' ? new THREE.Color(0.6, 0.8, 1.6) : element === 'wind' ? new THREE.Color(1.0, 1.6, 1.5) : new THREE.Color(1.4, 0.6, 0.2), 0.12);
     },
     burn(e, element) {
       charMaterials(e);

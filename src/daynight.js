@@ -38,6 +38,7 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
     moonDir: new THREE.Vector3(0, -1, 0),
     lightDir: new THREE.Vector3(0, 1, 0), // direção da luz que projeta sombra (sol ou lua)
     day: 1, night: 0, sunset: 0,
+    storm: 0, // céu fechado de tempestade (0..1): escurece sol, céu, névoa e nuvens (setStorm)
     zenith: new THREE.Color(), horizon: new THREE.Color(),
     sunColor: new THREE.Color(), lightColor: new THREE.Color(), lightIntensity: 1,
     cloudLit: new THREE.Color(), cloudAmbient: new THREE.Color(),
@@ -89,6 +90,17 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
     state.cloudLit.copy(PAL.moon).multiplyScalar(0.22).lerp(state.sunColor, day).multiplyScalar(0.25 + 0.95 * day);
     state.cloudLit.lerp(tmp.copy(PAL.sunLow).multiplyScalar(1.2), sunset * 0.6);
     state.cloudAmbient.copy(state.zenith).multiplyScalar(0.7).add(tmp.copy(state.horizon).multiplyScalar(0.35));
+
+    // tempestade (ex.: Tornado): céu cinza-chumbo, luz fraca, nuvens escuras
+    const k = state.storm;
+    if (k > 0.001) {
+      const gray = tmp.setRGB(0.26, 0.29, 0.32).multiplyScalar(0.3 + 0.7 * day);
+      state.zenith.lerp(gray, k * 0.85);
+      state.horizon.lerp(gray.multiplyScalar(1.35), k * 0.75);
+      state.lightIntensity *= 1 - 0.7 * k;
+      state.cloudLit.multiplyScalar(1 - 0.6 * k);
+      state.cloudAmbient.multiplyScalar(1 - 0.45 * k);
+    }
   }
 
   function apply() {
@@ -97,7 +109,7 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
 
     hemiLight.color.copy(PAL.hemiNight).lerp(PAL.hemiDay, state.day).lerp(PAL.sunsetHorizon, state.sunset * 0.3);
     hemiLight.groundColor.copy(PAL.groundNight).lerp(PAL.groundDay, state.day);
-    hemiLight.intensity = 0.35 + 0.65 * state.day;
+    hemiLight.intensity = (0.35 + 0.65 * state.day) * (1 - 0.35 * state.storm);
 
     if (scene.fog) scene.fog.color.copy(state.horizon).multiplyScalar(0.95);
 
@@ -105,6 +117,7 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
     const tint = env.uniforms.uLightTint.value;
     tint.setRGB(0.11, 0.14, 0.26).lerp(tmp.setRGB(1, 1, 1), state.day);
     tint.multiply(tmp.setRGB(1, 1, 1).lerp(tmp.clone().setRGB(1.05, 0.8, 0.62), state.sunset));
+    tint.multiplyScalar(1 - 0.35 * state.storm);
 
     sky.setState({
       sunDir: state.sunDir, moonDir: state.moonDir,
@@ -117,7 +130,13 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
     });
   }
 
+  // tempestade: chamar todo quadro enquanto dura (some sozinha quando para de chamar)
+  let stormWant = 0;
+  function setStorm(k) { stormWant = Math.max(stormWant, Math.min(1, k)); }
+
   function update(dt) {
+    state.storm += (stormWant - state.storm) * (1 - Math.exp(-dt * 1.2));
+    stormWant = 0;
     if (!settings.paused) {
       settings.time += (dt * 24) / Math.max(settings.dayMinutes * 60, 1);
       if (settings.time >= 24) settings.time -= 24;
@@ -127,5 +146,5 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
   }
 
   compute();
-  return { settings, state, update };
+  return { settings, state, update, setStorm };
 }

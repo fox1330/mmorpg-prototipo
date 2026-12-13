@@ -1,0 +1,91 @@
+import fs from 'fs';
+import path from 'path';
+import { normalizeCatalog, normalizeSpawns, safeFile } from '../src/creatures/defaults.js';
+
+// ---------------------------------------------------------------------------
+// Catálogo de criaturas no servidor: lê/grava assets/creatures/ (pasta do projeto: vai junto
+// quando publicar) e recebe os modelos enviados pelo editor.
+//   const store = createCreatureStore({ root, allowed(req), onChange(data) })
+//   store.data → { catalog, spawns }   store.handle(req, res, urlPath) → true se era dele
+// Rotas (só do próprio computador do servidor ou de um admin conectado — allowed):
+//   GET  /__creatures/access   → { allowed }
+//   GET  /__creatures/files    → { files: [...] } modelos que já estão no servidor
+//   POST /__creatures/catalog  (JSON)    POST /__creatures/spawns (JSON)
+//   POST /__creatures/file?name=x.glb   (bytes do arquivo)
+// ---------------------------------------------------------------------------
+const MODEL_EXT = ['glb', 'gltf', 'fbx', 'obj', 'bin'];
+const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'tga'];
+const MAX_FILE = 80 * 1024 * 1024;
+
+export function createCreatureStore({ root, allowed, onChange = () => {} }) {
+  const dir = path.join(root, 'assets', 'creatures');
+  const models = path.join(dir, 'models');
+  const textures = path.join(models, 'textures');
+  const CAT = path.join(dir, 'catalog.json'), SPAWNS = path.join(dir, 'spawns.json');
+  const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  const data = { catalog: normalizeCatalog(readJson(CAT)), spawns: normalizeSpawns(readJson(SPAWNS)) };
+
+  const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+  function readBody(req, max, cb) {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > max) { req.destroy(); return; } chunks.push(c); });
+    req.on('end', () => cb(Buffer.concat(chunks)));
+  }
+  function writeJson(file, obj) {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+  }
+  const listFiles = () => {
+    try { return fs.readdirSync(models).filter((f) => MODEL_EXT.includes(f.split('.').pop().toLowerCase())); } catch { return []; }
+  };
+
+  function handle(req, res, urlPath) {
+    if (!urlPath.startsWith('/__creatures/')) return false;
+    // a página pode estar em outro site (GitHub Pages) e salvar aqui pelo túnel
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type, x-save-token');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return true; }
+    const route = urlPath.slice('/__creatures/'.length);
+    const ok = allowed(req);
+    if (route === 'access') { json(res, 200, { allowed: ok }); return true; }
+    if (!ok) { json(res, 403, { ok: false, error: 'só o administrador pode editar criaturas' }); return true; }
+
+    if (route === 'files' && req.method === 'GET') { json(res, 200, { files: listFiles() }); return true; }
+    if ((route === 'catalog' || route === 'spawns') && req.method === 'POST') {
+      readBody(req, 4e6, (buf) => {
+        try {
+          const raw = JSON.parse(buf.toString('utf8'));
+          if (route === 'catalog') { data.catalog = normalizeCatalog(raw); writeJson(CAT, data.catalog); }
+          else { data.spawns = normalizeSpawns(raw); writeJson(SPAWNS, data.spawns); }
+          onChange(data, route);
+          json(res, 200, { ok: true, [route]: data[route] });
+        } catch (e) { json(res, 400, { ok: false, error: e.message }); }
+      });
+      return true;
+    }
+    if (route === 'file' && req.method === 'POST') {
+      const name = safeFile(new URL(req.url, 'http://x').searchParams.get('name'));
+      const ext = name.split('.').pop().toLowerCase();
+      const isImg = IMAGE_EXT.includes(ext);
+      if (!name || (!MODEL_EXT.includes(ext) && !isImg)) { json(res, 400, { ok: false, error: 'tipo de arquivo não aceito: .' + ext }); return true; }
+      if (+req.headers['content-length'] > MAX_FILE) { json(res, 413, { ok: false, error: 'arquivo grande demais (máx. 80 MB)' }); return true; }
+      readBody(req, MAX_FILE, (buf) => {
+        try {
+          const to = isImg ? textures : models;
+          fs.mkdirSync(to, { recursive: true });
+          fs.writeFileSync(path.join(to, name), buf);
+          json(res, 200, { ok: true, name, size: buf.length });
+        } catch (e) { json(res, 500, { ok: false, error: e.message }); }
+      });
+      return true;
+    }
+    json(res, 404, { ok: false, error: 'rota desconhecida' });
+    return true;
+  }
+
+  return { data, handle };
+}

@@ -34,7 +34,7 @@ const PERSONAL = ['element', 'hud', 'crosshair'];
 const DESTRUCTION_KEYS = (o) => Object.keys(o).filter((k) => k !== 'destroyed' && k !== 'debris');
 
 export class RoomSim {
-  constructor({ emit }) {
+  constructor({ emit, creatures = null }) {
     this.emit = emit;
     // cada sala tem o seu mundo (casas quebram só nela), o seu vento e as suas armas
     this.layout = buildWorldLayout();
@@ -59,7 +59,8 @@ export class RoomSim {
 
     // mundo vivo e poderes
     const plist = () => [...this.players.values()];
-    this.world = createWorldSim({ colliders: this.colliders, village: this.layout.village, health: this.health, emit: (e) => this.emit(e), players: plist });
+    this.world = createWorldSim({ colliders: this.colliders, village: this.layout.village, health: this.health, emit: (e) => this.emit(e), players: plist, creatures });
+    this.world.creatures.hooks.onReward.push((id, xp) => { const p = this.players.get(id); if (p) { addXp(p.progress, xp, this.progressSettings); this.emitProgress(p); } });
     this.world.bosses.hooks.onReward.push((id, xp) => { const p = this.players.get(id); if (p) { addXp(p.progress, xp, this.progressSettings); this.emitProgress(p); } });
     // transformações: Power Up no máximo + requisitos (level, técnica) → forma
     this.forms = createForms({ headless: true });
@@ -117,7 +118,7 @@ export class RoomSim {
     const spawn = ch.position.clone();
     const life = this.health.register({
       kind: 'player', name, maxHp: this.health.settings.playerHp, maxEssence: this.health.settings.playerEssence,
-      pos: ch.position, height: 1.8, radius: 0.4, ownFall: true,
+      pos: ch.position, height: 1.8, radius: 0.4, ownFall: true, body: ch,
       knock(vx, vy, vz) { ch.velocity.x += vx; ch.velocity.z += vz; if (!ch.flying) ch.velocity.y = Math.max(ch.velocity.y, vy); },
       onDeath() { ch.playAction({ dur: 1e9, lockMove: true, pose() {} }); ch.flying = false; },
       onRevive() { ch.action = null; ch.position.copy(spawn); ch.velocity.set(0, 0, 0); },
@@ -176,7 +177,10 @@ export class RoomSim {
       case 'dodge': f.dodge(+c.x || 0, +c.z || 0); break;
       case 'weapon': f.toggleWeapon(); break;
       case 'lock': f.target = c.id == null ? null : this.lifeById(c.id); break;
-      case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir }); break;
+      case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir, ray: c.ray }); break;
+      case 'aim': this.powers.aim(p, c); break;
+      case 'recast': this.powers.recast(p, String(c.id)); break;
+      case 'release': this.powers.release(p, String(c.id)); break;
       case 'talk': this.world.talk(p, c.i | 0, !!c.on); break;
       case 'pu': this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
@@ -276,6 +280,13 @@ export class RoomSim {
     if (!this.forms.set(p.character, id)) return;
     applyEffects(p.progress, this.progressSettings, { life: p.life, fighter: p.fighter, character: p.character });
     this.emit({ k: 'form', a: p.id, f: id || '' });
+  }
+
+  // o editor de criaturas salvou: catálogo ou pontos do mapa
+  setCreatures(data, what) {
+    useRoomGlobals(this.globals);
+    if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
+    else this.world.creatures.setSpawns(data.spawns);
   }
 
   admin(id, msg) {

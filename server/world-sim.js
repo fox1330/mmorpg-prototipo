@@ -6,6 +6,7 @@ import { createAnimals } from '../src/animals.js';
 import { createNPCs } from '../src/npcs.js';
 import { createDestruction } from '../src/destruction.js';
 import { createBossSystem } from '../src/bosses/index.js';
+import { createCreatureSystem } from '../src/creatures/index.js';
 
 // ---------------------------------------------------------------------------
 // Mundo vivo de uma sala no servidor: lobisomem, ventania, animais, aldeões e casas.
@@ -26,7 +27,7 @@ function nightAt(time, sunHeight = 62) {
   return 1 - s * s * (3 - 2 * s);
 }
 
-export function createWorldSim({ colliders, village, health, emit, players }) {
+export function createWorldSim({ colliders, village, health, emit, players, creatures: crData = null }) {
   const werewolf = createWerewolf(fakeScene, colliders, { headless: true });
   const windstorm = createWindstorm(fakeScene);
   windstorm.settings.target = 'nenhum';
@@ -37,6 +38,11 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
   // bosses: o servidor simula (IA, dano, agarrar); os navegadores desenham pelo estado e pelos eventos
   const bosses = createBossSystem({ scene: fakeScene, colliders, health, headless: true, emit,
     targets: () => players().map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })) });
+
+  // criaturas do catálogo (editor do admin): pontos fixos no mapa + invocações de teste
+  const creatures = createCreatureSystem({ colliders, health, emit,
+    targets: () => players().map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })) });
+  if (crData) { creatures.setCatalog(crData.catalog); creatures.setSpawns(crData.spawns); }
 
   // ---------- jogadores ----------
   const alivePlayers = () => players().filter((p) => p.life.alive);
@@ -56,6 +62,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
     getRoot: () => null, active: () => werewolf.state.loaded,
     knock: (vx, vy, vz) => werewolf.knockback(vx * 0.7, vy * 0.6, vz * 0.7),
     onDeath() { werewolf.state.dead = true; },
+    setHeld: (on) => { werewolf.state.held = on; }, // preso (combat/hold.js)
     onRevive() {
       werewolf.state.dead = false;
       const p = nearestPlayer(werewolf.state.position, players());
@@ -76,6 +83,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
   function lifeById(id) {
     if (id === 'w') return wolfLife;
     if (id[0] === 'B') return bosses.lifeById(id);
+    if (id[0] === 'C') return creatures.lifeById(id);
     const i = +String(id).slice(1);
     if (id[0] === 'n') return npcs.list[i]?.life || null;
     if (id[0] === 'a') return animals.animals[i]?.life || null;
@@ -109,6 +117,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
     }
     destruction.update(dt);
     bosses.update(dt);
+    creatures.update(dt);
     animals.update(dt, { werewolfPos: werewolfPos(), windStrength: wind.current, time });
     const all = players();
     npcs.update(dt, {
@@ -129,7 +138,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
     for (const n of npcs.list) add(n.life);
     for (const a of animals.animals) add(a.life);
     return {
-      w: werewolf.netState(), bs: bosses.netState(), an: animals.netState(), np: npcs.netState(), hs: destruction.netState(), ch: hp,
+      w: werewolf.netState(), bs: bosses.netState(), cr: creatures.netState(), an: animals.netState(), np: npcs.netState(), hs: destruction.netState(), ch: hp,
       ws: { w: +wind._t.toFixed(3), o: +wind._wOff.toFixed(3), b: +wind.boost.toFixed(3) },
     };
   }
@@ -141,12 +150,18 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
       case 'respawnNpcs': npcs.respawn(); break;
       case 'bringWolf': if (p) werewolf.bringNear(p.character.position, p.character.facing); break;
       case 'bossClear': bosses.clear(); break;
+      case 'crClear': creatures.clearTests(); break;
+      case 'crRespawn': creatures.respawnAll(); break;
       default: {
         // 'bossSpawn:tipo' (na frente de quem pediu) · 'bossHurt:fração' (teste)
         const [cmd, arg] = String(a).split(':');
         if (cmd === 'bossSpawn' && p && bosses.types[arg]) {
           const f = p.character.facing, d = 45, at = p.character.position;
           bosses.spawn(arg, { x: at.x + Math.sin(f) * d, z: at.z + Math.cos(f) * d }, f + Math.PI);
+        } else if (cmd === 'crSpawn' && p && creatures.defs.has(arg)) {
+          // criatura de teste na frente de quem pediu
+          const d = creatures.defs.get(arg), f = p.character.facing, dist = 4 + d.body.radius * 2, at = p.character.position;
+          creatures.spawnTest(arg, { x: at.x + Math.sin(f) * dist, z: at.z + Math.cos(f) * dist }, f + Math.PI);
         } else if (cmd === 'bossHurt') {
           const k = Math.min(1, Math.max(0, +arg || 0));
           for (const b of bosses.list) if (b.life.alive) health.damage(b.life, b.life.maxHp * k);
@@ -164,7 +179,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
   }
 
   return {
-    werewolf, windstorm, animals, npcs, destruction, wolfLife, bosses, lifeById, update, snapshot, admin, talk,
+    werewolf, windstorm, animals, npcs, destruction, wolfLife, bosses, creatures, lifeById, update, snapshot, admin, talk,
     // configurações deste mundo (o host/admin muda pelo painel)
     settings: {
       werewolf: werewolf.settings, windstorm: windstorm.settings, animals: animals.settings,

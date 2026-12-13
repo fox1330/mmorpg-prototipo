@@ -95,6 +95,7 @@ export function createHealth() {
     if (status === 'dot') mode = 'burn';
     else if (dk <= settings.dustNear || excess >= e.maxHp * settings.overkill) mode = 'dust';
     else if (dk <= settings.burnNear) mode = 'burn';
+    if (mode === 'burn' && (element || status) === 'wind') mode = 'fall'; // vento não carboniza: corta e arremessa
     kill(e, mode, knock, element || status);
     return { killed: true, mode };
   }

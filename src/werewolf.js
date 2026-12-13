@@ -78,6 +78,15 @@ export function createWerewolf(scene, colliders, { headless = false } = {}) {
   }
 
   function simulate(dt, playerPos, targetAlive) {
+    // preso (combat/hold.js, life.setHeld): quem prende move a posição; a altura vira "pulo"
+    if (state.held) {
+      const g = terrainHeight(state.position.x, state.position.z);
+      state.hopY = Math.max(0, state.position.y - g); state.hopV = 0;
+      state.position.y = g;
+      state.velocity.set(0, 0, 0); state.knock.set(0, 0, 0);
+      selfCollider.x = 1e6;
+      return;
+    }
 
     const dx = playerPos.x - state.position.x;
     const dz = playerPos.z - state.position.z;

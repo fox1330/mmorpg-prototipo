@@ -33,6 +33,10 @@ import { createBossSystem } from './bosses/index.js';
 import { createForms } from './forms/index.js';
 import { createDive } from './moves/dive.js';
 import { createBossHud } from './bosses/hud.js';
+import { createCreatureSystem } from './creatures/index.js';
+import { createCreatureViewKit } from './creatures/view.js';
+import { createEditor } from './editor/index.js';
+import { httpBaseOf } from './net/client.js';
 import { createHealth } from './health.js';
 import { createDeathFX } from './deathfx.js';
 import { createHUD } from './hud.js';
@@ -209,6 +213,7 @@ const wolfLife = health.register({
   getRoot: () => werewolf.state.root, active: () => werewolf.state.loaded,
   knock: (vx, vy, vz) => werewolf.knockback(vx * 0.7, vy * 0.6, vz * 0.7),
   onDeath() { werewolf.state.dead = true; },
+  setHeld: (on) => { werewolf.state.held = on; }, // preso (combat/hold.js)
   onRevive() {
     werewolf.state.dead = false;
     if (!MP) werewolf.bringNear(player.position, player.facing + Math.PI);
@@ -219,7 +224,7 @@ wolfLife.netId = 'w';
 const playerSpawn = player.position.clone();
 const me = health.register({
   kind: 'player', name: 'Você', maxHp: health.settings.playerHp, maxEssence: health.settings.playerEssence,
-  pos: player.position, height: 1.8, getRoot: () => player.object, ownFall: true,
+  pos: player.position, height: 1.8, getRoot: () => player.object, ownFall: true, body: player,
   knock(vx, vy, vz) { player.velocity.x += vx; player.velocity.z += vz; if (!player.flying) player.velocity.y = Math.max(player.velocity.y, vy); },
   onDeath() {
     // cai de costas e fica no chão até renascer
@@ -246,6 +251,7 @@ const powers = createPowerSystem({
     npcs, animals, destruction, werewolf, grass, shake, colliders, health, playerLife: me,
     isBusy: () => !!npcs.talking || progressUI.open,
     onNoEssence: (reason) => hud.noEssence(reason),
+    setStorm: (k) => dayNight.setStorm(k), // céu de tempestade (Tornado)
     targets: () => {
       const out = [];
       for (const e of health.entities) if (e !== me && e.alive && e.active()) out.push(e.pos);
@@ -286,7 +292,42 @@ werewolf.onAttack = (dmg, dx, dz) => {
 const bossView = { fx: powers.fx, explode: powers.ctx.explode, blast: powers.ctx.blast, scorch: powers.ctx.scorch, shake, camera, fxScene, worldScene: scene, hud: null };
 const bosses = createBossSystem({ scene, colliders, health, view: bossView, remote: MP,
   targets: () => [{ id: 'me', life: me, fighter: playerFighter, character: player }] });
-const bossHud = createBossHud({ bosses, getPos: () => player.position });
+// ---------- Criaturas do catálogo (editor do admin, src/creatures/): mesmo esquema dos bosses ----------
+// os modelos ficam no servidor do jogo (no multiplayer a página pode estar em outro site, ex.: GitHub)
+const assetBase = MP ? httpBaseOf(session.net.url) + '/' : '';
+const creatureView = createCreatureViewKit({ scene, fx: powers.fx, shake, base: () => assetBase, debug: () => creatures.settings.debug,
+  onBossTitle: (name, c) => bossHud.title(name.toUpperCase(), c.def.boss.title ? c.def.name : 'boss', 3.5) });
+const creatures = createCreatureSystem({ colliders, health, view: creatureView, remote: MP,
+  targets: () => [{ id: 'me', life: me, fighter: playerFighter, character: player }] });
+creatures.hooks.onReward.push((id, xp) => { if (!MP && id === 'me') progress.actions.xp(xp); });
+creatures.actions = {
+  spawn(id) {
+    const d = creatures.defs.get(id), f = player.facing, dist = 4 + (d?.body.radius || 1) * 2;
+    creatures.spawnTest(id, { x: player.position.x + Math.sin(f) * dist, z: player.position.z + Math.cos(f) * dist }, f + Math.PI);
+  },
+  clear: () => creatures.clearTests(),
+  respawn: () => creatures.respawnAll(),
+};
+// solo: lê o catálogo e os pontos do mapa da pasta do jogo (multiplayer: vêm do servidor)
+if (!MP) {
+  const getJson = (f) => fetch('assets/creatures/' + f, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  Promise.all([getJson('catalog.json'), getJson('spawns.json')]).then(([c, s]) => { creatures.setCatalog(c); creatures.setSpawns(s); });
+}
+// barra de vida grande: boss de verdade ou criatura marcada como boss (o mais perto)
+const crBossWrap = new WeakMap();
+const bossSource = {
+  get settings() { return bosses.settings; },
+  nearest(pos, range) {
+    const b = bosses.nearest(pos, range), c = creatures.nearestBoss(pos, range);
+    if (!c) return b;
+    const dist = (p) => Math.hypot(p.x - pos.x, p.z - pos.z);
+    if (b && dist(b.st.pos) <= dist(c.st.pos)) return b;
+    let w = crBossWrap.get(c);
+    if (!w) { w = { def: c.def, life: c.life, st: c.st, settings: { get enrageAt() { return c.def.boss.enrageAt; } }, creature: c }; crBossWrap.set(c, w); }
+    return w;
+  },
+};
+const bossHud = createBossHud({ bosses: bossSource, getPos: () => player.position });
 bossView.hud = bossHud;
 bosses.hooks.onReward.push((id, xp) => { if (!MP && id === 'me') progress.actions.xp(xp); });
 // botões do painel (no multiplayer viram pedidos ao servidor: mp-game troca)
@@ -417,10 +458,13 @@ if (MP) {
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
     game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
-      world: { werewolf, wolfLife, animals, npcs, destruction, bosses }, shake,
+      world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
 }
+
+// ---------- Modo editor (F4, só administrador): criaturas do catálogo e pontos no mapa ----------
+const editor = createEditor({ MP, session, assetBase, creatures, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
 
 // ---------- Desempenho (F3): medidas e qualidade gráfica deste computador ----------
 const perf = createPerfPanel({ renderer, gfx, keybinds, presets: PRESETS.filter((p) => p !== 'Personalizado'), getNet: () => mp?.netStats || null, mobile: MOBILE ? 'Equilibrado' : null });
@@ -445,6 +489,7 @@ function frame() {
   dummy.update(dt);
   combat.update(dt);
   bosses.update(dt);
+  creatures.update(dt);
   wind.update(dt);
   if (!MP) werewolf.update(dt, player.position, me.alive); // multiplayer: mp.endFrame desenha o do servidor
   {
@@ -456,7 +501,11 @@ function frame() {
   mixers.forEach((mx) => mx.update(dt));
   mp?.endFrame(dt); // corrige o próprio corpo e move os outros jogadores
   // perto de um boss a câmera se afasta (a luta cabe na tela)
-  tpc.extraDistance = (tpc.extraDistance || 0) + ((bosses.nearest(player.position, 80) ? bosses.settings.cameraPull : 0) - (tpc.extraDistance || 0)) * (1 - Math.exp(-2 * dt));
+  {
+    const nb = bossSource.nearest(player.position, 80);
+    const pull = !nb ? 0 : nb.creature ? nb.creature.def.boss.cameraPull : bosses.settings.cameraPull;
+    tpc.extraDistance = (tpc.extraDistance || 0) + (pull - (tpc.extraDistance || 0)) * (1 - Math.exp(-2 * dt));
+  }
   tpc.update(dt, player.object.position);
   // Tremor: vento global + vento local do lobisomem sentido pelo jogador
   shake.update(dt, wind.current + wind.gustAt(player.position)); // depois da câmera
@@ -531,4 +580,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { perf, player, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, get mp() { return mp; } };
+window.__game = { perf, player, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

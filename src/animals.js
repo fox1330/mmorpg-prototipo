@@ -222,6 +222,17 @@ export function createAnimals({ scene, colliders }) {
     if (!settings.visible) return;
     for (const a of animals) {
       if (a.dead) continue;
+      // preso (combat/hold.js): quem prende move a.pos; a altura vira "pulo" (vai pela rede assim)
+      if (a.life?.held) {
+        const g = terrainHeight(a.pos.x, a.pos.z);
+        a.hopY = Math.max(0, a.pos.y - g); a.hopV = 0;
+        a.pos.y = g;
+        a.vel.set(0, 0, 0);
+        a.collider.x = 1e6;
+        a.state = 'run'; a.panic = true;
+        render(a, dt, time);
+        continue;
+      }
       const wolfD = werewolfPos ? Math.hypot(werewolfPos.x - a.pos.x, werewolfPos.z - a.pos.z) : 1e9;
       const panic = settings.panic && (wolfD < settings.panicDistance || windStrength > settings.windPanic);
 
@@ -264,10 +275,13 @@ export function createAnimals({ scene, colliders }) {
         if (d > 1e-3 && d < min) { a.pos.x += (dx / d) * (min - d); a.pos.z += (dz / d) * (min - d); }
       }
       a.pos.addScaledVector(a.vel, dt);
-      // não sai do cercado
+      // não sai do cercado (jogado para fora: volta aos poucos, depois de cair)
       const p = a.pen, m = a.body.radius + 0.3;
-      a.pos.x = THREE.MathUtils.clamp(a.pos.x, p.x - p.hx + m, p.x + p.hx - m);
-      a.pos.z = THREE.MathUtils.clamp(a.pos.z, p.z - p.hz + m, p.z + p.hz - m);
+      const cx = THREE.MathUtils.clamp(a.pos.x, p.x - p.hx + m, p.x + p.hx - m);
+      const cz = THREE.MathUtils.clamp(a.pos.z, p.z - p.hz + m, p.z + p.hz - m);
+      const out = Math.hypot(cx - a.pos.x, cz - a.pos.z);
+      if (out < 0.3) { a.pos.x = cx; a.pos.z = cz; }
+      else if (a.hopY <= 0) { const kb = Math.min(1, (SPEED[a.kind] * settings.speed * 2.5 * dt) / out); a.pos.x += (cx - a.pos.x) * kb; a.pos.z += (cz - a.pos.z) * kb; }
       a.pos.y = terrainHeight(a.pos.x, a.pos.z);
       a.collider.x = a.pos.x; a.collider.z = a.pos.z;
 

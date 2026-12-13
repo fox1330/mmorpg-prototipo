@@ -19,6 +19,12 @@ export function loadServerConfig() {
   return cfg;
 }
 
+// pedido vindo do próprio computador do servidor?
+// pelo túnel (cloudflared) tudo chega de 127.0.0.1: quem tem cabeçalho de encaminhamento veio de fora
+const FORWARDED = ['cf-connecting-ip', 'x-forwarded-for', 'cf-ray', 'forwarded'];
+export const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+  && !FORWARDED.some((h) => req.headers[h]);
+
 // compara sem vazar tempo
 export function checkPassword(cfg, given) {
   if (!given || typeof given !== 'string') return false;

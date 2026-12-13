@@ -38,7 +38,7 @@ export function createDummy({ scene, colliders, health, combat, position = { x: 
   const spawn = new THREE.Vector3(position.x, 0, position.z);
   const life = health.register({
     kind: 'dummy', name, maxHp: settings.hp, getMaxHp: () => settings.hp,
-    pos: character.position, height: 1.8, radius: 0.45,
+    pos: character.position, height: 1.8, radius: 0.45, body: character,
     getRoot: () => character.object, ownFall: true,
     immortal: () => settings.immortal,
     knock(vx, vy, vz) { character.velocity.x += vx; character.velocity.z += vz; character.velocity.y = Math.max(character.velocity.y, vy); },
