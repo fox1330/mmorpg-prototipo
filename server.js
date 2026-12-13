@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { loadServerConfig, isLocal } from './server/admin.js';
 import { createCreatureStore } from './server/creature-store.js';
+import { createQuestStore } from './server/quest-store.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const config = loadServerConfig();
@@ -41,7 +42,11 @@ let lobby = null;
 const creatures = createCreatureStore({ root: ROOT,
   allowed: (req) => isLocal(req) || !!lobby?.isAdminToken(req.headers['x-save-token']),
   onChange: (data, what) => lobby?.creaturesChanged(data, what) });
-lobby = createLobby({ config, creatures: creatures.data });
+// quests (painel → Quests → Editar): assets/quests/quests.json; mudou → todas as salas recebem
+const quests = createQuestStore({ root: ROOT,
+  allowed: (req) => isLocal(req) || !!lobby?.canSaveConfig(req.headers['x-save-token']),
+  onChange: (data) => lobby?.questsChanged(data) });
+lobby = createLobby({ config, creatures: creatures.data, quests });
 
 // Configurações salvas pelo painel dev (botão Salvar): grava src/config.json.
 // Só do próprio computador (modo solo) ou de host/admin conectados.
@@ -79,6 +84,7 @@ const server = http.createServer((req, res) => {
     if (req.method === 'POST') return saveConfig(req, res);
   }
   if (creatures.handle(req, res, urlPath)) return;
+  if (quests.handle(req, res, urlPath)) return;
   if (urlPath === '/') urlPath = '/index.html';
   const top = urlPath.split('/')[1];
   if (urlPath !== '/index.html' && !PUBLIC.includes(top)) { res.writeHead(404); return res.end('404'); }

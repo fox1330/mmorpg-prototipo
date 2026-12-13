@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "quests": [
+    {
+      "id": "recado-do-ferreiro",
+      "title": "Recado do ferreiro",
+      "giver": "Seu Joaquim",
+      "level": 1,
+      "offer": "Ei, você aí! Preciso que leve um recado para a Lúcia, a guarda do portão. E dê uma olhada se o portão está inteiro. Volte aqui depois.",
+      "progress": "Já falou com a Lúcia e olhou o portão?",
+      "done": "Ótimo! A Lúcia é durona, mas confia em mim. Tome, isso vai te ajudar.",
+      "objectives": [
+        { "type": "talk", "npc": "Lúcia" },
+        { "type": "goto", "x": 0, "z": 35, "r": 6, "label": "Portão do vilarejo" }
+      ],
+      "rewards": { "xp": 80, "essence": true }
+    },
+    {
+      "id": "ervas-da-benta",
+      "title": "Ervas para o pão",
+      "giver": "Dona Benta",
+      "level": 1,
+      "offer": "Ai, ai... Acabaram as ervas do meu pão de ervas! Crescem do lado de fora da cerca do vilarejo. Traga quatro para mim, por favor?",
+      "progress": "Ainda faltam ervas, querido. Elas brilham um pouquinho, do lado de fora da cerca.",
+      "done": "Que cheiro bom! Sente aqui e coma uma broa, você está precisando.",
+      "objectives": [
+        { "type": "collect", "item": "Erva", "count": 4, "r": 1.8,
+          "spots": [ { "x": 12, "z": 30 }, { "x": 38, "z": 48 }, { "x": 30, "z": 118 }, { "x": -30, "z": 118 }, { "x": -36, "z": 44 } ] }
+      ],
+      "rewards": { "xp": 120, "heal": true }
+    },
+    {
+      "id": "ovelhas-da-festa",
+      "title": "Carne para a festa",
+      "giver": "Zé da Roça",
+      "level": 1,
+      "offer": "Vai ter festa na praça e falta carne! Lá no cercado das ovelhas, a oeste do vilarejo. Três ovelhas bastam.",
+      "progress": "Ainda não? O cercado das ovelhas fica a oeste, depois da cerca.",
+      "done": "Isso! Vai ter churrasco hoje! Tome sua parte.",
+      "objectives": [
+        { "type": "kill", "kind": "animal", "name": "Ovelha", "count": 3 }
+      ],
+      "rewards": { "xp": 200, "points": 1 }
+    },
+    {
+      "id": "cacada-lobisomem",
+      "title": "Caçada ao lobisomem",
+      "giver": "Lúcia",
+      "level": 2,
+      "requires": ["recado-do-ferreiro"],
+      "offer": "O Joaquim disse que posso confiar em você. O lobisomem anda rondando o vilarejo. Acabe com ele.",
+      "progress": "O lobisomem ainda está por aí. Fique atento quando o vento mudar.",
+      "done": "Você conseguiu! O vilarejo inteiro vai dormir em paz esta noite.",
+      "objectives": [
+        { "type": "kill", "kind": "werewolf", "count": 1 }
+      ],
+      "rewards": { "xp": 500, "points": 2, "heal": true }
+    }
+  ]
+}

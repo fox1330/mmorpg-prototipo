@@ -1,0 +1,90 @@
+import { createQuestSystem } from './index.js';
+import { createQuestUI } from './ui.js';
+import { QUEST_DEFAULTS, newQuestState, normalizeQuests, packQuests, unpackQuests } from './core.js';
+
+// ---------------------------------------------------------------------------
+// Quests no navegador: liga o sistema (src/quests/index.js), a tela (ui.js) e o salvamento.
+//   solo: o sistema roda aqui, o estado fica salvo neste navegador (localStorage)
+//   multiplayer: o servidor conta e dá a recompensa; aqui só o estado que ele manda
+//     (net/mp-game.js chama attachNet e applyNet)
+// As quests vêm de assets/quests/quests.json (painel dev → Quests → Editar).
+// ---------------------------------------------------------------------------
+const SAVE_KEY = 'mmorpg.quests';
+export const QUESTS_FILE = 'assets/quests/quests.json';
+
+export function createQuestGame({ MP, health, me, player, progress, saveProgress, npcs, scene, panel = null }) {
+  const state = newQuestState();
+  if (!MP) { try { unpackQuests(JSON.parse(localStorage.getItem(SAVE_KEY)), state); } catch { /* novo */ } }
+  let raw = { version: 1, quests: [] }; // JSON como veio do arquivo (o editor mostra este)
+  let mpDefs = [];
+  let send = null, admin = null; // multiplayer: manda comandos / pedidos de admin ao servidor
+
+  const self = { id: 'me', pos: player.position, life: me, get progress() { return progress.state; }, get progressSettings() { return progress.settings; }, quests: state };
+  const system = createQuestSystem({
+    health, players: () => (MP ? [] : [self]),
+    onChange: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(packQuests(state))); } catch { /* sem espaço */ } },
+    onReward: () => saveProgress(),
+  });
+  const settings = system.settings;
+  const defs = () => (MP ? mpDefs : system.defs);
+  const npcRef = (n) => ({ name: n.name, pos: n.pos });
+
+  const actions = {
+    accept: (id, n) => (send ? send({ t: 'qa', id, i: npcs.list.indexOf(n) }) : system.accept(self, id, npcRef(n))),
+    turnIn: (id, n) => (send ? send({ t: 'qt', id, i: npcs.list.indexOf(n) }) : system.turnIn(self, id, npcRef(n))),
+    abandon: (id) => (send ? send({ t: 'qx', id }) : system.abandon(self, id)),
+  };
+  // solo: falar com o aldeão conta para os objetivos "falar com" (multiplayer: o servidor vê a conversa)
+  if (!MP) npcs.hooks.onTalk = (n, on) => { if (on) system.talk(self, n.name); };
+
+  const ui = createQuestUI({ npcs, scene, settings, getDefs: defs, getState: () => state, getLevel: () => progress.state.level || 1, actions });
+
+  function setData(data) {
+    raw = data && typeof data === 'object' ? data : { version: 1, quests: [] };
+    if (MP) mpDefs = normalizeQuests(raw); else system.setDefs(raw);
+    ui.refresh();
+  }
+  // solo: lê o arquivo do jogo (multiplayer: o servidor manda junto ao entrar)
+  async function load() {
+    try {
+      const r = await fetch(QUESTS_FILE + '?' + Date.now(), { cache: 'no-store' });
+      if (r.ok) setData(await r.json());
+    } catch { /* sem arquivo: sem quests */ }
+  }
+  if (!MP) load();
+
+  // painel: botões (no multiplayer viram pedidos ao servidor)
+  const panelActions = {
+    edit() {
+      ui.openEditor(raw, async (data, save) => {
+        if (save) {
+          if (!panel?.post) throw new Error('painel sem servidor');
+          const j = await panel.post('/__quests', data);
+          if (!j.ok) throw new Error(j.error || 'não salvou');
+          if (!MP) setData(data); // multiplayer: o servidor manda de volta para todos
+          return '💾 Salvo em ' + QUESTS_FILE;
+        }
+        if (MP) return 'No multiplayer, use "Aplicar e salvar" (o servidor é quem conta as quests).';
+        setData(data);
+        return `Aplicado: ${system.defs.length} quests`;
+      });
+    },
+    reload: () => (MP ? admin?.('reload') : load()),
+    complete: () => (MP ? admin?.('complete') : system.completeAll(self)),
+    reset: () => (MP ? admin?.('reset') : system.reset(self)),
+  };
+
+  return {
+    settings, state, ui, system, actions: panelActions,
+    get defs() { return defs(); },
+    get raw() { return raw; },
+    update(dt) { if (!MP) system.update(dt); ui.update(dt); },
+    // multiplayer
+    attachNet(cmd, adm) { send = cmd; admin = adm; },
+    applyNet(ev) {
+      if (ev.d !== undefined) setData(ev.d);
+      if (ev.q !== undefined) unpackQuests(ev.q, state);
+    },
+  };
+}
+export { QUEST_DEFAULTS };

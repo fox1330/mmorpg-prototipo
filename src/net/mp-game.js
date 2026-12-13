@@ -40,7 +40,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -84,6 +84,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       reset: () => net.send({ t: 'admin', a: 'lvReset' }),
     };
   }
+  // quests (src/quests/): o servidor conta o progresso e dá a recompensa; daqui só aceitar/entregar/abandonar
+  quests?.attachNet((c) => net.send({ t: 'cmd', s: seq + 1, c }), (a) => net.send({ t: 'admin', a: 'q:' + a }));
   // transformações: quem decide é o servidor (Power Up no máximo + requisitos); daqui só se pede para voltar
   const formOf = new Map(); // jogador → forma (também de quem ainda não apareceu na foto)
   if (forms) {
@@ -417,6 +419,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         else { const r = remotes.get(ev.t); if (r) r.life.level = ev.p?.lv | 0; }
         break;
       }
+      case 'quest': if (!ev.t || ev.t === myId) quests?.applyNet(ev); break; // d: definições (todos) · q: estado (meu)
       case 'dive': {
         // queda rápida de outro jogador: só o desenho (a minha já foi desenhada na hora)
         const r = remotes.get(ev.a);

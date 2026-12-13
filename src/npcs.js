@@ -207,6 +207,15 @@ export function createNPCs({ scene, village, colliders }) {
       color: #f3ead8; font: 16px/1.45 Georgia, serif; z-index: 6; box-shadow: 0 6px 24px rgba(0,0,0,.45); display: none; }
     .npc-dialog b { color: #e8c37a; display: block; margin-bottom: 4px; font: 700 15px system-ui, sans-serif; }
     .npc-dialog i { display: block; text-align: right; font: 12px system-ui, sans-serif; opacity: .7; margin-top: 6px; }
+    .npc-dialog .ttl { color: #ffd76a; font: 700 13px system-ui, sans-serif; margin-bottom: 4px; letter-spacing: .3px; }
+    .npc-dialog .sub { font: 13px/1.5 system-ui, sans-serif; opacity: .9; margin-top: 6px; white-space: pre-line; }
+    .npc-dialog .ch { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+    .npc-dialog .ch button { background: rgba(232,195,122,.16); color: #f3ead8; border: 1px solid #c9a86a; border-radius: 7px; padding: 5px 12px; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+    .npc-dialog .ch button:hover { background: rgba(232,195,122,.32); }
+    .npc-dialog .ch button kbd { background: #e8c37a; color: #221a10; border-radius: 4px; padding: 0 5px; margin-right: 6px; font-weight: 700; }
+    .npc-label .qm { display: block; text-align: center; font: 900 22px system-ui, sans-serif; color: #ffd23a; text-shadow: 0 0 6px #000, 0 2px 3px #000; }
+    .npc-label .qm.turn { color: #ffe86a; }
+    .npc-label .qm.wait { color: #b8b8b8; }
     .npc-prompt { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 6; display: none;
       background: rgba(20,16,12,.7); color: #f3ead8; padding: 6px 14px; border-radius: 16px; font: 14px system-ui, sans-serif; }
     .npc-prompt kbd { background: #e8c37a; color: #221a10; border-radius: 4px; padding: 1px 7px; font-weight: 700; margin-right: 6px; }
@@ -217,7 +226,10 @@ export function createNPCs({ scene, village, colliders }) {
   const labels = document.createElement('div'); document.body.appendChild(labels);
 
   let talking = null;     // NPC na conversa
-  const hooks = { onTalk: null }; // multiplayer: avisa o servidor (o aldeão fica parado conversando)
+  // onTalk: multiplayer avisa o servidor (o aldeão fica parado conversando)
+  // dialog(npc) → páginas extras no começo da conversa: [{ text, title?, sub?, choices?: [{ label, act() }] }] (quests)
+  // mark(npc) → '!' | '?' | '…' | null: sinal sobre a cabeça (quests)
+  const hooks = { onTalk: null, dialog: null, mark: null };
   let lines = [];
   let lineIdx = 0;
   let nearest = null;
@@ -237,19 +249,50 @@ export function createNPCs({ scene, village, colliders }) {
     // fala da situação primeiro, depois duas falas do personagem (variando a cada conversa)
     const own = npc.def.lines;
     lines = [];
-    if (s) lines.push(s);
-    for (let k = 0; k < 2; k++) lines.push(own[(npc.lineIdx + k) % own.length]);
+    const extra = hooks.dialog?.(npc) || [];
+    lines.push(...extra);
+    if (s && !extra.length) lines.push(s);
+    for (let k = 0; k < (extra.length ? 1 : 2); k++) lines.push(own[(npc.lineIdx + k) % own.length]);
     npc.lineIdx = (npc.lineIdx + 1) % own.length;
     lineIdx = 0;
     showLine();
   }
+  // página: texto simples ou { text, title, sub, choices } (escolhas: E = a primeira, 1 2 3 = cada uma)
+  const page = () => { const l = lines[lineIdx]; return typeof l === 'string' ? { text: l } : l || { text: '' }; };
   function showLine() {
     dialogEl.innerHTML = '';
+    const pg = page();
     const b = document.createElement('b'); b.textContent = talking.name;
-    const p = document.createElement('div'); p.textContent = lines[lineIdx];
-    const i = document.createElement('i'); i.textContent = lineIdx < lines.length - 1 ? 'E — continuar' : 'E — encerrar';
-    dialogEl.append(b, p, i);
+    dialogEl.append(b);
+    if (pg.title) { const t = document.createElement('div'); t.className = 'ttl'; t.textContent = pg.title; dialogEl.append(t); }
+    const p = document.createElement('div'); p.textContent = pg.text;
+    dialogEl.append(p);
+    if (pg.sub) { const t = document.createElement('div'); t.className = 'sub'; t.textContent = pg.sub; dialogEl.append(t); }
+    if (pg.choices?.length) {
+      const ch = document.createElement('div'); ch.className = 'ch';
+      pg.choices.forEach((c, k) => {
+        const bt = document.createElement('button');
+        bt.innerHTML = `<kbd>${k === 0 ? 'E' : k + 1}</kbd>`;
+        bt.append(c.label);
+        bt.onclick = () => choose(k);
+        ch.append(bt);
+      });
+      dialogEl.append(ch);
+    } else {
+      const i = document.createElement('i'); i.textContent = lineIdx < lines.length - 1 ? 'E — continuar' : 'E — encerrar';
+      dialogEl.append(i);
+    }
     dialogEl.style.display = 'block';
+  }
+  function next() { lineIdx++; if (lineIdx >= lines.length) closeDialog(); else showLine(); }
+  // escolha: act() pode devolver páginas novas (resposta do aldeão) ou false (fecha a conversa)
+  function choose(k) {
+    const c = page().choices?.[k];
+    if (!c || !talking) return;
+    const r = c.act?.();
+    if (r === false) { closeDialog(); return; }
+    if (Array.isArray(r) && r.length) { lines.splice(lineIdx + 1, 0, ...r); }
+    next();
   }
   function closeDialog() { if (talking) hooks.onTalk?.(talking, false); talking = null; dialogEl.style.display = 'none'; }
 
@@ -258,9 +301,13 @@ export function createNPCs({ scene, village, colliders }) {
     if (e.code === 'Escape' && talking) { closeDialog(); return; }
     if (e.code !== 'KeyE' || e.repeat) return;
     if (talking) {
-      lineIdx++;
-      if (lineIdx >= lines.length) closeDialog(); else showLine();
+      if (page().choices?.length) choose(0); else next();
     } else if (nearest) openDialog(nearest);
+  });
+  addEventListener('keydown', (e) => {
+    if (!talking || e.repeat || !page().choices?.length) return;
+    const k = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
+    if (k >= 0) choose(k);
   });
 
   // ---------- comportamento ----------
@@ -637,7 +684,8 @@ export function createNPCs({ scene, village, colliders }) {
   function updateLabels(camera, playerPos) {
     for (const n of npcs) {
       const d = Math.hypot(playerPos.x - n.pos.x, playerPos.z - n.pos.z);
-      const vis = settings.showNames && camera && !n.hidden && !n.dead && d < 14 && n !== talking;
+      const mark = hooks.mark?.(n) || null;
+      const vis = camera && !n.hidden && !n.dead && n !== talking && ((settings.showNames && d < 14) || (mark && d < 60));
       if (!vis) { if (n.label) n.label.style.display = 'none'; continue; }
       if (!n.label) {
         n.label = document.createElement('div');
@@ -648,10 +696,15 @@ export function createNPCs({ scene, village, colliders }) {
       camV.project(camera);
       if (camV.z > 1) { n.label.style.display = 'none'; continue; }
       n.label.style.display = 'block';
-      n.label.textContent = n.name;
+      const key = (mark || '') + '|' + n.name + '|' + (settings.showNames && d < 14);
+      if (n.labelKey !== key) {
+        n.labelKey = key;
+        n.label.textContent = settings.showNames && d < 14 ? n.name : '';
+        if (mark) { const m = document.createElement('span'); m.className = 'qm' + (mark === '?' ? ' turn' : mark === '…' ? ' wait' : ''); m.textContent = mark; n.label.prepend(m); }
+      }
       n.label.style.left = `${(camV.x * 0.5 + 0.5) * innerWidth}px`;
       n.label.style.top = `${(-camV.y * 0.5 + 0.5) * innerHeight}px`;
-      n.label.style.opacity = String(Math.min(1, (14 - d) / 4));
+      n.label.style.opacity = mark ? '1' : String(Math.min(1, (14 - d) / 4));
     }
     // remove rótulos de NPCs que não existem mais
     for (const el of [...labels.children]) if (!npcs.some((n) => n.label === el)) el.remove();
@@ -662,6 +715,7 @@ export function createNPCs({ scene, village, colliders }) {
     get list() { return npcs; },
     update,
     get talking() { return talking; },
+    closeDialog,
     interact, netState, applyNet, hooks,
     // multiplayer (servidor): alguém está conversando com o aldeão i (ele fica parado)
     setNetTalk(i, on) { if (npcs[i]) npcs[i].netTalk = on; },

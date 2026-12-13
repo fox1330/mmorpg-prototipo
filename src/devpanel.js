@@ -252,6 +252,14 @@ function createShell() {
     setAllowed(v) { allowed = v; root.style.display = v && !saved.hidden ? 'flex' : 'none'; },
     setSaveHeaders(fn) { extraHeaders = fn; },
     setSaveBase(url) { saveBase = url || ''; },
+    // grava um arquivo no servidor do jogo (ex.: /__quests), com a mesma permissão do Salvar
+    async post(path, data) {
+      try {
+        const r = await fetch(saveBase + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders() }, body: JSON.stringify(data) });
+        const j = await r.json().catch(() => ({}));
+        return r.ok ? { ok: true, ...j } : { ok: false, error: j.error || 'reinicie o servidor (node server.js) para ativar o salvar' };
+      } catch (e) { return { ok: false, error: 'sem servidor: ' + e.message }; }
+    },
     // atualiza os valores mostrados (mudanças vindas da rede)
     refresh() { for (const t of Object.values(tabs)) for (const c of t.gui.controllersRecursive()) c.updateDisplay(); },
     save, reset, factory,
@@ -274,7 +282,7 @@ function expandable(ctrl) {
 }
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, touch, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -590,6 +598,23 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     ft.add(touch, 'runAt', 0.3, 1, 0.01).name('Joystick: correr a partir de');
     ft.add(touch, 'deadzone', 0, 0.5, 0.01).name('Joystick: zona morta');
     ft.add(touch, 'joyRadius', 30, 120, 1).name('Joystick: raio (px)');
+  }
+
+  // ----- Quests (src/quests/): definições em assets/quests/quests.json -----
+  if (quests) {
+    const fq = world.addFolder('Quests'), qs = quests.settings;
+    const act = quests.actions;
+    fq.add(qs, 'enabled').name('Ativo');
+    fq.add({ e: () => act.edit() }, 'e').name('📝 Editar quests (JSON)');
+    fq.add(qs, 'tracker').name('Lista na tela');
+    fq.add(qs, 'markers').name('Sinais ! ? e marcadores');
+    expandable(fq.add(qs, 'killRange', 5, 200, 1).name('Morte conta até (m)'));
+    fq.add(qs, 'giveRange', 2, 20, 0.5).name('Aceitar/entregar até (m)');
+    fq.add(qs, 'xpMul', 0, 10, 0.1).name('XP das recompensas (×)');
+    const ft = fq.addFolder('Teste');
+    ft.add({ r: () => act.reload() }, 'r').name('Recarregar do arquivo');
+    ft.add({ c: () => act.complete() }, 'c').name('Completar objetivos ativos');
+    ft.add({ r: () => { if (confirm('Apagar todas as suas quests (ativas e concluídas)?')) act.reset(); } }, 'r').name('Zerar minhas quests');
   }
 
   // ----- Level e atributos (src/progress.js). Por enquanto xp só por aqui -----

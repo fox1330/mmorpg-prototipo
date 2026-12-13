@@ -1,0 +1,78 @@
+import { QUEST_DEFAULTS, normalizeQuests, newQuestState, canTake, accept, abandon, onKill, onTalk, onPos, isComplete, turnIn, applyRewards, baseName } from './core.js';
+import { addXp } from '../progress.js';
+
+// ---------------------------------------------------------------------------
+// Sistema de quests do lado que manda (solo: navegador; multiplayer: servidor, server/room-sim.js).
+// Conta o progresso de cada jogador e entrega as recompensas. Não desenha nada (a tela é ui.js).
+//
+//   const quests = createQuestSystem({ health, players, onChange, onReward })
+//   players() → [{ id, pos (Vector3 vivo), life, progress (progress.js), quests (estado) }]
+//   quests.setDefs(json) · quests.defs · quests.settings
+//   quests.accept(p, id, npc) · quests.turnIn(p, id, npc) · quests.abandon(p, id) · quests.talk(p, npc)
+//   quests.update(dt)
+// npc = { name, pos } (o aldeão da conversa; serve para conferir a distância)
+// onChange(p): o estado do jogador mudou (salvar / mandar pela rede)
+// onReward(p, rewards, def): entregou (efeito, mensagem)
+// ---------------------------------------------------------------------------
+export function createQuestSystem({ health, players, onChange = () => {}, onReward = () => {} }) {
+  const settings = { ...QUEST_DEFAULTS };
+  let defs = [];
+  const byId = (id) => defs.find((d) => d.id === id) || null;
+
+  const near = (p, npc) => !npc?.pos || Math.hypot(p.pos.x - npc.pos.x, p.pos.z - npc.pos.z) <= settings.giveRange + 1.5;
+  const matchNpc = (name, npc) => !npc || baseName(npc.name).toLowerCase() === String(name).toLowerCase();
+
+  // mortes contam para quem tem a quest e está perto
+  health.on('death', (e) => {
+    if (!settings.enabled || e.kind === 'player') return;
+    for (const p of players()) {
+      if (!p.quests || Math.hypot(p.pos.x - e.pos.x, p.pos.z - e.pos.z) > settings.killRange) continue;
+      if (onKill(p.quests, defs, e)) onChange(p);
+    }
+  });
+
+  let acc = 0;
+  function update(dt) {
+    if (!settings.enabled) return;
+    acc += dt;
+    if (acc < 0.2) return;
+    acc = 0;
+    for (const p of players()) if (p.quests && p.life?.alive !== false && onPos(p.quests, defs, p.pos)) onChange(p);
+  }
+
+  return {
+    settings,
+    get defs() { return defs; },
+    byId,
+    setDefs(data) { defs = normalizeQuests(data); return defs; },
+    newState: newQuestState,
+    accept(p, id, npc = null) {
+      const d = byId(id);
+      if (!settings.enabled || !d || !p.quests || !matchNpc(d.giver, npc) || !near(p, npc)) return false;
+      if (!canTake(p.quests, d, p.progress?.level || 1) || !accept(p.quests, d)) return false;
+      if (npc) onTalk(p.quests, defs, npc.name); // já está falando com ele
+      onPos(p.quests, defs, p.pos);
+      onChange(p);
+      return true;
+    },
+    turnIn(p, id, npc = null) {
+      const d = byId(id);
+      if (!settings.enabled || !d || !p.quests || !matchNpc(d.turnIn, npc) || !near(p, npc) || !isComplete(p.quests, d)) return false;
+      const r = turnIn(p.quests, d);
+      applyRewards(r, { progress: p.progress, progressSettings: p.progressSettings, addXp, life: p.life, health, xpMul: settings.xpMul });
+      onReward(p, r, d);
+      onChange(p);
+      return true;
+    },
+    abandon(p, id) { if (p.quests && abandon(p.quests, id)) { onChange(p); return true; } return false; },
+    talk(p, npcName) { if (settings.enabled && p.quests && onTalk(p.quests, defs, npcName)) onChange(p); },
+    // painel (teste): completa os objetivos das quests ativas
+    completeAll(p) {
+      if (!p.quests) return;
+      for (const d of defs) { const a = p.quests.active[d.id]; if (a) d.objectives.forEach((o, i) => { a.c[i] = o.count; }); }
+      onChange(p);
+    },
+    reset(p) { if (!p.quests) return; p.quests.active = {}; p.quests.done = {}; onChange(p); },
+    update,
+  };
+}

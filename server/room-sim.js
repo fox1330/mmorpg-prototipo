@@ -13,6 +13,8 @@ import { createForms } from '../src/forms/index.js';
 import { createDive } from '../src/moves/dive.js';
 import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
 import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
+import { createQuestSystem } from '../src/quests/index.js';
+import { newQuestState, packQuests } from '../src/quests/core.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -34,7 +36,7 @@ const PERSONAL = ['element', 'hud', 'crosshair'];
 const DESTRUCTION_KEYS = (o) => Object.keys(o).filter((k) => k !== 'destroyed' && k !== 'debris');
 
 export class RoomSim {
-  constructor({ emit, creatures = null }) {
+  constructor({ emit, creatures = null, quests = null }) {
     this.emit = emit;
     // cada sala tem o seu mundo (casas quebram só nela), o seu vento e as suas armas
     this.layout = buildWorldLayout();
@@ -87,6 +89,14 @@ export class RoomSim {
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
     this.sync.register('progress', this.progressSettings);
+    // quests (src/quests/): o servidor conta o progresso de cada jogador e dá a recompensa
+    this.quests = createQuestSystem({ health: this.health, players: plist,
+      onChange: (p) => this.emit({ k: 'quest', t: p.id, q: packQuests(p.quests) }),
+      onReward: (p) => this.emitProgress(p) });
+    this.questStore = quests; // server/quest-store.js (arquivo assets/quests/quests.json)
+    this.questData = quests?.data || null;
+    this.quests.setDefs(this.questData);
+    this.sync.register('quests', this.quests.settings);
     this.store = createSettingsStore();
     this.store.merge(this.sync.snapshot());
 
@@ -130,10 +140,12 @@ export class RoomSim {
       this.dive.impact(b, sp, { life, mul: fighter.punchMul || 1, visual: false });
       this.emit({ k: 'dive', a: id, s: +sp.toFixed(1) });
     } });
-    const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time, progress: newProgress() };
+    const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time, progress: newProgress(),
+      quests: newQuestState(), pos: ch.position, progressSettings: this.progressSettings };
     this.players.set(id, p);
     applyEffects(p.progress, this.progressSettings, { life, fighter, character: ch });
     for (const q of this.players.values()) this.emitProgress(q); // quem entrou recebe o de todos
+    this.emit({ k: 'quest', d: this.questData, t: id, q: packQuests(p.quests) }); // quem entrou recebe as quests da sala
     for (const q of this.players.values()) if (q.character.form) this.emit({ k: 'form', a: q.id, f: q.character.form.id, q: 1 });
     return p;
   }
@@ -181,7 +193,15 @@ export class RoomSim {
       case 'aim': this.powers.aim(p, c); break;
       case 'recast': this.powers.recast(p, String(c.id)); break;
       case 'release': this.powers.release(p, String(c.id)); break;
-      case 'talk': this.world.talk(p, c.i | 0, !!c.on); break;
+      case 'talk': this.world.talk(p, c.i | 0, !!c.on); if (c.on) { const n = this.world.npcs.list[c.i | 0]; if (n) this.quests.talk(p, n.name); } break;
+      case 'qa': case 'qt': { // aceitar / entregar: confere o aldeão e a distância
+        const n = this.world.npcs.list[c.i | 0];
+        if (!n || n.dead || n.hidden) break;
+        if (c.t === 'qa') this.quests.accept(p, String(c.id), { name: n.name, pos: n.pos });
+        else this.quests.turnIn(p, String(c.id), { name: n.name, pos: n.pos });
+        break;
+      }
+      case 'qx': this.quests.abandon(p, String(c.id)); break;
       case 'pu': this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
@@ -218,6 +238,7 @@ export class RoomSim {
     this.dummy.fighter.update(dt);
     this.world.update(dt, { day: this.day });
     this.powers.update(dt);
+    this.quests.update(dt);
     this.forms.update(dt);
     this.health.applyMax();
     this.health.update(dt);
@@ -282,6 +303,18 @@ export class RoomSim {
     this.emit({ k: 'form', a: p.id, f: id || '' });
   }
 
+  // quests: o arquivo mudou (painel → Editar quests → salvar). Todos recebem as novas definições.
+  setQuests(data) {
+    this.questData = data;
+    this.quests.setDefs(data);
+    this.emit({ k: 'quest', d: data });
+  }
+  questAdmin(p, a) {
+    if (a === 'complete') this.quests.completeAll(p);
+    else if (a === 'reset') this.quests.reset(p);
+    else if (a === 'reload') { if (this.questStore) this.questStore.reload(); else this.setQuests(this.questData); } // reload → todas as salas
+  }
+
   // o editor de criaturas salvou: catálogo ou pontos do mapa
   setCreatures(data, what) {
     useRoomGlobals(this.globals);
@@ -298,6 +331,7 @@ export class RoomSim {
     if (p && msg.a === 'lv') { addLevels(p.progress, Math.round(n), this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'lvReset') { p.progress = newProgress(); this.emitProgress(p); return; }
     if (p && String(msg.a).startsWith('form:')) { this.setForm(p, String(msg.a).slice(5) || null); return; } // painel: testar forma
+    if (p && String(msg.a).startsWith('q:')) { this.questAdmin(p, String(msg.a).slice(2)); return; } // painel: quests
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }
     if (msg.a === 'bringDummy' && p) {
       this.dummy.bringTo(p.character.position, p.character.facing, +msg.dist || 4);

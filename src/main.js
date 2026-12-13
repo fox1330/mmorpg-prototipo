@@ -51,6 +51,7 @@ import { buildWorldLayout } from './world/layout.js';
 import { dummySettings } from './combat/dummy.js';
 import { openLobby } from './ui/lobby.js';
 import { createMultiplayer } from './net/mp-game.js';
+import { createQuestGame } from './quests/game.js';
 
 // ---------- Tela inicial: sozinho ou multiplayer ----------
 const session = await openLobby();
@@ -406,6 +407,10 @@ progress.actions = {
   refund: () => { refund(progress.state); saveProgress(); },
   reset: () => { Object.assign(progress.state, newProgress()); saveProgress(); },
 };
+// ---------- Quests (src/quests/): aldeões dão quests com recompensa; dados em assets/quests/quests.json ----------
+// solo: conta aqui e salva neste navegador. Multiplayer: o servidor conta e dá a recompensa.
+const quests = createQuestGame({ MP, health, me, player, progress, saveProgress, npcs, scene,
+  panel: { post: (...a) => panel.post(...a) } });
 const progressUI = createProgressUI({ getState: () => progress.state, settings: progress.settings, keybinds,
   actions: { spend: (id) => progress.actions.spend(id) } });
 // ---------- Celular: controles de toque (src/input/touch.js) ----------
@@ -424,7 +429,7 @@ const drawDist = createDrawDistance({ camera, groups: [village.group, rocks.grou
 const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, clouds, grass, leaves, lakes, fx: powers.fx, dust, setLampLights: setVillageLampLights, drawDist, ground });
 // celular: começa e fica no Equilibrado (o F3 / botão de gráficos ainda deixa escolher outro)
 if (MOBILE) gfx.applyPreset('Equilibrado');
-const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
+const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
   combatCtx: { combat, tpc, dummy, keyguide, player } });
 
 // ---------- Multiplayer ----------
@@ -438,6 +443,7 @@ if (MP) {
     ['forms', forms.settings],
     ['dive', dive.settings],
     ['progress', progress.settings],
+    ['quests', quests.settings],
     ['bosses', bosses.settings],
     ...Object.entries(bosses.types).map(([id, T]) => ['boss_' + id, { s: T.settings, a: T.attacks }]),
     ['health', health.settings, Object.keys(health.settings).filter((k) => k !== 'alive' && k !== 'dead')],
@@ -457,7 +463,7 @@ if (MP) {
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
@@ -539,6 +545,7 @@ function frame() {
   puHud.update();
   applyEffects(progress.state, progress.settings, { life: me, fighter: playerFighter, character: player });
   progressUI.update();
+  quests.update(dt);
   touch?.update();
   health.applyMax();
   health.update(dt);
@@ -580,4 +587,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { perf, player, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { perf, player, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

@@ -11,7 +11,7 @@ import { SNAP_HZ, canEdit } from '../src/net/protocol.js';
 const MAX_ROOMS = 50, MAX_PLAYERS = 16;
 const clean = (s, n = 24) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 
-export function createLobby({ config, creatures = null }) {
+export function createLobby({ config, creatures = null, quests = null }) {
   const rooms = new Map();   // id → sala
   const clients = new Set();
   let nextClient = 1;
@@ -32,7 +32,7 @@ export function createLobby({ config, creatures = null }) {
       id, name: clean(name, 32) || `Sala de ${c.name}`, password: clean(password, 32) || null,
       members: new Set(), host: c, events: [], timer: null, snapAcc: 0,
     };
-    room.sim = new RoomSim({ emit: (ev) => room.events.push(ev), creatures });
+    room.sim = new RoomSim({ emit: (ev) => room.events.push(ev), creatures, quests });
     rooms.set(id, room);
     // laço da sala: simula em passos fixos e manda fotos
     let last = performance.now(), acc = 0;
@@ -167,6 +167,8 @@ export function createLobby({ config, creatures = null }) {
         broadcast(room, { t: 'creatures', [what]: data[what] });
       }
     },
+    // quests salvas/recarregadas (assets/quests/quests.json): todas as salas usam
+    questsChanged(data) { for (const room of rooms.values()) room.sim.setQuests?.(data); },
     rooms,
   };
 }
