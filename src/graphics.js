@@ -265,6 +265,16 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
     composer.render();
   }
 
+  // Compila agora os shaders do que está nas cenas, na MESMA variante que o render usa
+  // (com pós-processamento o jogo desenha numa textura, e o shader é outro). Evita travadas.
+  function compile() {
+    const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled;
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(usePost ? rt : null);
+    for (const sc of fxScene ? [scene, fxScene] : [scene]) renderer.compile(sc, camera, sc === fxScene ? fxScene : scene);
+    renderer.setRenderTarget(prev);
+  }
+
   applyPreset(settings.preset);
-  return { settings, apply, applyPreset, render, resize };
+  return { settings, apply, applyPreset, render, resize, compile };
 }

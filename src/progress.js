@@ -1,0 +1,122 @@
+// ---------------------------------------------------------------------------
+// Level e atributos (o mesmo código roda no navegador e no servidor).
+//
+// Cada level dá pointsPerLevel pontos para colocar nos atributos (sem limite por atributo).
+//   força       → dano dos socos (punhos)
+//   essência    → essência máxima
+//   resistência → menos dano sofrido (todo tipo de dano), com limite
+//   mente       → (sem função por enquanto)
+//   técnica     → poderes mais fortes e maiores
+//   velocidade  → velocidade de CORRIDA (andar não muda)
+//
+//   const st = newProgress()                     estado de um personagem
+//   addXp(st, xp, settings) → levels ganhos      spend(st, 'str', settings) → true/false
+//   effects(st, settings) → { punch, essence, resist, power, size, run }
+//   applyEffects(st, settings, { life, fighter, character })  aplica no corpo
+//   packProgress(st) / unpackProgress(obj)      rede e salvamento
+// ---------------------------------------------------------------------------
+export const ATTRS = [
+  { id: 'str', name: 'Força', icon: '💪', desc: 'Dano dos socos' },
+  { id: 'ess', name: 'Essência', icon: '🔷', desc: 'Essência máxima' },
+  { id: 'res', name: 'Resistência', icon: '🛡', desc: 'Menos dano sofrido' },
+  { id: 'mind', name: 'Mente', icon: '🧠', desc: 'Ainda sem efeito' },
+  { id: 'tech', name: 'Técnica', icon: '✴', desc: 'Força e tamanho dos poderes' },
+  { id: 'spd', name: 'Velocidade', icon: '💨', desc: 'Velocidade de corrida' },
+];
+const IDS = ATTRS.map((a) => a.id);
+
+export const PROGRESS_DEFAULTS = {
+  enabled: true,
+  maxLevel: 100,
+  xpBase: 100,         // xp para passar do level 1
+  xpCurve: 1.5,        // xp do level n = xpBase · n^xpCurve
+  pointsPerLevel: 1,
+  strPunch: 0.05,      // +5% de dano dos socos por ponto de força
+  essPerPoint: 5,      // +5 de essência máxima por ponto
+  resPerPoint: 0.005,  // -0,5% de dano sofrido por ponto de resistência
+  resMax: 0.8,         // no máximo -80%
+  techPower: 0.02,     // +2% de dano dos poderes por ponto de técnica
+  techSize: 0.01,      // +1% de tamanho dos poderes por ponto
+  spdRun: 0.02,        // +2% de velocidade de corrida por ponto
+};
+
+export function newProgress() {
+  return { level: 1, xp: 0, points: 0, attrs: Object.fromEntries(IDS.map((id) => [id, 0])) };
+}
+
+export function xpToNext(level, s = PROGRESS_DEFAULTS) {
+  return Math.max(1, Math.round(s.xpBase * Math.pow(Math.max(1, level), s.xpCurve)));
+}
+
+// soma xp; sobe quantos levels der. Devolve quantos levels ganhou.
+export function addXp(st, xp, s = PROGRESS_DEFAULTS) {
+  if (!(xp > 0) || st.level >= s.maxLevel) return 0;
+  st.xp += Math.floor(xp);
+  let gained = 0;
+  while (st.level < s.maxLevel && st.xp >= xpToNext(st.level, s)) {
+    st.xp -= xpToNext(st.level, s);
+    st.level++;
+    st.points += s.pointsPerLevel;
+    gained++;
+  }
+  if (st.level >= s.maxLevel) st.xp = 0;
+  return gained;
+}
+
+// sobe direto n levels (painel)
+export function addLevels(st, n, s = PROGRESS_DEFAULTS) {
+  let g = 0;
+  for (let i = 0; i < n && st.level < s.maxLevel; i++) { st.level++; st.points += s.pointsPerLevel; g++; }
+  st.xp = st.level >= s.maxLevel ? 0 : Math.min(st.xp, xpToNext(st.level, s) - 1);
+  return g;
+}
+
+export function spend(st, id, s = PROGRESS_DEFAULTS, n = 1) {
+  if (!IDS.includes(id) || !(n > 0) || st.points < n) return false;
+  st.points -= n;
+  st.attrs[id] += n;
+  return true;
+}
+
+// devolve os pontos gastos (refazer a distribuição)
+export function refund(st) {
+  for (const id of IDS) { st.points += st.attrs[id]; st.attrs[id] = 0; }
+}
+
+export function effects(st, s = PROGRESS_DEFAULTS) {
+  const a = st?.attrs || {};
+  if (!s.enabled || !st) return { punch: 1, essence: 0, resist: 0, power: 1, size: 1, run: 1 };
+  return {
+    punch: 1 + (a.str || 0) * s.strPunch,
+    essence: (a.ess || 0) * s.essPerPoint,
+    resist: Math.min(s.resMax, (a.res || 0) * s.resPerPoint),
+    power: 1 + (a.tech || 0) * s.techPower,
+    size: 1 + (a.tech || 0) * s.techSize,
+    run: 1 + (a.spd || 0) * s.spdRun,
+  };
+}
+
+// aplica no corpo: vida (essência extra, resistência), lutador (socos) e personagem (corrida)
+export function applyEffects(st, s, { life = null, fighter = null, character = null } = {}) {
+  const e = effects(st, s);
+  if (life) { life.essenceBonus = e.essence; life.resist = e.resist; life.level = st.level; }
+  if (fighter) fighter.punchMul = e.punch;
+  if (character) {
+    character.runMul = e.run;
+    // poderes (powers/index.js lê body.powerScale)
+    character.powerScale = e.power !== 1 || e.size !== 1 ? { dmg: e.power, size: e.size } : null;
+  }
+  return e;
+}
+
+export function packProgress(st) {
+  return { lv: st.level, xp: st.xp, pt: st.points, a: IDS.map((id) => st.attrs[id] | 0) };
+}
+export function unpackProgress(o, st = newProgress()) {
+  if (!o) return st;
+  st.level = Math.max(1, o.lv | 0);
+  st.xp = Math.max(0, o.xp | 0);
+  st.points = Math.max(0, o.pt | 0);
+  IDS.forEach((id, i) => { st.attrs[id] = Math.max(0, (o.a?.[i]) | 0); });
+  return st;
+}

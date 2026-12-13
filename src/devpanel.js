@@ -271,7 +271,7 @@ function expandable(ctrl) {
 }
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, progress, bosses, touch, health, hud, windstorm, importer, combatCtx }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -431,6 +431,8 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   fw.add(wind, 'waveBounce', 0, 1, 0.01).name('Onda: rebote ao voltar');
   expandable(fw.add(wind, 'waveDrag', 0.05, 5, 0.01).name('Onda: arrasto do ar (alcance ≈ vel./arrasto)'));
   fw.add(wind, 'waveSpread', 0, 1.5, 0.01).name('Onda: perda ao se espalhar');
+  fw.add(wind, 'reachByStrength').name('Onda: alcance pela força');
+  expandable(fw.add(wind, 'energyLoss', 0.01, 2, 0.01).name('Onda: força perdida por metro'));
   fw.add(wind, 'current').name('Força atual').listen().disable();
   fw.add(wind, 'currentDir').name('Direção atual (°)').listen().disable();
 
@@ -492,13 +494,113 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   fwolf.add(ws, 'modelYaw', -180, 180, 1).name('Rotação do modelo (°)');
   fwolf.add({ near: () => werewolf.bringNear(player.position, player.facing) }, 'near').name('Trazer para perto');
 
+  // ----- Bosses (src/bosses/): cada tipo ganha sua pasta, com uma subpasta por ataque -----
+  if (bosses) {
+    const fb = beings.addFolder('Bosses');
+    const act = new Proxy({}, { get: (_, k) => (...a) => bosses.actions[k](...a) }); // multiplayer troca as ações
+    fb.add(bosses.settings, 'enabled').name('Barra de vida / câmera');
+    fb.add(bosses.settings, 'cameraPull', 0, 20, 0.5).name('Câmera se afasta (m)');
+    fb.add(bosses.settings, 'hudRange', 20, 300, 5).name('Barra aparece até (m)');
+    fb.add({ c: () => act.clear() }, 'c').name('Remover todos os bosses');
+    const COMMON = {
+      hp: ['Vida', 100, 100000, 100], scale: ['Tamanho (x)', 0.3, 3, 0.05], damage: ['Dano (x)', 0, 5, 0.05],
+      speed: ['Velocidade (m/s)', 0, 15, 0.1], turnRate: ['Giro (rad/s)', 0.2, 6, 0.05], attackSpeed: ['Velocidade dos ataques (x)', 0.3, 3, 0.05],
+      restTime: ['Pausa entre ataques (s)', 0, 5, 0.05], aggroRange: ['Vê jogadores até (m)', 10, 300, 1], stopDistance: ['Para a (m) do alvo', 1, 30, 0.5],
+      enrageAt: ['Fúria com (fração da vida)', 0, 1, 0.01], enrageSpeed: ['Fúria: velocidade (x)', 1, 3, 0.05], enrageDamage: ['Fúria: dano (x)', 1, 3, 0.05],
+      corpseTime: ['Corpo fica (s)', 1, 120, 1], knockResist: ['Resiste a empurrão', 0, 1, 0.01],
+    };
+    const ATT = {
+      enabled: ['Ativo'], damage: ['Dano', 0, 500, 1], range: ['Alcance (m)', 1, 40, 0.5], arc: ['Abertura (graus)', 10, 360, 5],
+      radius: ['Raio (m)', 1, 40, 0.5], reach: ['Distância / alcance da mão (m)', 1, 20, 0.25], speed: ['Velocidade do disparo (m/s)', 5, 150, 1],
+      splash: ['Dano em volta', 0, 300, 1], missDamage: ['Dano se errar', 0, 300, 1], push: ['Empurrão', 0, 60, 1], charge: ['(reservado)', 0, 3, 0.1],
+      cooldown: ['Recarga (s)', 0, 60, 0.1], minRange: ['Usa a partir de (m)', 0, 100, 0.5], maxRange: ['Usa até (m)', 0, 150, 0.5], weight: ['Chance (peso)', 0, 10, 0.1],
+    };
+    for (const [id, T] of Object.entries(bosses.types)) {
+      const ft = fb.addFolder(T.def.name);
+      ft.add({ s: () => act.spawn(id) }, 's').name('Invocar na frente');
+      ft.add({ h: () => act.hurt(0.25) }, 'h').name('Tirar 25% da vida (teste)');
+      ft.add({ h: () => act.hurt(1) }, 'h').name('Matar (teste)');
+      for (const [k, v] of Object.entries(COMMON)) if (k in T.settings) expandable(ft.add(T.settings, k, v[1], v[2], v[3]).name(v[0]));
+      for (const a of T.def.attacks) {
+        const fa = ft.addFolder('Ataque: ' + a.name);
+        fa.close?.();
+        for (const k of Object.keys(T.attacks[a.id])) {
+          const v = ATT[k] || [k, 0, 100, 0.1];
+          if (typeof T.attacks[a.id][k] === 'boolean') fa.add(T.attacks[a.id], k).name(v[0]);
+          else expandable(fa.add(T.attacks[a.id], k, v[1], v[2], v[3]).name(v[0]));
+        }
+      }
+    }
+  }
+
+  // ----- Controles de toque (celular; no computador abra com ?touch=1 no endereço) -----
+  if (touch) {
+    const ft = tools.addFolder('Controles de toque (celular)');
+    ft.add(touch, 'enabled').name('Ativo');
+    ft.add(touch, 'size', 0.6, 1.8, 0.05).name('Tamanho dos botões');
+    ft.add(touch, 'opacity', 0.15, 1, 0.01).name('Opacidade');
+    ft.add(touch, 'camSpeed', 0.2, 3, 0.05).name('Giro da câmera');
+    ft.add(touch, 'invertY').name('Inverter vertical');
+    ft.add(touch, 'runAt', 0.3, 1, 0.01).name('Joystick: correr a partir de');
+    ft.add(touch, 'deadzone', 0, 0.5, 0.01).name('Joystick: zona morta');
+    ft.add(touch, 'joyRadius', 30, 120, 1).name('Joystick: raio (px)');
+  }
+
+  // ----- Level e atributos (src/progress.js). Por enquanto xp só por aqui -----
+  if (progress) {
+    const fl = life.addFolder('Level e atributos'), ps = progress.settings;
+    const act = new Proxy({}, { get: (_, k) => (...a) => progress.actions[k](...a) }); // multiplayer troca as ações depois
+    const xp = { amount: 500 };
+    fl.add(xp, 'amount', 1, 100000, 1).name('XP para dar');
+    fl.add({ give: () => act.xp(xp.amount) }, 'give').name('Ganhar XP');
+    fl.add({ up: () => act.levels(1) }, 'up').name('+1 level');
+    fl.add({ up: () => act.levels(10) }, 'up').name('+10 levels');
+    fl.add({ r: () => act.refund() }, 'r').name('Devolver pontos (redistribuir)');
+    fl.add({ r: () => act.reset() }, 'r').name('Voltar ao level 1');
+    fl.add(ps, 'enabled').name('Ativo');
+    expandable(fl.add(ps, 'maxLevel', 1, 1000, 1).name('Level máximo'));
+    expandable(fl.add(ps, 'xpBase', 1, 10000, 1).name('XP do level 1'));
+    fl.add(ps, 'xpCurve', 0, 4, 0.05).name('Curva de XP (nv^x)');
+    expandable(fl.add(ps, 'pointsPerLevel', 0, 10, 1).name('Pontos por level'));
+    const fe = fl.addFolder('Efeito de cada ponto');
+    expandable(fe.add(ps, 'strPunch', 0, 0.5, 0.005).name('Força: socos (+x)'));
+    expandable(fe.add(ps, 'essPerPoint', 0, 50, 0.5).name('Essência: máxima (+)'));
+    expandable(fe.add(ps, 'resPerPoint', 0, 0.05, 0.0005).name('Resistência: dano (-x)'));
+    fe.add(ps, 'resMax', 0, 0.95, 0.01).name('Resistência: limite');
+    expandable(fe.add(ps, 'techPower', 0, 0.2, 0.001).name('Técnica: força dos poderes'));
+    expandable(fe.add(ps, 'techSize', 0, 0.2, 0.001).name('Técnica: tamanho dos poderes'));
+    expandable(fe.add(ps, 'spdRun', 0, 0.2, 0.001).name('Velocidade: corrida (+x)'));
+  }
+
   // ----- Poderes (cada poder registrado ganha sua pasta automaticamente) -----
   if (powers) {
     const fp = pw.addFolder('Geral  ·  1 2 3 usa, Q troca');
     const ps = powers.settings, pfx = powers.fx.settings;
     const fpe = pw.addFolder('Efeitos');
+    if (powerUp) {
+      const fu = pw.addFolder('Power Up  ·  segurar 4'), us = powerUp.settings;
+      fu.add(us, 'enabled').name('Ativo');
+      expandable(fu.add(us, 'maxHold', 2, 30, 0.5).name('Tempo máximo (s)'));
+      expandable(fu.add(us, 'minHold', 0, 3, 0.05).name('Tempo mínimo (s)'));
+      fu.add(us, 'beamAt', 0, 1, 0.05).name('Feixe começa em (fração)');
+      expandable(fu.add(us, 'maxDamage', 1, 5, 0.05).name('Dano no máximo (x)'));
+      expandable(fu.add(us, 'maxSize', 1, 4, 0.05).name('Tamanho no máximo (x)'));
+      expandable(fu.add(us, 'buffMin', 1, 60, 0.5).name('Buff mínimo (s)'));
+      expandable(fu.add(us, 'buffMax', 1, 120, 0.5).name('Buff máximo (s)'));
+      expandable(fu.add(us, 'cooldown', 0, 30, 0.5).name('Recarga (s)'));
+      expandable(fu.add(us, 'shake', 0, 3, 0.05).name('Tremor da tela (x)'));
+      expandable(fu.add(us, 'wind', 0, 30, 0.5).name('Força do vento'));
+      expandable(fu.add(us, 'windRange', 5, 150, 1).name('Alcance do vento (m)'));
+      expandable(fu.add(us, 'beamHeight', 10, 300, 1).name('Altura do feixe (m)'));
+      expandable(fu.add(us, 'beamWidth', 0.3, 8, 0.05).name('Raio do feixe (m)'));
+      expandable(fu.add(us, 'flare', 0, 4, 0.05).name('Tamanho do clarão (x)'));
+      expandable(fu.add(us, 'particles', 0, 3, 0.05).name('Partículas (x)'));
+    }
     fp.add(ps, 'enabled').name('Ativos');
     fp.add(ps, 'freeCast').name('Sem gastar essência');
+    fp.add(ps, 'bloodCast').name('Sem essência, gasta vida');
+    expandable(fp.add(ps, 'bloodRate', 0, 5, 0.05).name('Vida por essência'));
+    expandable(fp.add(ps, 'bloodMax', 0.05, 0.95, 0.05).name('Desgaste máx. (vida cheia)'));
     expandable(fp.add(ps, 'lifeDamage', 0, 5, 0.05).name('Dano na vida (x)'));
     fp.add(ps, 'element', powers.elements).name('Elemento ativo').listen();
     fp.add(ps, 'noCooldown').name('Sem recarga');
@@ -582,7 +684,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     }
     const byEl = { fire: pw.addFolder('🔥 Fogo'), lightning: pw.addFolder('⚡ Relâmpago') };
     const LABELS = {
-      cooldown: ['Recarga (s)', 0, 20, 0.1], speed: ['Velocidade (m/s)', 5, 120, 1], gravity: ['Gravidade', 0, 20, 0.1],
+      hideWeapon: ['Guardar arma ao usar'], cooldown: ['Recarga (s)', 0, 20, 0.1], speed: ['Velocidade (m/s)', 5, 120, 1], gravity: ['Gravidade', 0, 20, 0.1],
       size: ['Tamanho', 0.1, 2, 0.05], radius: ['Raio (m)', 2, 80, 0.5], force: ['Empurrão', 0, 80, 0.5],
       damage: ['Dano nas casas', 0, 10, 0.05], wind: ['Força do vento', 0, 30, 0.1], burnTime: ['Queimando (s)', 0, 40, 0.5],
       trail: ['Rastro (x)', 0, 4, 0.05], maxTime: ['Tempo máx. de voo (s)', 0.5, 15, 0.1], range: ['Alcance (m)', 5, 120, 1],

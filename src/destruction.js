@@ -156,6 +156,17 @@ export function createDestruction(scene, houses, { debris = true } = {}) {
     return out;
   }
 
+  // Pré-aquecimento: cria já os pools de todos os materiais das casas, cada um com 1 instância
+  // invisível (escala 0). Assim os shaders dos destroços (com instancing e sombra) compilam
+  // enquanto o mundo carrega, e não no meio do jogo, na primeira casa que quebra (travada grande).
+  function prewarm() {
+    for (const h of houses) for (const part of h.obj.userData.parts) {
+      const meshes = part.userData.frag === "children" ? part.children.filter((c) => c.isMesh) : [part];
+      for (const m of meshes) if (m.material) { const p = pool(m.material); p.mesh.count = Math.max(p.mesh.count, 1); }
+    }
+  }
+  if (debris) prewarm();
+
   const windTmp = { x: 0, z: 0 };
   const hooks = { onBreak: null }; // chamado com (centro, tamanho) quando uma parte se solta
   const _box = new THREE.Box3(), _c = new THREE.Vector3(), _sz = new THREE.Vector3();
@@ -308,7 +319,7 @@ export function createDestruction(scene, houses, { debris = true } = {}) {
       p.items.fill(null);
       for (let i = 0; i < p.mesh.count; i++) p.mesh.setMatrixAt(i, ZERO);
       p.mesh.instanceMatrix.needsUpdate = true;
-      p.mesh.count = 0;
+      p.mesh.count = 1; // mantém 1 instância invisível: o shader continua pronto
       p.next = 0;
     }
   }

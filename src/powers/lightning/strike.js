@@ -18,6 +18,7 @@ export function lightningStrike() {
       power: 160,        // dano na vida (no centro do golpe)
       cost: 30,         // essência gasta
       cooldown: 4,
+      hideWeapon: false, // guarda a arma da mão durante o poder
       delay: 0.6,        // aviso antes do raio cair (s)
       radius: 11,        // raio da explosão (m)
       force: 32,

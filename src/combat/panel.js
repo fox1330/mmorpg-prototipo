@@ -40,6 +40,7 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   fd.add(s, 'iframes', 0, 0.95, 0.01).name('Invencível (fração)');
   fd.add(s, 'dodgeCooldown', 0, 2, 0.01).name('Espera entre esquivas (s)');
   fd.add(s, 'dodgeCancelAll').name('Esquivar no meio do golpe');
+  fd.add(s, 'airAttack').name('Golpear voando');
 
   const fc = gui.addFolder('Câmera travada no alvo');
   const L = tpc.lockSettings;

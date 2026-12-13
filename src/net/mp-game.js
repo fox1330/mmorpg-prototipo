@@ -6,6 +6,7 @@ import { sampleClip, applyPose } from '../combat/anim/animator.js';
 import { createSettingsSync, createSettingsStore } from './settings-sync.js';
 import { packInput, unpackInput, canEdit, INTERP_DELAY } from './protocol.js';
 import { httpBaseOf } from './client.js';
+import { newProgress, unpackProgress } from '../progress.js';
 
 // ---------------------------------------------------------------------------
 // Multiplayer no navegador. O servidor é a verdade; aqui:
@@ -38,7 +39,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, progress, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -51,11 +52,33 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   // poder: vai como comando na ordem dos inputs (o servidor lança no mesmo ponto do movimento)
   powers && (powers.ctx.world.onCast = (p, info) => (lastCastAt = performance.now(), net.send({ t: 'cmd', s: seq + 1,
     c: { t: 'cast', id: p.id, aim: info.aim.toArray().map((v) => +v.toFixed(2)), dir: info.dir.toArray().map((v) => +v.toFixed(3)) } })));
+  // Power Up: começar/soltar vira comando (o servidor conta o tempo e dá o buff de verdade)
+  if (powerUp) {
+    const h = powerUp.hooks, prevStart = h.onStart, prevRel = h.onRelease;
+    h.onStart = (body, el) => { prevStart?.(body, el); if (body === player) net.send({ t: 'cmd', s: seq + 1, c: { t: 'pu', on: 1, e: el } }); };
+    h.onRelease = (body, lv, ex) => { prevRel?.(body, lv, ex); if (body === player) net.send({ t: 'cmd', s: seq + 1, c: { t: 'pu', on: 0 } }); };
+  }
+  // level e atributos: o servidor guarda e decide; daqui só pedidos
+  if (progress) {
+    Object.assign(progress.state, newProgress());
+    progress.actions = {
+      spend: (id) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'attr', id } }),
+      xp: (n) => net.send({ t: 'admin', a: 'xp', n }),
+      levels: (n) => net.send({ t: 'admin', a: 'lv', n }),
+      refund: () => net.send({ t: 'admin', a: 'refund' }),
+      reset: () => net.send({ t: 'admin', a: 'lvReset' }),
+    };
+  }
   // mundo do servidor: botões do painel e conversa viram mensagens
   if (world) {
     world.destruction.hooks.onRebuild = () => net.send({ t: 'admin', a: 'rebuild' });
     world.npcs.respawn = () => net.send({ t: 'admin', a: 'respawnNpcs' });
     world.werewolf.bringNear = () => net.send({ t: 'admin', a: 'bringWolf' });
+    if (world.bosses) world.bosses.actions = {
+      spawn: (type) => net.send({ t: 'admin', a: 'bossSpawn:' + type }),
+      clear: () => net.send({ t: 'admin', a: 'bossClear' }),
+      hurt: (k) => net.send({ t: 'admin', a: 'bossHurt:' + k }),
+    };
     world.npcs.hooks.onTalk = (n, on) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'talk', i: world.npcs.list.indexOf(n), on } });
   }
 
@@ -84,7 +107,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     const msg = packInput(seq, dt, input, yaw);
     // durante um poder o corpo é deste navegador (o servidor ainda não roda poderes)
     const a = player.action;
-    const own = a && !a.clip && me.alive;
+    const own = a && !a.clip && me.alive && !player.heldBy; // agarrado: o servidor manda
     const u = unpackInput(msg); // usa os mesmos valores arredondados que o servidor vai usar
     if (own) {
       // manda a posição DEPOIS do quadro (endFrame), quando ela existe
@@ -104,6 +127,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (r) return r.life;
     if (!world) return null;
     if (id === 'w') return world.wolfLife;
+    if (id[0] === 'B') return world.bosses?.lifeById(id) || null;
     const i = +String(id).slice(1);
     if (id[0] === 'n') return world.npcs.list[i]?.life || null;
     if (id[0] === 'a') return world.animals.animals[i]?.life || null;
@@ -173,6 +197,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (i >= 0) colliders.splice(i, 1);
     if (playerFighter.target === r.life) combat.setLock(null);
     r.tag?.remove();
+    powerUp?.clear(r.ch);
     remotes.delete(id);
   }
 
@@ -205,7 +230,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     for (const id of [...remotes.keys()]) if (!seen.has(id)) dropRemote(id);
     // mundo: criaturas (interpoladas no quadro), casas e vida
     if (world && m.w) {
-      wbuf.push({ tm: m.tm, w: m.w, an: m.an, np: m.np });
+      wbuf.push({ tm: m.tm, w: m.w, an: m.an, np: m.np, bs: m.bs });
       if (wbuf.length > 30) wbuf.shift();
       if (m.hs) world.destruction.applyNet(m.hs);
       if (Array.isArray(m.ch)) {
@@ -241,6 +266,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     // voo diferente por mais de meio segundo (já confirmado pelo servidor): segue o servidor
     if (!!s.fl !== player.flying) { flyMismatch ||= performance.now(); if (performance.now() - flyMismatch > 500) { player.flying = !!s.fl; flyMismatch = 0; } }
     else flyMismatch = 0;
+    // agarrado: a posição vem da mão do boss (desenhada aqui); não corrige até soltar
+    if (player.heldBy) { history.clear(); return; }
     const pred = history.get(ack);
     for (const k of history.keys()) if (k <= ack) history.delete(k);
     if (!pred) return;
@@ -272,6 +299,23 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       try { onEvent(ev); } catch (e) { console.warn('[mp] evento', ev, e); }
     }
   });
+  const bossQueue = [];
+  function runBossEvents() {
+    const now = performance.now();
+    while (bossQueue.length && bossQueue[0].at <= now) {
+      const { ev, at } = bossQueue[0];
+      const B = world?.bosses, b = B?.byId(ev.b);
+      if (!b && now - at < 1000 && ev.e === 'spawn') break; // a foto com o boss ainda não chegou
+      bossQueue.shift();
+      if (!B) continue;
+      B.onEvent(ev);
+      if (ev.t !== myId || !b) continue;
+      // reações do meu corpo (o servidor já aplicou o dano)
+      if (ev.e === 'hurt' && me.alive) { playerFighter.hurt({ stun: ev.st, heavy: true, up: ev.up }, ev.kx, ev.kz, null); game.shake?.impulse(0.6); }
+      else if (ev.e === 'grab' && me.alive) b.grabber.take(player, { life: me, fighter: playerFighter });
+      else if (ev.e === 'drop') b.grabber.drop({ x: 0, y: -30, z: 0 });
+    }
+  }
   function onEvent(ev) {
     switch (ev.k) {
       case 'hit': {
@@ -298,12 +342,33 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         // poder de outro jogador: desenha aqui (o meu já foi desenhado na hora)
         const r = remotes.get(ev.a);
         if (ev.a === myId || !r || !powers) return;
-        powers.castRemote(ev.id, { caster: r.ch, casterLife: r.life, aim: ev.aim, dir: ev.dir });
+        powers.castRemote(ev.id, { caster: r.ch, casterLife: r.life, aim: ev.aim, dir: ev.dir,
+          scale: Array.isArray(ev.b) ? { dmg: +ev.b[0] || 1, size: +ev.b[1] || 1 } : null });
+        break;
+      }
+      case 'prog': {
+        // level/atributos de alguém (o meu inteiro; dos outros só o level aparece no nome)
+        if (ev.t === myId) { if (progress) unpackProgress(ev.p, progress.state); }
+        else { const r = remotes.get(ev.t); if (r) r.life.level = ev.p?.lv | 0; }
+        break;
+      }
+      case 'pu': {
+        // Power Up: o meu já começou/soltou aqui; o servidor só manda se ele soltou antes (ex.: tempo máximo)
+        if (!powerUp) break;
+        const body = ev.a === myId ? player : remotes.get(ev.a)?.ch;
+        if (!body) break;
+        if (ev.s === 1) { if (body !== player) powerUp.start(body, { element: ev.e }); }
+        else if (powerUp.chargeOf(body)) powerUp.release(body, { level: +ev.lv || 0, explode: ev.s === 2 });
         break;
       }
       case 'deny': {
         // o servidor recusou um poder meu (sem essência ou recarregando)
-        if (ev.t === myId) powers?.ctx.world.onNoEssence?.();
+        if (ev.t === myId) powers?.ctx.world.onNoEssence?.(ev.r);
+        break;
+      }
+      case 'boss': {
+        // efeitos e reações do boss: esperam o atraso da interpolação (batem com a animação)
+        bossQueue.push({ at: performance.now() + INTERP_DELAY * 1000, ev });
         break;
       }
       case 'wolf': {
@@ -398,6 +463,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     ch.object.rotation.y = ch.facing;
     // arma e estado do golpe
     if (s.w && r.weapons.id !== s.w) r.weapons.set(s.w);
+    if (s.lv) r.life.level = s.lv;
     const f = r.fighter;
     f.state = s.st || 'free';
     f.moveId = s.mv;
@@ -441,12 +507,13 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       if (vis) {
         r.tag.style.left = (tmp.x * 0.5 + 0.5) * innerWidth + 'px';
         r.tag.style.top = (-tmp.y * 0.5 + 0.5) * innerHeight + 'px';
-        r.tag.innerHTML = `${r.name.replace(/[<>&]/g, '')}${r.life.alive ? '' : '<i>☠</i>'}`;
+        r.tag.innerHTML = `${r.life.level ? `<i class="lv">Nv ${r.life.level}</i> ` : ''}${r.name.replace(/[<>&]/g, '')}${r.life.alive ? '' : '<i>☠</i>'}`;
       }
     }
   }
 
   function endFrame(dt) {
+    runBossEvents();
     // posição prevista depois deste input (para comparar com o servidor)
     history.set(seq, { x: player.position.x, y: player.position.y, z: player.position.z });
     if (history.size > 240) history.delete(history.keys().next().value);
@@ -468,6 +535,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       const B = wbuf[i], A = wbuf[Math.max(0, i - 1)];
       const k = B.tm > A.tm ? THREE.MathUtils.clamp((rt - A.tm) / (B.tm - A.tm), 0, 1) : 1;
       world.werewolf.applyNet(A.w, B.w, k, dt);
+      world.bosses?.applyNet(A.bs, B.bs, k, dt);
       world.animals.applyNet(A.an, B.an, k, dt, performance.now() / 1000);
       world.npcs.applyNet(A.np, B.np, k, dt);
     }

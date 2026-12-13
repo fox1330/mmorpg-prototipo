@@ -38,6 +38,9 @@ export function createHUD({ health, camera, me }) {
     #vitals .es.deny { animation: esDeny .35s; }
     @keyframes esDeny { 0%,100% { transform: none; } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
     #vitals .es .val { font-size: 9px; }
+    #vitals .hp.deny { animation: esDeny .35s; }
+    #vitals .hint { margin: 6px 0 0 2px; font: 600 12px system-ui, sans-serif; color: #ffb4a0; text-shadow: 0 1px 3px #000; opacity: 0; transition: opacity .25s; }
+    #vitals .hint.on { opacity: 1; }
     .ebar { position: fixed; transform: translate(-50%, -100%); z-index: 5; pointer-events: none; display: none; text-align: center; font: 600 11px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 2px #000; }
     .ebar .vbar { width: 64px; height: 6px; border-radius: 4px; margin-top: 2px; }
     .ebar .fill { background: linear-gradient(180deg, #ff8a6a, #d8402a); }
@@ -56,11 +59,19 @@ export function createHUD({ health, camera, me }) {
   const bar = (cls) => `<div class="vbar ${cls}"><div class="lag"></div><div class="fill"></div><div class="val"></div></div>`;
   const vitals = document.createElement('div');
   vitals.id = 'vitals';
-  vitals.innerHTML = `<div class="nm"><span>Você</span><small></small></div>${bar('hp')}${bar('es')}`;
+  vitals.innerHTML = `<div class="nm"><span>Você</span><small></small></div>${bar('hp')}${bar('es')}<div class="hint"></div>`;
   document.body.appendChild(vitals);
   const pick = (sel) => { const el = vitals.querySelector(sel); return { el, fill: el.querySelector('.fill'), lag: el.querySelector('.lag'), val: el.querySelector('.val') }; };
   const HP = pick('.hp'), ES = pick('.es');
   const lvl = vitals.querySelector('.nm small');
+  const hint = vitals.querySelector('.hint');
+  let hintTimer = 0;
+  const HINTS = {
+    essence: 'Sem essência',
+    full: 'Poder caro demais: só com a vida cheia',
+    life: 'Vida insuficiente para pagar o poder',
+  };
+  const shakeEl = (el) => { el.classList.remove('deny'); void el.offsetWidth; el.classList.add('deny'); };
 
   const hurt = document.createElement('div'); hurt.id = 'hurt'; document.body.appendChild(hurt);
   const death = document.createElement('div'); death.id = 'deathmsg';
@@ -143,7 +154,7 @@ export function createHUD({ health, camera, me }) {
     HP.el.classList.toggle('low', hpK < 0.5 && hpK >= 0.25);
     HP.el.classList.toggle('crit', hpK < 0.25);
     lvl.textContent = health.settings.godMode ? 'invencível' : '';
-    if (denyT > 0) { denyT -= dt; if (denyT <= 0) ES.el.classList.remove('deny'); }
+    if (denyT > 0) { denyT -= dt; if (denyT <= 0) { ES.el.classList.remove('deny'); HP.el.classList.remove('deny'); } }
     // dano
     hurtT = Math.max(0, hurtT - dt * 1.6);
     hurt.style.opacity = String(on ? hurtT : 0);
@@ -184,6 +195,15 @@ export function createHUD({ health, camera, me }) {
 
   return {
     settings, update,
-    noEssence() { ES.el.classList.remove('deny'); void ES.el.offsetWidth; ES.el.classList.add('deny'); denyT = 0.4; },
+    // poder recusado. reason (cost.js): essence | full | life | cooldown
+    noEssence(reason = 'essence') {
+      if (reason === 'cooldown') return;
+      shakeEl(ES.el); denyT = 0.4;
+      if (reason === 'full' || reason === 'life') shakeEl(HP.el);
+      hint.textContent = HINTS[reason] || HINTS.essence;
+      hint.classList.add('on');
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => hint.classList.remove('on'), 1800);
+    },
   };
 }

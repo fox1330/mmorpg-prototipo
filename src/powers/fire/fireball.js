@@ -20,6 +20,7 @@ export function fireball() {
       power: 60,        // dano na vida (no centro do golpe)
       cost: 12,         // essência gasta
       cooldown: 0.8,
+      hideWeapon: true,  // guarda a arma da mão durante o poder
       speed: 40,          // m/s
       gravity: 2.5,       // queda da bola (m/s²)
       size: 0.45,         // raio do núcleo
@@ -70,7 +71,7 @@ export function fireball() {
 
       function cleanup() {
         ctx.scene.remove(core, halo);
-        core.material.dispose(); halo.material.dispose();
+        // material não é descartado: o shader fica pronto na GPU (descartar = recompilar no próximo poder = travada)
         if (lightSlot) lightSlot.t = lightSlot.dur; // libera a luz
       }
 

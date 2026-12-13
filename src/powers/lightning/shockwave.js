@@ -19,6 +19,7 @@ export function lightningShockwave() {
       power: 110,        // dano na vida (no centro do golpe)
       cost: 35,         // essência gasta
       cooldown: 5,
+      hideWeapon: false, // guarda a arma da mão durante o poder
       levitate: 2.4,     // altura que ele sobe (m)
       charge: 1.2,       // tempo acumulando energia (s)
       radius: 24,        // raio da onda (m)

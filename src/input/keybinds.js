@@ -96,6 +96,12 @@ export function createKeybinds() {
     dom.addEventListener('contextmenu', (e) => e.preventDefault()); // botão direito é ataque
   }
 
+  // aperta / solta sem teclado nem mouse (controles de toque): mesmo efeito da tecla de verdade
+  function virtual(code, isDown) {
+    if (isDown) { if (down.has(code)) return; down.add(code); if (enabled) fire(code, null, press); }
+    else { if (!down.has(code)) return; down.delete(code); if (enabled) fire(code, null, release); }
+  }
+
   // lista agrupada para o guia (na ordem em que foram declaradas)
   function list() {
     const all = [...docs, ...actions.values()].sort((a, b) => a.order - b.order);
@@ -105,7 +111,7 @@ export function createKeybinds() {
   }
 
   return {
-    define, doc, on, onUp, rebind, isDown, keysOf, list, attach,
+    define, doc, on, onUp, rebind, isDown, keysOf, list, attach, virtual,
     get canvas() { return canvas; },
     set enabled(v) { enabled = v; if (!v) down.clear(); },
     get enabled() { return enabled; },

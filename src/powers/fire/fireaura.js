@@ -18,6 +18,7 @@ export function fireAura() {
       power: 130,        // dano na vida (no centro do golpe)
       cost: 35,         // essência gasta
       cooldown: 6,
+      hideWeapon: false, // guarda a arma da mão durante o poder
       charge: 0.75,      // tempo juntando energia (s)
       diameter: 36,      // diâmetro da esfera de explosão (m)
       speed: 34,         // velocidade de expansão (m/s)

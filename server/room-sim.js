@@ -11,6 +11,7 @@ import { createWorldSim } from './world-sim.js';
 import { createPowerSim } from './power-sim.js';
 import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
 import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
+import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
 // Simulação de UMA sala no servidor (a verdade do jogo no multiplayer).
@@ -26,7 +27,7 @@ import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
 // emit(evento): eventos que vão para todos (acertos, mortes, renascer...)
 // ---------------------------------------------------------------------------
 // mesmas listas do navegador (src/main.js): o que é de cada um não vai para a sala
-const WIND_KEYS = ['strength', 'direction', 'wander', 'wanderAngle', 'wanderTime', 'gustiness', 'eventGain', 'eventMax', 'eventDecay', 'linger', 'waveRecover', 'waveBounce', 'waveDrag', 'waveSpread'];
+const WIND_KEYS = ['strength', 'direction', 'wander', 'wanderAngle', 'wanderTime', 'gustiness', 'eventGain', 'eventMax', 'eventDecay', 'linger', 'waveRecover', 'waveBounce', 'waveDrag', 'waveSpread', 'reachByStrength', 'energyLoss'];
 const PERSONAL = ['element', 'hud', 'crosshair'];
 const DESTRUCTION_KEYS = (o) => Object.keys(o).filter((k) => k !== 'destroyed' && k !== 'debris');
 
@@ -70,6 +71,10 @@ export class RoomSim {
     for (const [n, o] of Object.entries(this.world.settings)) this.sync.register(n, o, n === 'destruction' ? DESTRUCTION_KEYS(o) : undefined);
     this.sync.register('powers', this.powers.settings, Object.keys(this.powers.settings).filter((k) => !PERSONAL.includes(k)));
     for (const p of this.powers.list) this.sync.register('pw.' + p.id, p.settings);
+    this.sync.register('powerup', this.powers.powerUpSettings);
+    // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
+    this.progressSettings = { ...PROGRESS_DEFAULTS };
+    this.sync.register('progress', this.progressSettings);
     this.store = createSettingsStore();
     this.store.merge(this.sync.snapshot());
 
@@ -109,8 +114,10 @@ export class RoomSim {
     life.netId = id;
     const fighter = this.core.addFighter({ name, character: ch, life, team: 'player' });
     fighter.netId = id;
-    const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time };
+    const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time, progress: newProgress() };
     this.players.set(id, p);
+    applyEffects(p.progress, this.progressSettings, { life, fighter, character: ch });
+    for (const q of this.players.values()) this.emitProgress(q); // quem entrou recebe o de todos
     return p;
   }
 
@@ -154,6 +161,8 @@ export class RoomSim {
       case 'lock': f.target = c.id == null ? null : this.lifeById(c.id); break;
       case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir }); break;
       case 'talk': this.world.talk(p, c.i | 0, !!c.on); break;
+      case 'pu': this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
+      case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
     }
   }
 
@@ -168,6 +177,7 @@ export class RoomSim {
     this.time += dt;
     // jogadores: cada input com o mesmo passo que o navegador usou (previsão bate certinho)
     for (const p of this.players.values()) {
+      applyEffects(p.progress, this.progressSettings, { life: p.life, fighter: p.fighter, character: p.character }); // painel pode mudar os valores
       p.budget = Math.min(p.budget + dt * 1.3, 0.5); // limite de tempo: impede acelerar o jogo
       while (p.queue.length && p.queue[0].dt <= p.budget) {
         const q = p.queue.shift();
@@ -193,15 +203,20 @@ export class RoomSim {
 
   stepPlayer(p, q) {
     const ch = p.character;
-    if (q.own) {
+    if (q.own && !ch.heldBy) { // agarrado: quem manda é a mão que segura (servidor)
       // durante um poder o corpo é do navegador: aceita a posição se for plausível
       const [x, y, z, f] = q.own;
       const d = Math.hypot(x - ch.position.x, y - ch.position.y, z - ch.position.z);
       if (Number.isFinite(d) && d < 60 * Math.max(q.dt, 0.02) + 0.5) { ch.position.set(x, y, z); ch.facing = f; }
       ch.velocity.set(0, 0, 0);
+      // a ação do poder (trava o andar) anda junto com a do navegador
+      if (ch.action && !ch.action.clip) { ch.action.t += q.dt; if (ch.action.t >= ch.action.dur) ch.action = null; }
       p.fighter.update(q.dt);
       return;
     }
+    // o navegador parou de mandar a posição: o poder acabou lá. Sobrou ação de poder aqui (começou
+    // um pouco depois)? Solta, senão o servidor seguraria o jogador parado e puxaria ele de volta.
+    if (ch.action && !ch.action.clip && !ch.heldBy && p.life.alive && q.input) ch.action = null;
     ch.update(q.dt, q.input || { forward: 0, right: 0, run: false, jump: false, flyToggle: false, up: 0, down: 0 }, q.yaw);
     this.core.faceLocked(p.fighter);
     p.fighter.update(q.dt);
@@ -232,9 +247,20 @@ export class RoomSim {
   }
 
   // comandos de administração (botões do painel)
+  emitProgress(p) {
+    applyEffects(p.progress, this.progressSettings, { life: p.life, fighter: p.fighter, character: p.character });
+    this.emit({ k: 'prog', t: p.id, p: packProgress(p.progress) });
+  }
+
   admin(id, msg) {
     useRoomGlobals(this.globals);
     const p = this.players.get(id);
+    // level (painel dev): vale para quem pediu
+    const n = Math.max(1, Math.min(1e7, +msg.n || 1));
+    if (p && msg.a === 'xp') { addXp(p.progress, n, this.progressSettings); this.emitProgress(p); return; }
+    if (p && msg.a === 'lv') { addLevels(p.progress, Math.round(n), this.progressSettings); this.emitProgress(p); return; }
+    if (p && msg.a === 'lvReset') { p.progress = newProgress(); this.emitProgress(p); return; }
+    if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }
     if (msg.a === 'bringDummy' && p) {
       this.dummy.bringTo(p.character.position, p.character.facing, +msg.dist || 4);
     } else this.world.admin(String(msg.a), p);

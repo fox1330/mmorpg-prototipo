@@ -195,7 +195,7 @@ export function createFX(scene, worldScene = scene) {
     scorches.push({ m, g, t: 0, life });
     if (scorches.length > 20) { const o = scorches.shift(); kill(o); }
   }
-  function kill(o) { worldScene.remove(o.m, o.g); o.m.geometry.dispose(); o.m.material.dispose(); o.g.material.dispose(); }
+  function kill(o) { worldScene.remove(o.m, o.g); o.m.geometry.dispose(); } // material não é descartado: o shader fica pronto na GPU (descartar = recompilar no próximo poder = travada)
 
   // ---------- coisas eletrocutadas (faíscas e arcos pelo corpo) ----------
   const shocked = [];
@@ -301,7 +301,7 @@ export function createFX(scene, worldScene = scene) {
       const f = flashes[i];
       f.t += dt;
       const k = f.t / f.dur;
-      if (k >= 1) { scene.remove(f.m); f.m.material.dispose(); flashes.splice(i, 1); continue; }
+      if (k >= 1) { scene.remove(f.m); flashes.splice(i, 1); continue; }
       f.m.scale.setScalar(f.r * (0.35 + 0.65 * Math.sqrt(k)));
       f.m.material.opacity = (1 - k) * (1 - k);
     }
@@ -309,7 +309,7 @@ export function createFX(scene, worldScene = scene) {
       const s = shells[i];
       s.t += dt;
       const k = s.t / s.dur;
-      if (k >= 1) { scene.remove(s.m); s.m.material.dispose(); shells.splice(i, 1); continue; }
+      if (k >= 1) { scene.remove(s.m); shells.splice(i, 1); continue; }
       if (s.follow) s.m.position.copy(s.follow);
       // reach > 0: cresce em velocidade constante até o raio total nessa fração do tempo
       if (s.implode) {
@@ -326,7 +326,7 @@ export function createFX(scene, worldScene = scene) {
       const r = rings[i];
       r.t += dt;
       const k = r.t / r.dur;
-      if (k >= 1) { scene.remove(r.m); r.m.material.dispose(); rings.splice(i, 1); continue; }
+      if (k >= 1) { scene.remove(r.m); rings.splice(i, 1); continue; }
       r.m.scale.setScalar(r.r * (0.1 + 0.9 * (1 - (1 - k) * (1 - k))));
       r.m.material.opacity = 1 - k;
     }

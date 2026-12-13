@@ -42,7 +42,11 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // fração do golpe (0..1)
     get u() { return this.move ? this.moveT / this.move.dur : 0; },
 
-    canAct() { return life.alive && !character.flying && S.enabled; },
+    // voando: só golpeia se airAttack (esquiva continua só no chão)
+    // socos (punhos) ficam mais fortes com o atributo Força (punchMul, progress.js)
+    strikeMul() { return weapons.id === 'fists' ? (this.punchMul || 1) : 1; },
+
+    canAct() { return life.alive && S.enabled && !character.heldBy && (!character.flying || S.airAttack); },
 
     light() { this.command('light'); },
     heavy() { this.command('heavy'); },
@@ -141,7 +145,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
 
     // esquiva na direção (mundo); sem direção = para trás
     dodge(dx = 0, dz = 0) {
-      if (!this.canAct() || this.dodgeCd > 0) return false;
+      if (!this.canAct() || character.flying || this.dodgeCd > 0) return false;
       // pode cancelar o fim de um golpe (depois do acerto) com esquiva
       if (this.state === 'attack') {
         const lastHit = Math.max(...this.move.hits.map((h) => h.at[1]));
@@ -192,7 +196,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         if (mine === theirs) { this.clash(att); att.clash(this); return 'clash'; }
         if (mine === 'heavy') { att.stagger(this, 0.45); world.events?.emit('clashWin', this, att); return 'clash'; }
       }
-      const dmg = hit.dmg * S.damage * att.dmgMul;
+      const dmg = hit.dmg * S.damage * att.dmgMul * att.strikeMul();
       const kx = dirX * hit.knock * S.knock, kz = dirZ * hit.knock * S.knock;
       const r = world.health.damage(life, dmg, { dk: 1, knock: { x: kx, y: hit.up || 0, z: kz } });
       this.combatT = 0;
@@ -336,7 +340,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         let res;
         if (t.fighter) res = t.fighter.receiveHit(this, h, nx, nz);
         else {
-          world.health.damage(e, h.dmg * S.damage * this.dmgMul, { dk: 1 });
+          world.health.damage(e, h.dmg * S.damage * this.dmgMul * this.strikeMul(), { dk: 1 });
           e.knock?.(nx * h.knock * S.knock, (h.up || 0) + (h.heavy ? 2 : 0.5), nz * h.knock * S.knock);
           res = 'hit';
         }

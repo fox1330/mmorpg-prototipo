@@ -76,6 +76,7 @@ export function createHealth() {
     const { dk = 1, status = null, knock = null, element = null } = opts;
     if (!settings.enabled || !e.alive || amount <= 0) return { killed: false };
     if (e.kind === 'player' && settings.godMode) amount = 0;
+    if (e.resist > 0) amount *= 1 - Math.min(0.95, e.resist); // atributo Resistência (progress.js)
     // imortal (boneco de treino): mostra o dano inteiro, mas a vida não passa de 1
     if (e.immortal && e.immortal() && e.hp - amount < 1) {
       e.lastHit = clock;
@@ -106,7 +107,7 @@ export function createHealth() {
     e.deadT = 0;
     e.dots.length = 0;
     e.onDeath(mode);
-    if (deathfx) {
+    if (deathfx && !e.noDeathFx) { // noDeathFx: o próprio ser cuida da morte (bosses)
       if (mode === 'dust') deathfx.dust(e, element);
       else if (mode === 'burn') deathfx.burn(e, element);
       else deathfx.fall(e, knock);
@@ -134,6 +135,13 @@ export function createHealth() {
     else e.dots.push({ type, dps, left: duration });
   }
 
+  // Desgaste (poder pago com vida): tira vida sem matar e sem empurrão; mostra como dano
+  function drain(e, amount) {
+    if (!e.alive || !(amount > 0)) return;
+    e.hp = Math.max(1, e.hp - amount);
+    e.lastHit = clock;
+    for (const f of listeners.damage) f(e, amount);
+  }
   function heal(e, amount) { if (e.alive) e.hp = Math.min(e.maxHp, e.hp + amount); }
 
   function update(dt) {
@@ -168,7 +176,7 @@ export function createHealth() {
         dead++;
         e.deadT += dt;
         const wait = e.kind === 'player' ? settings.playerRespawn : settings.respawnTime;
-        if ((settings.respawn || e.kind === 'player') && e.deadT >= wait) revive(e);
+        if (!e.noRespawn && (settings.respawn || e.kind === 'player') && e.deadT >= wait) revive(e);
       }
     }
     settings.alive = alive;
@@ -185,8 +193,9 @@ export function createHealth() {
         : e.kind === 'werewolf' ? settings.werewolfHp : settings.playerHp;
       const m = Math.max(1, base * (e.hpScale || 1));
       if (Math.abs(m - e.maxHp) > 0.01) { const k = e.hp / e.maxHp; e.maxHp = m; e.hp = e.alive ? m * k : 0; }
-      if (e.kind === 'player' && e.maxEssence !== settings.playerEssence) {
-        e.maxEssence = Math.max(1, settings.playerEssence);
+      const maxEs = Math.max(1, settings.playerEssence + (e.essenceBonus || 0)); // + atributo Essência
+      if (e.kind === 'player' && e.maxEssence !== maxEs) {
+        e.maxEssence = maxEs;
         e.essence = Math.min(e.essence, e.maxEssence);
       }
     }
@@ -199,7 +208,7 @@ export function createHealth() {
   }
 
   return {
-    settings, entities, register, unregister, damage, kill, revive, addDot, heal, update, applyMax, baseHp,
+    settings, entities, register, unregister, damage, drain, kill, revive, addDot, heal, update, applyMax, baseHp,
     on(ev, f) { listeners[ev].push(f); },
     setDeathFX(d) { deathfx = d; },
     get deathfx() { return deathfx; },

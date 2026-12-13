@@ -36,6 +36,7 @@ export function combatSettings() {
     iframes: 0.6,
     dodgeCooldown: 0.15,
     dodgeCancelAll: false,
+    airAttack: true,     // golpear voando
     // choque (troca de socos)
     clash: true,
     clashStun: 0.35,

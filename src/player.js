@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainHeight, WORLD_HALF } from './terrain.js';
 import { resolve } from './collision.js';
+import { followHolder } from './combat/grab.js';
 
 const WALK_SPEED = 4.5;
 const RUN_SPEED = 8.5;
@@ -122,6 +123,13 @@ export class Player {
 
   // input: { forward, right, run, jump } ; camYaw: yaw da câmera
   update(dt, input, camYaw) {
+    // agarrado (combat/grab.js): vai junto com a mão de quem segura, sem física nem controle
+    if (this.heldBy) {
+      followHolder(this, dt);
+      if (this.selfCollider) { this.selfCollider.x = 1e6; }
+      this.applyAction(dt);
+      return;
+    }
     if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: false };
     if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.z = this.position.z; }
     this._update(dt, input, camYaw);
@@ -142,7 +150,8 @@ export class Player {
     const len = Math.hypot(mx, mz);
     if (len > 1e-4) { mx /= len; mz /= len; }
 
-    const speed = (input.run ? RUN_SPEED : WALK_SPEED) * this.speedScale;
+    // atributo Velocidade (progress.js) só muda a corrida
+    const speed = (input.run ? RUN_SPEED * (this.runMul || 1) : WALK_SPEED) * this.speedScale;
     let tx = len > 1e-4 ? mx * speed : 0;
     let tz = len > 1e-4 ? mz * speed : 0;
     // ação que move o corpo (avanço de golpe, esquiva, recuo ao apanhar)
@@ -222,7 +231,10 @@ export class Player {
     if (len > 1e-4) { mx /= len; mz /= len; }
     const sp = input.run ? f.fastSpeed : f.speed;
     const target = new THREE.Vector3(len > 1e-4 ? mx * sp : 0, (input.up - input.down) * f.vertical * (input.run ? 1.8 : 1), len > 1e-4 ? mz * sp : 0);
-    this.velocity.lerp(target, 1 - Math.exp(-4 * dt));
+    // golpe no ar: o avanço do golpe (drive) também vale voando
+    const drv = this.action && this.action.drive ? this.action.drive(this.action.t) : null;
+    if (drv) { target.x = drv.x; target.z = drv.z; }
+    this.velocity.lerp(target, 1 - Math.exp(-(drv ? Math.min(drv.accel || 40, 20) : 4) * dt));
     if (len > 1e-4) {
       let diff = Math.atan2(mx, mz) - this.facing;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));

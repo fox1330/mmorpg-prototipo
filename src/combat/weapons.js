@@ -97,8 +97,9 @@ const SWORD = {
   },
   // pontos da lâmina para o rastro (no espaço da arma)
   edge: { base: new THREE.Vector3(0, 0, 0.2), tip: new THREE.Vector3(0, 0, 1.3) },
-  // nas costas quando guardada
-  back: { pos: [0.1, 0.55, -0.3], rot: [-0.35, 0, 0.5] },
+  // nas costas quando guardada: cabo acima do ombro direito, lâmina descendo em diagonal
+  // (rot na ordem ZXY: primeiro aponta a lâmina para baixo, depois inclina)
+  back: { pos: [0.2, 0.86, -0.31], rot: [Math.PI / 2, 0, 0.34], order: 'ZXY' },
 };
 
 export const WEAPONS = { fists: FISTS, sword: SWORD };
@@ -114,6 +115,7 @@ export function createWeaponHolder(model, { start = 'fists', owned = ['fists', '
   if (!model.back) { model.back = new THREE.Group(); model.torso.add(model.back); }
   const meshes = {};
   let current = start;
+  let stowed = false; // arma da mão guardada nas costas por um tempo (ex.: usando um poder)
   const holder = {
     owned: [...owned],
     get id() { return current; },
@@ -125,11 +127,20 @@ export function createWeaponHolder(model, { start = 'fists', owned = ['fists', '
     set(id) {
       if (!WEAPONS[id]) return;
       current = id;
-      for (const [wid, m] of Object.entries(meshes)) place(wid, m, wid === current);
+      for (const [wid, m] of Object.entries(meshes)) place(wid, m, wid === current && !stowed);
       if (id !== 'fists' && !meshes[id] && WEAPONS[id].build) {
         meshes[id] = WEAPONS[id].build();
-        place(id, meshes[id], true);
+        place(id, meshes[id], !stowed);
       }
+    },
+    // guarda a arma da mão nas costas (on) ou volta para a mão (off) sem trocar de arma
+    get stowed() { return stowed; },
+    stow(on) {
+      on = !!on;
+      if (on === stowed) return;
+      stowed = on;
+      const m = meshes[current];
+      if (m) place(current, m, !stowed);
     },
     // ponto da lâmina no mundo (base ou ponta), para rastro e efeitos
     edgeWorld(which, out) {
@@ -141,16 +152,17 @@ export function createWeaponHolder(model, { start = 'fists', owned = ['fists', '
   };
   function place(id, m, inHand) {
     const def = WEAPONS[id];
-    if (inHand) { model.handR.add(m); m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); }
+    if (inHand) { model.handR.add(m); m.position.set(0, 0, 0); m.rotation.set(0, 0, 0, 'XYZ'); }
     else {
       model.back.add(m);
       const b = def.back || { pos: [0, 0.5, -0.3], rot: [0, 0, 0] };
-      m.position.set(...b.pos); m.rotation.set(...b.rot);
+      m.position.set(...b.pos); m.rotation.set(...b.rot, b.order || 'XYZ');
     }
   }
   // a espada começa guardada nas costas
   for (const id of owned) if (id !== 'fists' && WEAPONS[id]?.build) { meshes[id] = WEAPONS[id].build(); place(id, meshes[id], false); }
   holder.set(start);
+  model.weaponHolder = holder; // outros sistemas (poderes) acham o porta-armas pelo modelo
   return holder;
 }
 

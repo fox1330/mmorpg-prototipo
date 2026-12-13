@@ -18,6 +18,7 @@ export function firePalm() {
       power: 75,        // dano na vida (no centro do golpe)
       cost: 22,         // essência gasta
       cooldown: 3,
+      hideWeapon: true,  // guarda a arma da mão durante o poder
       range: 34,         // alcance (m)
       angle: 70,         // abertura do cone (graus)
       speed: 36,         // velocidade da onda (m/s)

@@ -142,7 +142,7 @@ export function createBolts(scene) {
   }
 
   function kill(b) {
-    for (const m of [b.core, b.glow]) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    for (const m of [b.core, b.glow]) { scene.remove(m); m.geometry.dispose(); } // material não é descartado: o shader fica pronto na GPU (descartar = recompilar no próximo poder = travada)
     b.done = true;
   }
 

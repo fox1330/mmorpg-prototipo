@@ -5,6 +5,7 @@ import { terrainHeight } from './terrain.js';
 export class Keyboard {
   constructor() {
     this.down = new Set();
+    this.virtual = null; // joystick de toque (input/touch.js): { forward, right, run }
     this.jumpPressed = false;
     this.flyPressed = false;
     addEventListener('keydown', (e) => {
@@ -30,6 +31,12 @@ export class Keyboard {
       up: this.has('Space') ? 1 : 0,
       down: this.has('KeyC', 'ControlLeft', 'ControlRight') ? 1 : 0,
     };
+    const v = this.virtual;
+    if (v && (v.forward || v.right)) {
+      input.forward = Math.max(-1, Math.min(1, input.forward + v.forward));
+      input.right = Math.max(-1, Math.min(1, input.right + v.right));
+      input.run = input.run || v.run;
+    }
     this.jumpPressed = false;
     this.flyPressed = false;
     return input;
@@ -57,6 +64,7 @@ export class ThirdPersonCamera {
 
     const sens = 0.0025;
     dom.addEventListener('click', () => {
+      if (document.body.classList.contains('touch')) return; // celular: sem trava de mouse
       if (document.pointerLockElement !== dom) {
         // Em alguns ambientes (iframes) a trava falha; o arrastar com o mouse continua funcionando
         try { dom.requestPointerLock?.()?.catch?.(() => {}); } catch {}
@@ -66,18 +74,23 @@ export class ThirdPersonCamera {
     addEventListener('mouseup', () => { this.dragging = false; });
     addEventListener('mousemove', (e) => {
       if (document.pointerLockElement === dom || this.dragging) {
-        // travado no alvo: o mouse só ajusta um pouco (a câmera segue o alvo)
-        const k = this.lock ? this.lockSettings.mouse : 1;
-        this.yaw -= e.movementX * sens * k;
-        this.pitch += e.movementY * sens * k;
-        this.pitch = THREE.MathUtils.clamp(this.pitch, -0.35, 1.35);
+        this.rotate(e.movementX, e.movementY);
       }
     });
+    this._sens = sens;
     dom.addEventListener('wheel', (e) => {
-      this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + Math.sign(e.deltaY) * 0.8, 2.5, 16);
+      this.zoom(Math.sign(e.deltaY) * 0.8);
       e.preventDefault();
     }, { passive: false });
   }
+
+  // girar (pixels de mouse / dedo). Travado no alvo: só ajusta um pouco (a câmera segue o alvo)
+  rotate(dx, dy) {
+    const k = (this.lock ? this.lockSettings.mouse : 1) * this._sens;
+    this.yaw -= dx * k;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * k, -0.35, 1.35);
+  }
+  zoom(d) { this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + d, 2.5, 16); }
 
   update(dt, playerPos) {
     const desired = new THREE.Vector3(playerPos.x, playerPos.y + 1.55, playerPos.z);
@@ -90,7 +103,8 @@ export class ThirdPersonCamera {
     this.target.y += (desired.y - this.target.y) * kv;
 
     const L = this.lockSettings;
-    let wantDist = this.targetDistance;
+    // extraDistance: afasta a câmera (ex.: luta contra boss gigante)
+    let wantDist = this.targetDistance + (this.extraDistance || 0);
     if (this.lock) {
       // gira para ficar atrás do jogador, de frente para o alvo
       const dx = this.lock.pos.x - playerPos.x, dz = this.lock.pos.z - playerPos.z;
@@ -100,7 +114,7 @@ export class ThirdPersonCamera {
         this.yaw += diff * (1 - Math.exp(-L.turn * dt));
       }
       this.pitch += (L.pitch - this.pitch) * (1 - Math.exp(-3 * dt));
-      wantDist = Math.max(this.targetDistance, L.distance);
+      wantDist = Math.max(wantDist, L.distance + (this.extraDistance || 0));
     }
     this.distance += (wantDist - this.distance) * (1 - Math.exp(-10 * dt));
     this._shoulder += ((this.lock ? L.shoulder : 0) - this._shoulder) * (1 - Math.exp(-6 * dt));

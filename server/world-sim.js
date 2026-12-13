@@ -5,6 +5,7 @@ import { createWindstorm } from '../src/windstorm.js';
 import { createAnimals } from '../src/animals.js';
 import { createNPCs } from '../src/npcs.js';
 import { createDestruction } from '../src/destruction.js';
+import { createBossSystem } from '../src/bosses/index.js';
 
 // ---------------------------------------------------------------------------
 // Mundo vivo de uma sala no servidor: lobisomem, ventania, animais, aldeões e casas.
@@ -33,6 +34,9 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
   const npcs = createNPCs({ scene: fakeScene, village, colliders });
   const destruction = createDestruction(fakeScene, village.houses, { debris: false });
   let time = 0;
+  // bosses: o servidor simula (IA, dano, agarrar); os navegadores desenham pelo estado e pelos eventos
+  const bosses = createBossSystem({ scene: fakeScene, colliders, health, headless: true, emit,
+    targets: () => players().map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })) });
 
   // ---------- jogadores ----------
   const alivePlayers = () => players().filter((p) => p.life.alive);
@@ -71,6 +75,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
 
   function lifeById(id) {
     if (id === 'w') return wolfLife;
+    if (id[0] === 'B') return bosses.lifeById(id);
     const i = +String(id).slice(1);
     if (id[0] === 'n') return npcs.list[i]?.life || null;
     if (id[0] === 'a') return animals.animals[i]?.life || null;
@@ -103,6 +108,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
       windstorm.update(dt, at, t === 'lobisomem' ? 0.75 + 0.25 * (werewolf.state.moving || 0) : 1);
     }
     destruction.update(dt);
+    bosses.update(dt);
     animals.update(dt, { werewolfPos: werewolfPos(), windStrength: wind.current, time });
     const all = players();
     npcs.update(dt, {
@@ -123,7 +129,7 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
     for (const n of npcs.list) add(n.life);
     for (const a of animals.animals) add(a.life);
     return {
-      w: werewolf.netState(), an: animals.netState(), np: npcs.netState(), hs: destruction.netState(), ch: hp,
+      w: werewolf.netState(), bs: bosses.netState(), an: animals.netState(), np: npcs.netState(), hs: destruction.netState(), ch: hp,
       ws: { w: +wind._t.toFixed(3), o: +wind._wOff.toFixed(3), b: +wind.boost.toFixed(3) },
     };
   }
@@ -134,6 +140,18 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
       case 'rebuild': destruction.rebuild(); break;
       case 'respawnNpcs': npcs.respawn(); break;
       case 'bringWolf': if (p) werewolf.bringNear(p.character.position, p.character.facing); break;
+      case 'bossClear': bosses.clear(); break;
+      default: {
+        // 'bossSpawn:tipo' (na frente de quem pediu) · 'bossHurt:fração' (teste)
+        const [cmd, arg] = String(a).split(':');
+        if (cmd === 'bossSpawn' && p && bosses.types[arg]) {
+          const f = p.character.facing, d = 45, at = p.character.position;
+          bosses.spawn(arg, { x: at.x + Math.sin(f) * d, z: at.z + Math.cos(f) * d }, f + Math.PI);
+        } else if (cmd === 'bossHurt') {
+          const k = Math.min(1, Math.max(0, +arg || 0));
+          for (const b of bosses.list) if (b.life.alive) health.damage(b.life, b.life.maxHp * k);
+        }
+      }
     }
   }
   // aldeão conversando com alguém fica parado (a conversa é no navegador)
@@ -146,11 +164,12 @@ export function createWorldSim({ colliders, village, health, emit, players }) {
   }
 
   return {
-    werewolf, windstorm, animals, npcs, destruction, wolfLife, lifeById, update, snapshot, admin, talk,
+    werewolf, windstorm, animals, npcs, destruction, wolfLife, bosses, lifeById, update, snapshot, admin, talk,
     // configurações deste mundo (o host/admin muda pelo painel)
     settings: {
       werewolf: werewolf.settings, windstorm: windstorm.settings, animals: animals.settings,
-      npcs: npcs.settings, destruction: destruction.settings,
+      npcs: npcs.settings, destruction: destruction.settings, bosses: bosses.settings,
+      ...Object.fromEntries(Object.entries(bosses.types).map(([id, T]) => ['boss_' + id, { s: T.settings, a: T.attacks }])),
     },
   };
 }

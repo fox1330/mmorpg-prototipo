@@ -26,6 +26,11 @@ export const wind = {
   // e ela enfraquece ao se espalhar; some sozinha quando perde a velocidade.
   waveDrag: 0.9,     // arrasto do ar (1/s): maior = para antes. Alcance ≈ velocidade / arrasto
   waveSpread: 0.7,   // perda por espalhar (0 = não perde, 1 = cai com 1/distância)
+  // Alcance pela força: vento mais forte vai mais longe. A onda perde energyLoss de força a cada
+  // metro; o alcance é raio do núcleo + força / energyLoss (força 6 e perda 0.15 = núcleo + 40 m).
+  // Desligado: o alcance vem da velocidade e do arrasto (waveDrag), como antes.
+  reachByStrength: true,
+  energyLoss: 0.15,  // força perdida por metro
   // valores atuais (só leitura): use estes nos sistemas
   current: 1.0,
   currentDir: 20,
@@ -65,8 +70,12 @@ export const wind = {
     const sustain = strength < 0;
     // radius (não-sucção) = tamanho da explosão: dentro dele a força é cheia
     // drag: arrasto próprio da onda (ex.: explosão calcula para chegar até onde a onda de choque vai)
-    drag = Math.max(0.01, drag ?? this.waveDrag);
     const core = Math.max(1, radius);
+    if (this.reachByStrength && !sustain) {
+      // a força decide até onde vai: a frente freia até parar no alcance (r = vel./arrasto)
+      const reach = core + Math.abs(strength) / Math.max(0.001, this.energyLoss);
+      drag = Math.max(0.01, Math.max(1, speed) / reach);
+    } else drag = Math.max(0.01, drag ?? this.waveDrag);
     const life = sustain ? duration + linger : Math.log(1 / 0.03) / drag + hold + 3 * recover + 0.5;
     const b = { x, z, radius, strength, speed, duration, linger, width, age: 0, sustain, life, drag, core, spread: this.waveSpread, recover, hold,
       h: sustain ? 0 : Math.max(0, height || 0),
@@ -80,6 +89,7 @@ export const wind = {
   // frente da onda freada pelo ar: v(t) = v0·e^(-k·t)  →  r(t) = v0/k·(1 - e^(-k·t))
   _front(b) { return b.sustain ? Math.min(b.age * b.speed, b.radius) : b.speed / b.drag * (1 - Math.exp(-b.drag * b.age)); },
   // força que a onda tem quando chega na distância d: perde por espalhar e por frear
+  // (por frear: cai em linha reta até 0 no alcance = energia perdida por metro)
   _amp(b, d) {
     const vr = 1 - d * b.drag / Math.max(1, b.speed); // velocidade que sobrou (0..1)
     if (vr <= 0) return 0;

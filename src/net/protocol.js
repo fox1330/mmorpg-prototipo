@@ -55,6 +55,7 @@ export function packCharacter(id, kind, name, ch, fighter, life) {
     g: ch.grounded ? 1 : 0, fl: ch.flying ? 1 : 0,
     hp: r2(life.hp), mh: r2(life.maxHp), al: life.alive ? 1 : 0, dm: life.deathMode || null,
     ...(life.maxEssence ? { es: r2(life.essence), em: r2(life.maxEssence) } : {}), // essência (poderes)
+    ...(life.level ? { lv: life.level } : {}), // level (progress.js)
     w: fighter ? fighter.weapons.id : null,
     st: fighter ? fighter.state : null, mv: fighter?.moveId || null, mt: fighter ? r3(fighter.moveT) : 0,
     tg: fighter?.target?.netId ?? null,

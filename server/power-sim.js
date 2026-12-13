@@ -3,6 +3,8 @@ import { fakeScene } from './headless.js';
 import { createPowerSystem } from '../src/powers/index.js';
 import { createNullFX } from '../src/powers/fx-null.js';
 import { registerAllPowers } from '../src/powers/all.js';
+import { castCost, payCost } from '../src/powers/cost.js';
+import { createPowerUp } from '../src/powers/powerup.js';
 
 // ---------------------------------------------------------------------------
 // Poderes calculados no servidor. O MESMO código dos poderes roda aqui, sem efeitos
@@ -23,21 +25,33 @@ export function createPowerSim({ health, destruction, colliders, emit }) {
     world: { headless: true, health, destruction, colliders, playerLife: null, targets: () => [] },
   });
   registerAllPowers(powers);
+
+  // Power Up: o servidor conta o tempo, dá o buff (poderes e golpes mais fortes) e avisa a sala
+  const pu = createPowerUp({ powers });
+  powers.attachPowerUp(pu);
+  const owner = new Map(); // corpo → jogador
+  pu.hooks.onStart = (body, el) => { const p = owner.get(body); if (p) emit({ k: 'pu', a: p.id, s: 1, e: el }); };
+  pu.hooks.onRelease = (body, lv, ex) => { const p = owner.get(body); if (p) emit({ k: 'pu', a: p.id, s: ex ? 2 : 0, lv: +lv.toFixed(3) }); };
+  pu.hooks.onBuff = (body, b) => { const p = owner.get(body); if (p) p.fighter.dmgMul = b ? b.dmg : 1; };
+  function powerUp(p, on, element = 'fire') {
+    owner.set(p.character, p);
+    if (on) { if (p.life.alive) pu.start(p.character, { element }); }
+    else if (pu.chargeOf(p.character)) pu.release(p.character);
+  }
+
   const last = new Map(); // jogador → { poder: hora do último uso }
   let time = 0;
 
   function cast(p, c) {
     const def = powers.list.find((x) => x.id === c.id);
-    if (!def || !powers.settings.enabled || !p.life.alive) return false;
+    if (!def || !powers.settings.enabled || !p.life.alive || p.character.heldBy) return false; // agarrado não lança
     // tempo de recarga (com folga para o atraso da rede)
     const mine = last.get(p.id) || {};
     if (!powers.settings.noCooldown && time - (mine[def.id] ?? -1e9) < (def.settings.cooldown || 0) - 0.25) return deny(p, def);
-    // essência: o servidor cobra (o navegador só prevê)
-    const cost = def.settings.cost || 0;
-    if (!powers.settings.freeCast && cost > 0) {
-      if (p.life.essence < cost - 0.5) return deny(p, def);
-      p.life.essence = Math.max(0, p.life.essence - cost);
-    }
+    // essência (faltando: vida). O servidor cobra; o navegador só prevê (folga de 0,5)
+    const pay = castCost(p.life, def.settings.cost || 0, powers.settings, { tol: 0.5 });
+    if (!pay.ok) return deny(p, def, pay.reason);
+    payCost(p.life, pay, health.drain);
     mine[def.id] = time;
     last.set(p.id, mine);
     const from = p.character.position;
@@ -47,22 +61,30 @@ export function createPowerSim({ health, destruction, colliders, emit }) {
     dir.normalize();
     const aim = v(c.aim, from.clone().addScaledVector(dir, 30));
     if (aim.distanceTo(from) > MAX_AIM) aim.copy(from).addScaledVector(aim.sub(from).normalize(), MAX_AIM);
-    powers.castRemote(def.id, { caster: p.character, casterLife: p.life, aim: aim.toArray(), dir: dir.toArray() });
-    emit({ k: 'cast', a: p.id, id: def.id, aim: aim.toArray().map((x) => +x.toFixed(2)), dir: dir.toArray().map((x) => +x.toFixed(3)) });
+    const buff = powers.scaleOf(p.character); // Power Up × Técnica
+    powers.castRemote(def.id, { caster: p.character, casterLife: p.life, aim: aim.toArray(), dir: dir.toArray(), scale: buff });
+    emit({ k: 'cast', a: p.id, id: def.id, aim: aim.toArray().map((x) => +x.toFixed(2)), dir: dir.toArray().map((x) => +x.toFixed(3)),
+      ...(buff ? { b: [+buff.dmg.toFixed(3), +buff.size.toFixed(3)] } : {}) });
     return true;
   }
 
   // recusado: evento para a sala (só o navegador de quem tentou reage: mostra o aviso)
-  function deny(p, def) {
-    emit({ k: 'deny', t: p.id, id: def.id });
+  function deny(p, def, reason = 'cooldown') {
+    emit({ k: 'deny', t: p.id, id: def.id, r: reason });
     return false;
   }
 
   function update(dt) {
     time += dt;
+    // morreu carregando / com buff: perde
+    for (const [body, p] of owner) if (!p.life.alive) pu.clear(body);
     powers.update(dt);
+    pu.update(dt);
   }
-  function forget(id) { last.delete(id); }
+  function forget(id) {
+    last.delete(id);
+    for (const [body, p] of owner) if (p.id === id) { pu.clear(body); owner.delete(body); }
+  }
 
-  return { powers, cast, update, forget, settings: powers.settings, list: powers.list };
+  return { powers, cast, powerUp, update, forget, settings: powers.settings, list: powers.list, powerUpSettings: pu.settings };
 }

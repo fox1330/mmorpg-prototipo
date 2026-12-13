@@ -27,6 +27,7 @@ export function lightningSpear() {
       power: 90,        // dano na vida (no centro do golpe)
       cost: 20,         // essência gasta
       cooldown: 1.2,
+      hideWeapon: true,  // guarda a arma da mão durante o poder
       speed: 85,         // m/s
       length: 2.4,       // comprimento da lança (m)
       radius: 6,         // raio da explosão
@@ -116,8 +117,7 @@ export function lightningSpear() {
 
       function cleanup() {
         ctx.scene.remove(group, core, halo);
-        group.traverse((o) => o.material?.dispose());
-        core.material.dispose(); halo.material.dispose();
+        // material não é descartado: o shader fica pronto na GPU (descartar = recompilar no próximo poder = travada)
         if (lightSlot) lightSlot.t = lightSlot.dur;
       }
 

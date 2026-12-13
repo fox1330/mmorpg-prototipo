@@ -3,6 +3,8 @@ import { terrainHeight } from '../terrain.js';
 import { wind } from '../wind.js';
 import { createFX } from './fx.js';
 import { createExplosions } from './explosion.js';
+import { castCost, payCost, COST_DEFAULTS } from './cost.js';
+import { scaleSettings, combineScales } from './scale.js';
 
 // ---------------------------------------------------------------------------
 // Sistema de poderes modular.
@@ -40,6 +42,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     element: 'fire',  // elemento ativo (tecla Q troca)
     lifeDamage: 1,    // multiplicador global do dano na vida
     freeCast: false,  // poderes não gastam essência
+    ...COST_DEFAULTS, // sem essência: gasta vida (cost.js)
   };
   const ELEMENTS = { fire: { name: 'Fogo', icon: '🔥' }, lightning: { name: 'Relâmpago', icon: '⚡' } };
   const elementOrder = [];
@@ -187,6 +190,25 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
 
   const ctx = { fx, explode: explosions.explode, hit, blast, aim, shake, scorch, groundFires, groundReach, player, camera, scene, world };
 
+  // ---------- arma guardada durante o poder ----------
+  // Poder com settings.hideWeapon: a arma da mão vai para as costas enquanto a pose do poder
+  // durar (o corpo fica com a mão livre) e volta sozinha no fim. Vale para qualquer poder novo.
+  const stowedBy = []; // { holder, body, action }
+  function stowFor(p, body, s) {
+    const holder = body?.model?.weaponHolder;
+    if (!s.hideWeapon || !holder || !body.action || stowedBy.some((x) => x.body === body && x.action === body.action)) return;
+    holder.stow(true);
+    stowedBy.push({ holder, body, action: body.action });
+  }
+  function updateStowed() {
+    for (let i = stowedBy.length - 1; i >= 0; i--) {
+      const x = stowedBy[i];
+      if (x.body.action === x.action) continue; // a pose do poder ainda está rodando
+      stowedBy.splice(i, 1);
+      if (!stowedBy.some((y) => y.holder === x.holder)) x.holder.stow(false);
+    }
+  }
+
   // ---------- registro e uso ----------
   function register(def) {
     const p = { element: 'fire', slot: registry.length + 1, ...def, cooldownLeft: 0, uses: 0 };
@@ -212,15 +234,16 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     if (player.action) return false; // ainda terminando outra ação
     const me = world.playerLife;
     if (me && !me.alive) return false;
-    const cost = p.settings.cost || 0;
-    if (me && !settings.freeCast && cost > 0) {
-      if (me.essence < cost) { hud.deny(p); world.onNoEssence?.(); return false; }
-      me.essence -= cost;
-    }
+    // essência; faltando, desgasta a vida (cost.js)
+    const c = castCost(me, p.settings.cost || 0, settings);
+    if (!c.ok) { hud.deny(p); world.onNoEssence?.(c.reason); return false; }
+    if (me) payCost(me, c, world.health?.drain);
     // multiplayer: avisa antes de lançar (mira e direção da câmera no momento)
     if (world.onCast) world.onCast(p, { aim: aim(), dir: camera.getWorldDirection(new THREE.Vector3()), from: player.position.clone() });
-    const inst = p.cast(ctx, p.settings);
+    // Power Up, Técnica...: o poder sai maior e mais forte
+    const inst = p.cast(ctx, scaleSettings(p.settings, scaleOf(player)));
     if (inst) active.push(inst);
+    stowFor(p, player, p.settings);
     p.cooldownLeft = p.settings.cooldown;
     p.uses++;
     hud.flash(p);
@@ -231,14 +254,17 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   //   servidor: calcula o golpe de verdade (casterLife não se acerta)
   //   navegador: desenha o poder dos outros jogadores (o dano vem do servidor)
   // wrap(fn) roda cada passo do poder.
-  function castRemote(id, { caster, casterLife = null, aim: aimPt, dir, wrap = (fn) => fn() }) {
+  // scale: { dmg, size } do Power Up de quem lançou (ou null)
+  function castRemote(id, { caster, casterLife = null, aim: aimPt, dir, scale = null, wrap = (fn) => fn() }) {
     const p = registry.find((x) => x.id === id);
     if (!p || !caster) return false;
     const d = new THREE.Vector3().fromArray(dir || [0, 0, 1]).normalize();
     const a = new THREE.Vector3().fromArray(aimPt || [0, 0, 0]);
     const fakeCam = { position: caster.position.clone().addScaledVector(d, -4).setY(caster.position.y + 2), getWorldDirection: (v) => v.copy(d) };
     const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife }) };
-    const inst = wrap(() => p.cast(ctxR, p.settings));
+    const s = scaleSettings(p.settings, scale);
+    const inst = wrap(() => p.cast(ctxR, s));
+    stowFor(p, caster, p.settings);
     if (inst) active.push({ update: (dt) => wrap(() => inst.update(dt)) });
     return p;
   }
@@ -259,6 +285,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       if (!active[i].update(dt)) active.splice(i, 1);
     }
     explosions.update(dt);
+    updateStowed();
     if (!world.headless) { fx.update(dt, camera, renderer); hud.update(); }
   }
 
@@ -323,5 +350,32 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     };
   })();
 
-  return { settings, fx, explosions, ctx, register, use, castRemote, update, cycleElement, elements: elementOrder, list: registry, active };
+  // Aquecimento dos efeitos: os poderes criam materiais na hora do uso, e a GPU compila o shader
+  // na primeira vez que ele aparece (no meio da luta = travada). Aqui cada poder é lançado uma vez
+  // bem longe do mundo e roda alguns passos; onStep compila o que existe em cada passo.
+  function warmup({ steps = 40, dt = 1 / 30, onStep = null } = {}) {
+    if (world.headless || !registry.length) return;
+    // boneco falso longe do mundo (o poder não toca no jogador de verdade)
+    const far = new THREE.Vector3(3000, 0, 3000);
+    far.y = terrainHeight(far.x, far.z);
+    const dummy = {
+      position: far, velocity: new THREE.Vector3(), facing: 0, action: null, selfCollider: null,
+      playAction(a) { this.action = { t: 0, ...a }; },
+      handPos(side = "R", out = new THREE.Vector3()) { return out.copy(this.position).add({ x: side === "R" ? 0.4 : -0.4, y: 1.3, z: 0.3 }); },
+    };
+    for (const p of registry) {
+      try { castRemote(p.id, { caster: dummy, aim: [far.x + 14, far.y, far.z], dir: [1, 0, 0] }); }
+      catch (e) { console.warn("[poderes] aquecimento:", p.id, e); }
+    }
+    for (let i = 0; i < steps; i++) { update(dt); onStep?.(i); }
+  }
+
+  // Quanto o poder de um corpo aumenta: Power Up (attachPowerUp) × body.powerScale (atributo
+  // Técnica, progress.js) × outros que entrarem com addScale(fn(corpo) → { dmg, size } | null)
+  const scalers = [(body) => body?.powerScale || null];
+  function addScale(fn) { scalers.push(fn); }
+  function scaleOf(body) { return combineScales(scalers.map((f) => f(body))); }
+  function attachPowerUp(pu) { addScale((body) => pu.buffOf(body)); }
+
+  return { settings, fx, explosions, ctx, register, use, castRemote, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
 }
