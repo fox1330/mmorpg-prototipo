@@ -39,7 +39,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, progress, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -362,6 +362,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         // level/atributos de alguém (o meu inteiro; dos outros só o level aparece no nome)
         if (ev.t === myId) { if (progress) unpackProgress(ev.p, progress.state); }
         else { const r = remotes.get(ev.t); if (r) r.life.level = ev.p?.lv | 0; }
+        break;
+      }
+      case 'dive': {
+        // queda rápida de outro jogador: só o desenho (a minha já foi desenhada na hora)
+        const r = remotes.get(ev.a);
+        if (ev.a !== myId && r && dive) dive.impact(r.ch, +ev.s || 0, { apply: false });
         break;
       }
       case 'form': {

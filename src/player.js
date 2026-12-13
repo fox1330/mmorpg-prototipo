@@ -82,6 +82,10 @@ export class Player {
     // Voo (tecla F liga/desliga): Espaço sobe, C/Ctrl desce, Shift acelera
     this.flying = false;
     this.fly = { speed: 14, fastSpeed: 34, vertical: 10, maxHeight: 900, collideBelow: 7 };
+    // Queda rápida (moves/dive.js liga): no ar, segurar Ctrl/C puxa para baixo; no chão, onDiveLand
+    this.dive = null;         // configurações (dive.settings) ou null = desligado
+    this.diving = false;
+    this.onDiveLand = null;   // (corpo, velocidade da queda)
     this.object.position.copy(this.position);
     // Ação em andamento (poderes, golpes): pose por cima da animação normal
     // { dur, pose(model, t, w), lockMove, face (ângulo ou função), drive(t) -> velocidade {x,z} no mundo,
@@ -140,6 +144,7 @@ export class Player {
   _update(dt, input, camYaw) {
     if (input.flyToggle) {
       this.flying = !this.flying;
+      this.diving = false;
       if (this.flying) { this.velocity.y = Math.max(this.velocity.y, 4); this.grounded = false; }
     }
     if (this.flying) return this.updateFlying(dt, input, camYaw);
@@ -193,6 +198,14 @@ export class Player {
       this.velocity.y = (gy + lev - this.position.y) * 5;
       this.grounded = false;
     } else this.velocity.y -= GRAVITY * dt;
+    // queda rápida: no ar, sem voar, segurando "descer" (Ctrl/C)
+    const dv = this.dive;
+    if (dv && dv.enabled && !this.grounded && lev <= 0 && input.down && !drv) {
+      this.diving = true;
+      this.velocity.y = Math.max(-dv.maxSpeed, Math.min(this.velocity.y, 0) - dv.accel * dt);
+    }
+    if (this.diving && !(dv && dv.enabled)) this.diving = false;
+    const fallSpeed = -this.velocity.y;
     this.position.addScaledVector(this.velocity, dt);
 
     // Colisão com o mundo (pedras, árvores, casas, cercas, NPCs) levando a altura em conta:
@@ -213,6 +226,7 @@ export class Player {
       this.position.y = groundY;
       this.velocity.y = 0;
       this.grounded = true;
+      if (this.diving) { this.diving = false; this.onDiveLand?.(this, fallSpeed); }
     } else {
       this.grounded = false;
     }
@@ -306,6 +320,13 @@ export class Player {
       m.armL.rotation.x += (-0.6 - m.armL.rotation.x) * k;
       m.armR.rotation.x += (-0.6 - m.armR.rotation.x) * k;
       m.torso.rotation.x += (0 - m.torso.rotation.x) * k;
+      if (this.diving) { // queda rápida: um joelho para cima, punhos fechados acima da cabeça
+        m.legL.rotation.x += (-1.1 - m.legL.rotation.x) * k;
+        m.legR.rotation.x += (0.15 - m.legR.rotation.x) * k;
+        m.armL.rotation.x += (-2.6 - m.armL.rotation.x) * k;
+        m.armR.rotation.x += (-2.6 - m.armR.rotation.x) * k;
+        m.torso.rotation.x += (0.35 - m.torso.rotation.x) * k;
+      }
     }
     m.armL.rotation.z = -0.08;
     m.armR.rotation.z = 0.08;

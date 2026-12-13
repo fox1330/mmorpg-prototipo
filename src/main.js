@@ -31,6 +31,7 @@ import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyE
 import { createProgressUI } from './ui/progress-ui.js';
 import { createBossSystem } from './bosses/index.js';
 import { createForms } from './forms/index.js';
+import { createDive } from './moves/dive.js';
 import { createBossHud } from './bosses/hud.js';
 import { createHealth } from './health.js';
 import { createDeathFX } from './deathfx.js';
@@ -307,6 +308,13 @@ const forms = createForms({ fx: powers.fx, shake: (a, p) => powers.ctx.shake(a, 
 forms.actions = { revert: () => forms.set(player, null), test: (id) => forms.set(player, id || null) };
 forms.hooks.onChange.push((body, id) => { if (body === player && id) bossHud.title(body.form.name.toUpperCase(), 'transformação', 2.5); });
 
+// ---------- Queda rápida (src/moves/dive.js): no ar, segurar Ctrl/C → impacto no chão ----------
+// solo: o impacto acontece aqui. Multiplayer: o servidor calcula o dano; aqui só o desenho na hora.
+const dive = createDive({ powers, shake, dust });
+dive.attach(player, { life: me, mul: () => playerFighter.punchMul || 1,
+  onImpact: MP ? (b, sp) => dive.impact(b, sp, { apply: false }) : null });
+keybinds.doc('Movimento', 'No ar: queda rápida com impacto (segurar)', ['ControlLeft', 'KeyC']);
+
 // ---------- Power Up (segurar): fica mais forte por um tempo (src/powers/powerup.js) ----------
 const powerUp = createPowerUp({ powers, scene: fxScene });
 // segurou até o máximo (explodiu) com level e técnica suficientes → transforma (no multiplayer o servidor decide)
@@ -387,6 +395,7 @@ if (MP) {
     ['combat', combat.settings],
     ['powerup', powerUp.settings],
     ['forms', forms.settings],
+    ['dive', dive.settings],
     ['progress', progress.settings],
     ['bosses', bosses.settings],
     ...Object.entries(bosses.types).map(([id, T]) => ['boss_' + id, { s: T.settings, a: T.attacks }]),
@@ -407,7 +416,7 @@ if (MP) {
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, progress, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });

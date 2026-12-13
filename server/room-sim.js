@@ -10,6 +10,7 @@ import { createRoomGlobals, useRoomGlobals } from './room-globals.js';
 import { createWorldSim } from './world-sim.js';
 import { createPowerSim } from './power-sim.js';
 import { createForms } from '../src/forms/index.js';
+import { createDive } from '../src/moves/dive.js';
 import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
 import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
@@ -65,6 +66,9 @@ export class RoomSim {
     this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e),
       onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
 
+    // queda rápida (no ar, segurando Ctrl): o impacto de verdade é calculado aqui
+    this.dive = createDive({ powers: this.powers.powers, headless: true });
+
     // configurações que o servidor usa de verdade; o resto só é guardado e repassado
     this.sync = createSettingsSync();
     this.sync.register('combat', this.core.settings);
@@ -78,6 +82,7 @@ export class RoomSim {
     for (const p of this.powers.list) this.sync.register('pw.' + p.id, p.settings);
     this.sync.register('powerup', this.powers.powerUpSettings);
     this.sync.register('forms', this.forms.settings);
+    this.sync.register('dive', this.dive.settings);
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
     this.sync.register('progress', this.progressSettings);
@@ -120,6 +125,10 @@ export class RoomSim {
     life.netId = id;
     const fighter = this.core.addFighter({ name, character: ch, life, team: 'player' });
     fighter.netId = id;
+    this.dive.attach(ch, { life, onImpact: (b, sp) => {
+      this.dive.impact(b, sp, { life, mul: fighter.punchMul || 1, visual: false });
+      this.emit({ k: 'dive', a: id, s: +sp.toFixed(1) });
+    } });
     const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time, progress: newProgress() };
     this.players.set(id, p);
     applyEffects(p.progress, this.progressSettings, { life, fighter, character: ch });

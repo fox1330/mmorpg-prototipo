@@ -420,6 +420,32 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   expandable(ffly.add(player.fly, 'fastSpeed', 5, 120, 1).name('Velocidade (Shift)'));
   expandable(ffly.add(player.fly, 'vertical', 1, 40, 0.5).name('Subir/descer'));
   expandable(ffly.add(player.fly, 'maxHeight', 10, 600, 5).name('Altura máxima (m)'));
+  // queda rápida (src/moves/dive.js): player.dive são as configurações
+  const fdive = player.dive ? life.addFolder('Queda rápida (no ar, segurar Ctrl)') : null;
+  if (fdive) {
+    const dv = player.dive;
+    fdive.add(dv, 'enabled').name('Ativa');
+    expandable(fdive.add(dv, 'accel', 10, 300, 1).name('Puxão para baixo (m/s²)'));
+    expandable(fdive.add(dv, 'maxSpeed', 10, 150, 1).name('Velocidade máx. (m/s)'));
+    expandable(fdive.add(dv, 'minImpact', 0, 60, 0.5).name('Velocidade p/ impacto (m/s)'));
+    expandable(fdive.add(dv, 'radius', 0.5, 30, 0.5).name('Raio mín. (m)'));
+    expandable(fdive.add(dv, 'radiusMax', 0.5, 40, 0.5).name('Raio máx. (m)'));
+    expandable(fdive.add(dv, 'damage', 0, 300, 1).name('Dano mín.'));
+    expandable(fdive.add(dv, 'damageMax', 0, 500, 1).name('Dano máx.'));
+    expandable(fdive.add(dv, 'force', 0, 80, 0.5).name('Empurrão'));
+    expandable(fdive.add(dv, 'houseDamage', 0, 5, 0.05).name('Dano nas casas'));
+    expandable(fdive.add(dv, 'wind', 0, 30, 0.5).name('Onda de vento'));
+    expandable(fdive.add(dv, 'shake', 0, 4, 0.05).name('Tremor da tela (x)'));
+    expandable(fdive.add(dv, 'effects', 0, 3, 0.05).name('Poeira (x)'));
+  }
+  // voo e queda rápida vão para o fim da aba (Jogador primeiro)
+  const moveToEnd = () => {
+    for (const f of [ffly, fdive]) {
+      if (!f) continue;
+      life.$children.appendChild(f.domElement);
+      for (const arr of [life.folders, life.children]) arr.push(arr.splice(arr.indexOf(f), 1)[0]);
+    }
+  };
 
   const fn = beings.addFolder('Aldeões');
   expandable(fn.add(npcs.settings, 'count', 0, 24, 1).name('Quantidade'));
@@ -796,9 +822,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
       fme.add({ f: () => { me.hp = me.maxHp; me.essence = me.maxEssence; } }, 'f').name('Encher vida e essência');
       fme.add({ f: () => health.damage(me, 20) }, 'f').name('Levar 20 de dano (teste)');
     }
-    // voo vai para o fim da aba (Jogador primeiro)
-    life.$children.appendChild(ffly.domElement);
-    for (const arr of [life.folders, life.children]) arr.push(arr.splice(arr.indexOf(ffly), 1)[0]);
+    moveToEnd();
     const fhp = life.addFolder('Vida dos seres');
     expandable(fhp.add(hs, 'npcHp', 1, 2000, 1).name('Aldeões'));
     expandable(fhp.add(hs, 'animalHp', 1, 2000, 1).name('Animais (x tipo)'));
@@ -831,8 +855,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
       expandable(fui.add(hud.settings, 'barDistance', 5, 300, 1).name('Distância das barras (m)'));
       fui.add(hud.settings, 'damageNumbers').name('Números de dano');
       fui.add(hud.settings, 'hurtFlash').name('Tela vermelha ao apanhar');
-      life.$children.appendChild(ffly.domElement);
-      for (const arr of [life.folders, life.children]) arr.push(arr.splice(arr.indexOf(ffly), 1)[0]);
+      moveToEnd();
     }
     const wa = beings.folders.find((f) => f._title === 'Lobisomem');
     if (wa) {
