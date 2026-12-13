@@ -12,6 +12,7 @@ export const VILLAGE = { x: 0, z: 78, radius: 44 };
 
 // Noite: janelas e lampiões acendem (0 = dia, 1 = noite)
 const lampLights = [];
+export function setVillageLampLights(on) { for (const l of lampLights) l.visible = !!on; }
 export function setVillageNight(n) {
   M.lantern.emissiveIntensity = 0.6 + n * 4.0;
   M.window.emissiveIntensity = 0.12 + n * 2.2;

@@ -14,10 +14,12 @@ import { createDevPanel } from './devpanel.js';
 import { ScreenShake } from './shake.js';
 import { createLeafParticles } from './leafParticles.js';
 import { createWerewolf } from './werewolf.js';
-import { createVillage, VILLAGE, setVillageNight } from './village.js';
+import { createVillage, VILLAGE, setVillageNight, setVillageLampLights } from './village.js';
 import { createDayNight } from './daynight.js';
 import { createClouds } from './clouds.js';
 import { createGraphics, PRESETS } from './graphics.js';
+import { createDrawDistance } from './drawdist.js';
+import { batchStatic, createHouseProxies } from './batch.js';
 import { createMountains } from './mountains.js';
 import { createNPCs } from './npcs.js';
 import { createDestruction } from './destruction.js';
@@ -51,7 +53,9 @@ const MP = session.mode === 'mp';
 
 // ---------- Renderer / cena ----------
 // high-performance: em PCs com duas placas (integrada + dedicada), pede a dedicada ao navegador
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// antisserrilhado da tela: só dá para trocar ao abrir a página (Gráficos → Antisserrilhado guarda a escolha)
+const AA = (() => { try { return localStorage.getItem('mmorpg.aa') !== '0'; } catch { return true; } })();
+const renderer = new THREE.WebGLRenderer({ antialias: AA, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -85,7 +89,8 @@ const dayNight = createDayNight({ sunLight: sun, hemiLight: hemi, scene, sky });
 const sunDir = dayNight.state.sunDir; // direção real do sol (atualizada todo frame)
 
 // ---------- Mundo ----------
-scene.add(createGround());
+const ground = createGround();
+scene.add(ground);
 
 // Montanhas no horizonte
 const mountains = createMountains();
@@ -124,6 +129,17 @@ const npcs = createNPCs({ scene, village, colliders });
 
 // Cercados com bois, vacas e ovelhas
 const animals = createAnimals({ scene, colliders });
+// objetos parados do vilarejo e dos cercados viram poucas malhas (uma por material): bem menos
+// chamadas de desenho, mesmo visual. Casas (destrutíveis) e animais (se mexem) ficam separados.
+{
+  const houseObjs = new Set(village.houses.map((h) => h.obj));
+  const animalRoots = new Set(animals.animals.map((a) => a.body.root));
+  const a = batchStatic(village.group, (c) => !houseObjs.has(c));
+  const b = batchStatic(animals.group, (c) => !animalRoots.has(c));
+  console.info(`[lotes] vilarejo ${a.before}→${a.after} malhas · cercados ${b.before}→${b.after}`);
+}
+// casas inteiras também viram lote (voltam às peças no primeiro dano)
+const houseProxies = createHouseProxies(village.houses);
 
 // ---------- Destruição das casas pelo vento ----------
 const destruction = createDestruction(scene, village.houses);
@@ -354,7 +370,9 @@ const touch = MOBILE ? createTouchControls({ keyboard, tpc, canvas: renderer.dom
   if (vit && chip) { Object.assign(chip.style, { position: 'static', width: 'fit-content', marginTop: '6px' }); vit.insertBefore(chip, vit.querySelector('.hint')); }
 }
 
-const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, clouds, grass, leaves, lakes });
+// distância de desenho: casas, pedras, aldeões e animais longe não são desenhados (PCs fracos)
+const drawDist = createDrawDistance({ camera, groups: [village.group, rocks.group, npcs.group, animals.group].filter(Boolean) });
+const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, clouds, grass, leaves, lakes, fx: powers.fx, dust, setLampLights: setVillageLampLights, drawDist, ground });
 // celular: começa e fica no Equilibrado (o F3 / botão de gráficos ainda deixa escolher outro)
 if (MOBILE) gfx.applyPreset('Equilibrado');
 const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
@@ -377,7 +395,7 @@ if (MP) {
     ['day', dayNight.settings],
     ['wind', wind, WIND_KEYS],
     ['powers', powers.settings, Object.keys(powers.settings).filter((k) => !PERSONAL.includes(k))],
-    ['fx', powers.fx.settings, Object.keys(powers.fx.settings).filter((k) => k !== 'quality' && k !== 'alive')],
+    ['fx', powers.fx.settings, Object.keys(powers.fx.settings).filter((k) => !['quality', 'alive', 'maxParticles', 'lightCount'].includes(k))],
     ['explosion', powers.explosions.settings],
     ['clouds', clouds.settings, Object.keys(clouds.settings).filter((k) => !CLOUD_QUALITY.includes(k))],
     ['werewolf', werewolf.settings],
@@ -458,6 +476,8 @@ function frame() {
   powerUp.update(dt);
   if (!MP && !me.alive && player.form) forms.set(player, null); // morreu: volta ao normal
   forms.update(dt);
+  drawDist.update(dt);
+  houseProxies.update();
   puHud.update();
   applyEffects(progress.state, progress.settings, { life: me, fighter: playerFighter, character: player });
   progressUI.update();

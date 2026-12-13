@@ -80,14 +80,18 @@ export const WORLD_HALF = 480; // limite jogável (metros a partir do centro)
 
 export function createGround() {
   const size = 1200;
-  const seg = 480; // 2,5 m por quadrado: o chão acompanha os relevos sem a grama flutuar
-  const geo = new THREE.PlaneGeometry(size, size, seg, seg);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    pos.setY(i, terrainHeight(pos.getX(i), pos.getZ(i)));
-  }
-  geo.computeVertexNormals();
+  // seg = quadrados por lado. 480 → 2,5 m por quadrado (o chão acompanha os relevos sem a grama flutuar);
+  // menos é mais leve (PCs fracos), com o chão um pouco menos fiel ao relevo
+  const groundGeo = (seg) => {
+    const geo = new THREE.PlaneGeometry(size, size, seg, seg);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, terrainHeight(pos.getX(i), pos.getZ(i)));
+    geo.computeVertexNormals();
+    return geo;
+  };
+  let curSeg = 480;
+  const geo = groundGeo(curSeg);
 
   const mat = new THREE.MeshStandardMaterial({ color: 0x4f8a26, roughness: 1, metalness: 0 });
   const mesh = new THREE.Mesh(geo, mat);
@@ -116,6 +120,14 @@ export function createGround() {
   const outer = new THREE.Mesh(rg, mat);
   outer.receiveShadow = true;
   mesh.add(outer);
+  // troca o detalhe do chão (graphics.js: terrainDetail)
+  mesh.userData.setDetail = (seg) => {
+    seg = Math.max(60, Math.min(600, Math.round(seg)));
+    if (seg === curSeg) return;
+    curSeg = seg;
+    mesh.geometry.dispose();
+    mesh.geometry = groundGeo(seg);
+  };
   return mesh;
 }
 

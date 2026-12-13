@@ -27,6 +27,7 @@ export const RAMPS = {
 export class ParticleSystem {
   constructor({ max = 8000, additive = false, softness = 0.15, noise = 0.45, lit = false } = {}) {
     this.max = max;
+    this.limit = max; // quantas podem existir ao mesmo tempo (fx.settings.maxParticles)
     const f = (n) => new Float32Array(max * n);
     this.p = f(3); this.v = f(3);
     this.age = f(1); this.life = f(1).fill(-1);
@@ -123,8 +124,10 @@ export class ParticleSystem {
 
   // Emite uma partícula. Valores omitidos usam os padrões.
   emit({ pos, vel = null, life = 1, size = [0.5, 1], ramp = RAMPS.fire, alpha = 1, drag = 0.5, buoyancy = 0, turbulence = 0, ground = true }) {
+    const cap = Math.max(16, Math.min(this.max, this.limit | 0));
+    if (this.cursor >= cap) this.cursor = 0;
     const i = this.cursor;
-    this.cursor = (this.cursor + 1) % this.max;
+    this.cursor = (i + 1) % cap;
     if (i + 1 > this.count) this.count = i + 1;
     const j = i * 3;
     this.p[j] = pos.x; this.p[j + 1] = pos.y; this.p[j + 2] = pos.z;

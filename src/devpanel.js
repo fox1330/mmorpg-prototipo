@@ -153,6 +153,8 @@ function createShell() {
     if (ms) toastT = setTimeout(() => { toast.className = 'dev-toast'; }, ms);
   }
   const SKIP = new Set(['flying']);
+  // gráficos e grama dependem do computador (presets / F3): não vão para o arquivo de todos
+  const PER_PC = ['visual/Gráficos/', 'visual/Grama/'];
   let entries = null; // [{ key, c, def }]
   function collect() {
     entries = [];
@@ -164,7 +166,7 @@ function createShell() {
         if (!['number', 'boolean', 'string'].includes(typeof v)) continue;
         const path = []; for (let g = c.parent; g && g.parent; g = g.parent) path.unshift(g._title);
         let key = [id, ...path, c.property].join('/');
-        if (seen.has(key)) continue;
+        if (seen.has(key) || PER_PC.some((p) => key.startsWith(p))) continue;
         seen.add(key);
         entries.push({ key, c, def: v });
       }
@@ -286,6 +288,16 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   fgx.add(gs, 'shadows').name('Sombras').listen().onChange(custom);
   fgx.add(gs, 'shadowRes', [512, 1024, 2048, 4096, 8192]).name('Qualidade da sombra').listen().onChange(custom);
   fgx.add(gs, 'softShadows').name('Sombras suaves').listen().onChange(custom);
+  expandable(fgx.add(gs, 'shadowDistance', 5, 120, 1).name('Área da sombra (m)').listen().onChange(custom));
+  fgx.add(gs, 'shadowEvery', 1, 6, 1).name('Sombra: refaz a cada N quadros').listen().onChange(custom);
+  fgx.add(gs, 'msaa', [0, 2, 4]).name('Antisserrilhado (0 = desligado)').listen().onChange(custom);
+  expandable(fgx.add(gs, 'drawDistance', 40, 2000, 10).name('Distância de desenho dos objetos (m)').listen().onChange(custom));
+  fgx.add(gs, 'terrainDetail', [120, 160, 240, 320, 480]).name('Detalhe do terreno').listen().onChange(custom);
+  // luzes e partículas (o que mais pesa em PC fraco depois da resolução e das sombras)
+  fgx.add(gs, 'fxLights', 0, 4, 1).name('Luzes dos poderes (0–4)').listen().onChange(custom);
+  fgx.add(gs, 'lampLights').name('Luz dos lampiões à noite').listen().onChange(custom);
+  expandable(fgx.add(gs, 'particles', 0.05, 2, 0.05).name('Partículas: quantidade (x)').listen().onChange(custom));
+  fgx.add(gs, 'maxParticles', 0.05, 1, 0.05).name('Partículas: limite (fração)').listen().onChange(custom);
   fgx.add(gs, 'bloom').name('Bloom (brilho)').listen().onChange(custom);
   fgx.add(gs, 'bloomStrength', 0, 2, 0.01).name('Força do bloom').listen().onChange(custom);
   fgx.add(gs, 'bloomThreshold', 0, 2, 0.01).name('Limiar do bloom').listen().onChange(custom);
@@ -351,8 +363,14 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   expandable(fsim.add(cs, 'simpleSize', 0.2, 4, 0.05).name('Tamanho'));
 
   const fg = visual.addFolder('Grama');
-  expandable(fg.add(grass.settings, 'distance', 10, 120, 1).name('Distância (m)').listen());
-  expandable(fg.add(grass.settings, 'density', 2, 40, 1).name('Densidade (/m²)').listen());
+  const gcustom = () => { gs.preset = 'Personalizado'; };
+  fg.add(grass.settings, 'enabled').name('Mostrar grama').listen().onChange(gcustom);
+  fg.add(grass.settings, 'quality', ['Alta', 'Leve']).name('Qualidade').listen().onChange(gcustom);
+  fg.add(grass.settings, 'segments', 1, 6, 1).name('Gomos por lâmina (1 = leve)').listen().onChange(gcustom);
+  fg.add(grass.settings, 'width', 0.3, 4, 0.05).name('Largura das lâminas (x)').listen().onChange(gcustom);
+  fg.add(grass.settings, 'height', 0.2, 3, 0.05).name('Altura das lâminas (x)').listen().onChange(gcustom);
+  expandable(fg.add(grass.settings, 'distance', 5, 120, 1).name('Distância (m)').listen().onChange(gcustom));
+  expandable(fg.add(grass.settings, 'density', 1, 40, 1).name('Densidade (/m²)').listen().onChange(gcustom));
   fg.add(grass.settings, 'blades').name('Lâminas desenhadas').listen().disable();
   fg.add(grass.settings, 'capacity').name('Lâminas alocadas').listen().disable();
   fg.add(grass.settings, 'castShadows').name('Projetar sombras').listen();
@@ -635,7 +653,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     fp.add(ps, 'crosshair').name('Mostrar mira');
     expandable(fp.add(ps, 'damage', 0, 4, 0.05).name('Dano nas casas (x)'));
     expandable(fp.add(ps, 'force', 0, 4, 0.05).name('Empurrão (x)'));
-    fpe.add(pfx, 'quality', 0.1, 2, 0.05).name('Qtd. de partículas (x)');
+    // quantidade e limite de partículas: aba Visual → Gráficos
     fpe.add(pfx, 'lights').name('Luzes do fogo');
     fpe.add(pfx, 'scorch').name('Marcas de queimado');
     fpe.add(pfx, 'screenFlash').name('Clarão dos relâmpagos');

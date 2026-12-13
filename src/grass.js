@@ -23,6 +23,11 @@ function fillBlades(arr, from) {
 
 export function createGrass({ distance = 40, density = 22 } = {}) {
   const settings = {
+    enabled: true,        // desenhar a grama
+    quality: 'Alta',      // 'Alta' | 'Leve' (sem tremidinha/rajada local, sem SSS e sem sombra recebida: bem mais barata)
+    segments: 4,          // gomos de cada lâmina (1 = triângulo, o mais leve)
+    width: 1,             // largura das lâminas (x): mais largas cobrem o chão com menos lâminas
+    height: 1,            // altura das lâminas (x)
     distance,   // raio (m) em volta do jogador onde a grama é desenhada
     density,    // lâminas por m²
     blades: 0,  // (só leitura) lâminas desenhadas agora
@@ -34,13 +39,13 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
     sss: 1.0,             // subsurface scattering: luz atravessando as lâminas (contra o sol)
     sssPower: 4,          // foco do brilho (maior = só bem contra o sol)
   };
-  // Geometria de uma lâmina: 4 segmentos afinando até a ponta. y vai de 0 a 1.
-  const segs = 4;
+  // Geometria de uma lâmina: segmentos afinando até a ponta. y vai de 0 a 1.
+  function bladeGeometry(segs, width) {
   const verts = [];
   const idx = [];
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
-    const w = 0.055 * (1 - t * 0.85);
+    const w = 0.055 * width * (1 - t * 0.85);
     if (i < segs) {
       verts.push(-w, t, 0, w, t, 0);
     } else {
@@ -53,10 +58,22 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
   }
   const last = (segs - 1) * 2;
   idx.push(last, last + 1, last + 2);
+  return { verts, idx };
+  }
 
   const geo = new THREE.InstancedBufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  geo.setIndex(idx);
+  let bladeKey = '';
+  function setBlade() {
+    const segs = Math.max(1, Math.min(6, Math.round(settings.segments))), w = Math.max(0.2, settings.width);
+    const key = segs + '|' + w;
+    if (key === bladeKey) return;
+    const { verts, idx } = bladeGeometry(segs, w);
+    if (bladeKey) geo.dispose(); // buffers novos vão para a GPU no próximo quadro
+    bladeKey = key;
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.setIndex(idx);
+  }
+  setBlade();
 
   let offsets = new Float32Array(0);
   // Garante espaço para `needed` lâminas; mantém as existentes e sorteia só as novas.
@@ -94,6 +111,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       uSSSPower: { value: 4 },
       uLightCol: { value: new THREE.Color(1, 1, 1) },
       uCastDist: { value: 25 },
+      uHeight: { value: 1 },
       // marcas de queimado: (x, z, raio, intensidade 0..1 — perto de 1 = brasa acesa)
       uScorch: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 1, 0)) },
     },
@@ -112,6 +130,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       uniform float uPush;
       uniform float uSize;
       uniform float uCastDist;
+      uniform float uHeight;
       uniform vec4 uScorch[12];
       varying float vScorch;
       varying float vHeat;
@@ -162,7 +181,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         float dist = length(rel);
         float fade = 1.0 - smoothstep(hs * 0.7, hs * 0.98, dist);
         float rnd = hash(aOffset.xy * 1000.0);
-        float hgt = aOffset.w * fade * clearMask(wp) * lakeMask(wp);
+        float hgt = aOffset.w * uHeight * fade * clearMask(wp) * lakeMask(wp);
         // queimado: grama baixa e preta; brasas logo depois do fogo
         float sc = 0.0, heat = 0.0;
         for (int i = 0; i < 12; i++) {
@@ -190,14 +209,20 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         float gust = sin(along * 0.06 - wt * 1.1) * 0.5 + 0.5;
         gust = gust * gust;
         float wave = sin(along * 0.45 - wt * 2.4 + rnd * 1.5) * 0.5 + 0.5;
+        #ifdef GRASS_LOW
+        float flutter = 0.0;
+        #else
         float flutter = sin(wt * 7.0 + rnd * 40.0) * 0.08 * min(uWindStrength, 1.5);
+        #endif
         float wind = 0.15 + gust * 0.7 + wave * 0.25;
         float bendT = t * t;
         vec2 bend = wdir * (wind * 0.5 * uWindStrength + 0.04) * hgt * bendT;
         bend += vec2(-wdir.y, wdir.x) * flutter * hgt * t;
 
         // Rajada local (ex.: vento em volta do lobisomem)
+        #ifndef GRASS_LOW
         bend += gustOffset(wp, uTime) * 0.55 * hgt * bendT;
+        #endif
 
         // Jogador empurra a grama ao passar
         vec2 toP = wp - uPlayer.xz;
@@ -286,14 +311,22 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
 
         vec3 L = normalize(uSunDir);
         float lightUp = smoothstep(0.0, 0.12, L.y);
+        #ifdef GRASS_LOW
+        float sh = 1.0;
+        #else
         float sh = shadowAt(vShadowCoord);
+        #endif
         col *= mix(1.0, 1.0 - uShadowStrength, (1.0 - sh) * lightUp);
 
         // Subsurface scattering: olhando contra a luz, a lâmina fina deixa a luz passar
         // e brilha em verde-amarelado (mais forte nas pontas, nunca na sombra)
         vec3 V = normalize(vWorldPos - cameraPosition);
         float back = max(dot(V, L), 0.0);
+        #ifdef GRASS_LOW
+        float sss = 0.0;
+        #else
         float sss = (pow(back, uSSSPower) + 0.12 * back) * uSSS;
+        #endif
         sss *= smoothstep(0.15, 1.0, vH) * (0.75 + 0.5 * vRand) * sh * lightUp;
         col += vec3(0.55, 0.78, 0.12) * uLightCol * sss * 0.6;
         col = mix(col, uGround * uLightTint, vFar * 0.85);
@@ -343,7 +376,16 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
     uniforms.uClearSN.value = Math.min(segments.length, MAX_CLEAR);
   }
 
+  let lowNow = false;
   function applySettings() {
+    setBlade();
+    mesh.visible = !!settings.enabled;
+    uniforms.uHeight.value = Math.max(0.1, settings.height);
+    const low = settings.quality === 'Leve';
+    if (low !== lowNow) {
+      lowNow = low;
+      for (const m of [mat, mesh.customDepthMaterial]) { if (low) m.defines = { ...(m.defines || {}), GRASS_LOW: '' }; else if (m.defines) delete m.defines.GRASS_LOW; m.needsUpdate = true; }
+    }
     const size = Math.max(settings.distance, 5) * 2;
     uniforms.uSize.value = size;
     let needed = Math.round(size * size * Math.max(settings.density, 0));
@@ -381,7 +423,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         v.set(s.x, s.z, s.r, Math.max(0, 1 - age / s.life));
       }
       uniforms.uShadowStrength.value = settings.shadowStrength;
-      mesh.castShadow = settings.castShadows;
+      mesh.castShadow = settings.castShadows && settings.enabled;
       uniforms.uCastDist.value = Math.max(1, settings.castDistance);
       uniforms.uSSS.value = settings.sss;
       uniforms.uSSSPower.value = Math.max(0.5, settings.sssPower);

@@ -647,7 +647,7 @@ export function createNPCs({ scene, village, colliders }) {
     for (const el of [...labels.children]) if (!npcs.some((n) => n.label === el)) el.remove();
   }
 
-  return {
+  return { group,
     settings,
     get list() { return npcs; },
     update,

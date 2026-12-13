@@ -8,12 +8,15 @@ import { Pass } from 'three/addons/postprocessing/Pass.js';
 
 // ---------------------------------------------------------------------------
 // Configuração gráfica + pós-processamento.
-// Presets: 'Simples' (leve, sem pós) e 'Cinematográfico' (sombras suaves em alta,
-// bloom, raios de sol, color grading/vinheta, nuvens volumétricas).
+// Presets, do mais leve ao mais bonito:
+//   'Mínimo'  → para PCs bem fracos: resolução baixa, sem sombras, sem pós, sem luzes extras,
+//               grama curta e simples, poucas partículas
+//   'Simples' → leve, sem pós · 'Equilibrado' → meio-termo · 'Cinematográfico' → tudo no máximo
+// Cada preset também ajusta grama, partículas, luzes, folhas, poeira, nuvens e lagos.
 // Qualquer ajuste manual muda o preset para 'Personalizado'.
 // ---------------------------------------------------------------------------
 
-export const PRESETS = ['Simples', 'Equilibrado', 'Cinematográfico', 'Personalizado'];
+export const PRESETS = ['Mínimo', 'Simples', 'Equilibrado', 'Cinematográfico', 'Personalizado'];
 
 // Raios de sol (god rays) em espaço de tela: borra radialmente as partes claras
 // perto do sol em direção a ele. Árvores/casas na frente do sol escurecem os raios.
@@ -83,13 +86,22 @@ const GradeShader = {
   `,
 };
 
-export function createGraphics({ renderer, scene, fxScene = null, camera, sunLight, clouds, grass, leaves, lakes }) {
+export function createGraphics({ renderer, scene, fxScene = null, camera, sunLight, clouds, grass, leaves, lakes, fx = null, dust = null, setLampLights = null, drawDist = null, ground = null }) {
   const settings = {
     preset: 'Cinematográfico',
     pixelRatio: Math.min(devicePixelRatio, 2),
     shadows: true,
     shadowRes: 2048,
     softShadows: true,
+    shadowDistance: 30,  // área com sombra em volta do jogador (m): menor = sombra mais nítida e mais leve
+    shadowEvery: 1,      // refaz a sombra a cada N quadros (2–4 alivia PCs fracos)
+    msaa: 4,             // antisserrilhado do pós-processamento (0, 2, 4)
+    lampLights: true,    // luz real dos lampiões da praça à noite (5 luzes)
+    fxLights: 4,         // luzes dos poderes e explosões (0–4). Cada luz pesa em todo o cenário
+    particles: 1,        // quantidade de partículas (x)
+    maxParticles: 1,     // limite de partículas ao mesmo tempo (fração do máximo)
+    drawDistance: 2000,  // objetos (casas, pedras, cercas, animais) mais longe que isso (m) não são desenhados
+    terrainDetail: 480,  // quadrados por lado do chão (480 = 2,5 m; 160 = 7,5 m)
     exposure: 0.9,
     bloom: true,
     bloomStrength: 0.35,
@@ -104,27 +116,42 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
   };
 
   const presets = {
+    'Mínimo': {
+      gfx: { pixelRatio: 0.6, shadows: false, softShadows: false, bloom: false, godRays: false, grading: false, msaa: 0,
+        lampLights: false, fxLights: 0, particles: 0.35, maxParticles: 0.3, shadowEvery: 3, shadowDistance: 20, drawDistance: 110, terrainDetail: 160 },
+      clouds: { mode: 'Simples', simpleCount: 40 },
+      grass: { enabled: true, quality: 'Leve', segments: 1, width: 1.6, height: 0.8, distance: 24, density: 11, castShadows: false, shadows: false },
+      lakes: { reflections: false },
+      leaves: { count: 400 },
+      dust: { burst: 0.4, dirtRate: 0.3 },
+    },
     'Simples': {
-      gfx: { pixelRatio: 1, shadows: true, shadowRes: 1024, softShadows: false, bloom: false, godRays: false, grading: false },
+      gfx: { pixelRatio: 1, shadows: true, shadowRes: 1024, softShadows: false, bloom: false, godRays: false, grading: false, msaa: 0,
+        lampLights: false, fxLights: 2, particles: 0.6, maxParticles: 0.6, shadowEvery: 2, shadowDistance: 25, drawDistance: 180, terrainDetail: 240 },
       clouds: { mode: 'Simples', simpleCount: 110 },
-      grass: { distance: 30, density: 14, castShadows: false },
+      grass: { enabled: true, quality: 'Leve', segments: 2, width: 1.3, height: 1, distance: 30, density: 12, castShadows: false, shadows: true },
       lakes: { reflections: false },
       leaves: { count: 2000 },
+      dust: { burst: 0.7, dirtRate: 0.6 },
     },
     // meio-termo: boa aparência, bem mais leve (sem raios de sol, nuvens e reflexos em resolução menor)
     'Equilibrado': {
-      gfx: { pixelRatio: 1, shadows: true, shadowRes: 2048, softShadows: false, bloom: true, bloomStrength: 0.3, godRays: false, grading: true, vignette: 0.3, saturation: 1.08, contrast: 1.04, warmth: 0.25 },
+      gfx: { pixelRatio: 1, shadows: true, shadowRes: 2048, softShadows: false, bloom: true, bloomStrength: 0.3, godRays: false, grading: true, vignette: 0.3, saturation: 1.08, contrast: 1.04, warmth: 0.25,
+        msaa: 2, lampLights: true, fxLights: 3, particles: 0.85, maxParticles: 0.85, shadowEvery: 1, shadowDistance: 30, drawDistance: 400, terrainDetail: 480 },
       clouds: { mode: 'Volumétrica', steps: 28, lightSteps: 2, resolution: 0.33 },
-      grass: { distance: 40, density: 18, castShadows: false },
+      grass: { enabled: true, quality: 'Alta', segments: 3, width: 1.1, height: 1, distance: 40, density: 18, castShadows: false, shadows: true },
       lakes: { reflections: true, resolution: 0.33 },
       leaves: { count: 3500 },
+      dust: { burst: 1, dirtRate: 1 },
     },
     'Cinematográfico': {
-      gfx: { pixelRatio: Math.min(devicePixelRatio, 2), shadows: true, shadowRes: 4096, softShadows: true, bloom: true, bloomStrength: 0.35, godRays: true, godRayIntensity: 0.7, grading: true, vignette: 0.35, saturation: 1.1, contrast: 1.06, warmth: 0.3 },
+      gfx: { pixelRatio: Math.min(devicePixelRatio, 2), shadows: true, shadowRes: 4096, softShadows: true, bloom: true, bloomStrength: 0.35, godRays: true, godRayIntensity: 0.7, grading: true, vignette: 0.35, saturation: 1.1, contrast: 1.06, warmth: 0.3,
+        msaa: 4, lampLights: true, fxLights: 4, particles: 1, maxParticles: 1, shadowEvery: 1, shadowDistance: 30, drawDistance: 2000, terrainDetail: 480 },
       clouds: { mode: 'Volumétrica', steps: 56, lightSteps: 3, resolution: 0.5 },
-      grass: { distance: 50, density: 22, castShadows: true, castDistance: 25 },
+      grass: { enabled: true, quality: 'Alta', segments: 4, width: 1, height: 1, distance: 50, density: 22, castShadows: true, castDistance: 25, shadows: true },
       lakes: { reflections: true, resolution: 0.5 },
       leaves: { count: 5000 },
+      dust: { burst: 1, dirtRate: 1 },
     },
   };
 
@@ -206,6 +233,20 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
       if (typeChanged) refreshMaterials();
     }
 
+    // sombra: área em volta do jogador e frequência
+    const sc = sunLight.shadow.camera, D = Math.max(5, settings.shadowDistance);
+    if (sc.right !== D) { sc.left = -D; sc.right = D; sc.top = D; sc.bottom = -D; sc.updateProjectionMatrix(); }
+    renderer.shadowMap.autoUpdate = (settings.shadowEvery | 0) <= 1;
+    // antisserrilhado do pós (o da tela sem pós vale ao recarregar a página)
+    const ms = Math.max(0, Math.min(8, settings.msaa | 0));
+    if (rt.samples !== ms) { rt.samples = ms; rt.dispose(); }
+    try { localStorage.setItem('mmorpg.aa', ms > 0 ? '1' : '0'); } catch { /* sem espaço */ }
+    // luzes e partículas
+    setLampLights?.(settings.lampLights);
+    if (drawDist) drawDist.settings.distance = settings.drawDistance;
+    ground?.userData.setDetail?.(settings.terrainDetail);
+    if (fx) { fx.settings.lightCount = Math.round(settings.fxLights); fx.settings.quality = settings.particles; fx.settings.maxParticles = settings.maxParticles; }
+
     bloomPass.enabled = settings.bloom;
     bloomPass.strength = settings.bloomStrength;
     bloomPass.threshold = settings.bloomThreshold;
@@ -226,6 +267,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
     Object.assign(grass.settings, p.grass);
     Object.assign(leaves.settings, p.leaves);
     if (lakes && p.lakes) Object.assign(lakes.settings, p.lakes);
+    if (dust && p.dust) Object.assign(dust.settings, p.dust);
     settings.preset = name;
     apply();
   }
@@ -238,7 +280,9 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
   const sunWorld = new THREE.Vector3();
   const sunNdc = new THREE.Vector3();
   const camDir = new THREE.Vector3();
+  let frameN = 0;
   function render(sunDir, sunVisible) {
+    if (!renderer.shadowMap.autoUpdate && (frameN++ % Math.max(1, settings.shadowEvery | 0)) === 0) renderer.shadowMap.needsUpdate = true;
     // nuvens volumétricas precisam da profundidade da cena: sempre pelo compositor
     const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled;
     if (!usePost) {

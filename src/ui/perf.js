@@ -70,7 +70,7 @@ export function createPerfPanel({ renderer, gfx, keybinds, presets, getNet = () 
   function autoStart() {
     if (mobile) { auto.stop(); gfx.applyPreset(mobile); return; }
     const cur = presets.includes(gfx.settings.preset) ? gfx.settings.preset : presets[presets.length - 1];
-    const cap = gpu.software ? presets[0] : gpu.integrated ? presets[Math.min(1, presets.length - 1)] : cur;
+    const cap = gpu.software ? presets[0] : gpu.integrated ? (presets.includes('Equilibrado') ? 'Equilibrado' : presets[Math.min(1, presets.length - 1)]) : cur;
     auto.start(presets.indexOf(cap) < presets.indexOf(cur) ? cap : cur);
   }
   function setQuality(preset, scale) {

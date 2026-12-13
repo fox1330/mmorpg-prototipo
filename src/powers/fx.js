@@ -75,7 +75,7 @@ export function createFX(scene, worldScene = scene) {
     }
   }
 
-  const settings = { quality: 1, lights: true, burnTime: 1, scorch: true, screenFlash: true, electric: 1.6, alive: 0 };
+  const settings = { quality: 1, maxParticles: 1, lightCount: 4, lights: true, burnTime: 1, scorch: true, screenFlash: true, electric: 1.6, alive: 0 };
 
   // ---------- flashes (esferas aditivas) ----------
   const flashGeo = new THREE.SphereGeometry(1, 24, 16);
@@ -156,7 +156,9 @@ export function createFX(scene, worldScene = scene) {
   //       flicker (0..1 tremulação)
   function light(pos, color = 0xff7a2a, intensity = 300, distance = 35, dur = 0.8, follow = null, opts = null) {
     if (!settings.lights) return null;
-    let s = lights.find((x) => !x.busy) || lights.reduce((a, b) => (a.t / a.dur > b.t / b.dur ? a : b));
+    const pool = lights.slice(0, Math.max(0, Math.min(lights.length, settings.lightCount | 0)));
+    if (!pool.length) return null;
+    let s = pool.find((x) => !x.busy) || pool.reduce((a, b) => (a.t / a.dur > b.t / b.dur ? a : b));
     s.busy = true; s.t = 0; s.dur = dur; s.peak = intensity; s.follow = follow;
     s.attack = opts?.attack ?? 0; s.fade = opts?.fade ?? 1; s.flicker = opts?.flicker ?? 0.3;
     s.l.color.set(color);
@@ -330,6 +332,10 @@ export function createFX(scene, worldScene = scene) {
       r.m.scale.setScalar(r.r * (0.1 + 0.9 * (1 - (1 - k) * (1 - k))));
       r.m.material.opacity = 1 - k;
     }
+    // limite de partículas e luzes (PCs fracos). Luz escondida sai da conta dos shaders (mais leve).
+    for (const ps of [fire, embers, smoke, sparks]) ps.limit = Math.round(ps.max * Math.max(0.05, Math.min(1, settings.maxParticles)));
+    const nl = settings.lights ? Math.max(0, Math.min(lights.length, settings.lightCount | 0)) : 0;
+    lights.forEach((s, i) => { const on = i < nl; if (s.l.visible !== on) { s.l.visible = on; if (!on) { s.busy = false; s.follow = null; } } });
     for (const s of lights) {
       if (!s.busy) { s.l.intensity = 0; continue; }
       s.t += dt;
