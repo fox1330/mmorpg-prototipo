@@ -34,10 +34,24 @@ export function createBossSystem({ scene, colliders, health, targets = () => [],
   }
   const list = [];
   let nextId = 1;
-  const hooks = { onEvent: [] };
+  const hooks = { onEvent: [], onReward: [] }; // onReward(targetId, xp, boss): quem simula dá o XP
 
   // eventos: na simulação local (solo) viram efeitos aqui mesmo
-  const send = (ev) => { emit(ev); if (!remote) onEvent(ev); };
+  const send = (ev) => { if (ev.e === 'die' && !remote) reward(ev); emit(ev); if (!remote) onEvent(ev); };
+
+  // recompensa: todo alvo vivo perto do boss na hora da morte ganha o XP dele
+  function reward(ev) {
+    const b = byId(ev.b);
+    const xp = Math.max(0, Math.round(b?.settings.xp || 0));
+    if (!b || !xp) return;
+    const R = b.settings.xpRange;
+    ev.xp = xp; ev.to = [];
+    for (const t of targets()) {
+      if (!t.life?.alive || t.character.position.distanceTo(b.st.pos) > R) continue;
+      ev.to.push(t.id);
+      for (const f of hooks.onReward) f(t.id, xp, b);
+    }
+  }
 
   function spawn(typeId, pos, facing = 0, id = null, { quiet = false } = {}) {
     const T = types[typeId];
@@ -144,7 +158,7 @@ export function createBossSystem({ scene, colliders, health, targets = () => [],
     nextId = 1;
   }
 
-  return { settings, types, list, hooks, spawn, remove, clear, update, netState, applyNet, onEvent, lifeById, nearest, byId, warmup };
+  return { settings, types, list, hooks, view, spawn, remove, clear, update, netState, applyNet, onEvent, lifeById, nearest, byId, warmup };
 }
 
 // ---------- kit de efeitos (avisos no chão, bola de energia, luz da boca, efeitos que andam) ----------

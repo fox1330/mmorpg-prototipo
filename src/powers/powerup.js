@@ -407,11 +407,15 @@ export function createPowerUpHud({ powerUp, body, keyLabel = '4', visible = () =
   const el = document.createElement('div');
   el.className = 'slot pu';
   el.innerHTML = `<div class="chg"></div><div class="ic">✨</div><div class="key">${keyLabel}</div><div class="t"></div><div class="nm">Power Up</div>`;
-  const chg = el.querySelector('.chg'), txt = el.querySelector('.t'), ic = el.querySelector('.ic');
+  const chg = el.querySelector('.chg'), txt = el.querySelector('.t'), ic = el.querySelector('.ic'), nm = el.querySelector('.nm');
+  let shown = '';
   let attached = false;
   function update() {
     if (!attached) { const bar = document.getElementById('powerbar'); if (!bar) return; bar.appendChild(el); attached = true; }
     el.style.display = visible() ? '' : 'none';
+    // transformado (forms/): ícone da forma e lembrete de como voltar
+    const f = body.form, key = f ? f.id : '';
+    if (key !== shown) { shown = key; ic.textContent = f ? f.icon : '✨'; nm.textContent = f ? `${f.name} · 2x volta` : 'Power Up'; }
     const c = powerUp.chargeOf(body), b = powerUp.buffOf(body), cd = powerUp.cooldownOf(body);
     el.classList.toggle('on', !!c);
     el.classList.toggle('buff', !c && !!b);

@@ -9,6 +9,7 @@ import { wind } from '../src/wind.js';
 import { createRoomGlobals, useRoomGlobals } from './room-globals.js';
 import { createWorldSim } from './world-sim.js';
 import { createPowerSim } from './power-sim.js';
+import { createForms } from '../src/forms/index.js';
 import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
 import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
@@ -58,7 +59,11 @@ export class RoomSim {
     // mundo vivo e poderes
     const plist = () => [...this.players.values()];
     this.world = createWorldSim({ colliders: this.colliders, village: this.layout.village, health: this.health, emit: (e) => this.emit(e), players: plist });
-    this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e) });
+    this.world.bosses.hooks.onReward.push((id, xp) => { const p = this.players.get(id); if (p) { addXp(p.progress, xp, this.progressSettings); this.emitProgress(p); } });
+    // transformações: Power Up no máximo + requisitos (level, técnica) → forma
+    this.forms = createForms({ headless: true });
+    this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e),
+      onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
 
     // configurações que o servidor usa de verdade; o resto só é guardado e repassado
     this.sync = createSettingsSync();
@@ -72,6 +77,7 @@ export class RoomSim {
     this.sync.register('powers', this.powers.settings, Object.keys(this.powers.settings).filter((k) => !PERSONAL.includes(k)));
     for (const p of this.powers.list) this.sync.register('pw.' + p.id, p.settings);
     this.sync.register('powerup', this.powers.powerUpSettings);
+    this.sync.register('forms', this.forms.settings);
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
     this.sync.register('progress', this.progressSettings);
@@ -118,6 +124,7 @@ export class RoomSim {
     this.players.set(id, p);
     applyEffects(p.progress, this.progressSettings, { life, fighter, character: ch });
     for (const q of this.players.values()) this.emitProgress(q); // quem entrou recebe o de todos
+    for (const q of this.players.values()) if (q.character.form) this.emit({ k: 'form', a: q.id, f: q.character.form.id, q: 1 });
     return p;
   }
 
@@ -126,6 +133,7 @@ export class RoomSim {
     const p = this.players.get(id);
     if (!p) return;
     this.core.removeFighter(p.fighter);
+    this.forms.forget(p.character);
     this.health.unregister(p.life);
     const i = this.colliders.indexOf(p.character.selfCollider);
     if (i >= 0) this.colliders.splice(i, 1);
@@ -162,6 +170,7 @@ export class RoomSim {
       case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir }); break;
       case 'talk': this.world.talk(p, c.i | 0, !!c.on); break;
       case 'pu': this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
+      case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
     }
   }
@@ -177,6 +186,7 @@ export class RoomSim {
     this.time += dt;
     // jogadores: cada input com o mesmo passo que o navegador usou (previsão bate certinho)
     for (const p of this.players.values()) {
+      if (!p.life.alive && p.character.form) this.setForm(p, null); // morreu: volta ao normal
       applyEffects(p.progress, this.progressSettings, { life: p.life, fighter: p.fighter, character: p.character }); // painel pode mudar os valores
       p.budget = Math.min(p.budget + dt * 1.3, 0.5); // limite de tempo: impede acelerar o jogo
       while (p.queue.length && p.queue[0].dt <= p.budget) {
@@ -195,6 +205,7 @@ export class RoomSim {
     this.dummy.fighter.update(dt);
     this.world.update(dt, { day: this.day });
     this.powers.update(dt);
+    this.forms.update(dt);
     this.health.applyMax();
     this.health.update(dt);
     // hora do dia
@@ -252,6 +263,12 @@ export class RoomSim {
     this.emit({ k: 'prog', t: p.id, p: packProgress(p.progress) });
   }
 
+  setForm(p, id) {
+    if (!this.forms.set(p.character, id)) return;
+    applyEffects(p.progress, this.progressSettings, { life: p.life, fighter: p.fighter, character: p.character });
+    this.emit({ k: 'form', a: p.id, f: id || '' });
+  }
+
   admin(id, msg) {
     useRoomGlobals(this.globals);
     const p = this.players.get(id);
@@ -260,6 +277,7 @@ export class RoomSim {
     if (p && msg.a === 'xp') { addXp(p.progress, n, this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'lv') { addLevels(p.progress, Math.round(n), this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'lvReset') { p.progress = newProgress(); this.emitProgress(p); return; }
+    if (p && String(msg.a).startsWith('form:')) { this.setForm(p, String(msg.a).slice(5) || null); return; } // painel: testar forma
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }
     if (msg.a === 'bringDummy' && p) {
       this.dummy.bringTo(p.character.position, p.character.facing, +msg.dist || 4);

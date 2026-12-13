@@ -271,7 +271,7 @@ function expandable(ctrl) {
 }
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, progress, bosses, touch, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, touch, health, hud, windstorm, importer, combatCtx }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -508,6 +508,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
       restTime: ['Pausa entre ataques (s)', 0, 5, 0.05], aggroRange: ['Vê jogadores até (m)', 10, 300, 1], stopDistance: ['Para a (m) do alvo', 1, 30, 0.5],
       enrageAt: ['Fúria com (fração da vida)', 0, 1, 0.01], enrageSpeed: ['Fúria: velocidade (x)', 1, 3, 0.05], enrageDamage: ['Fúria: dano (x)', 1, 3, 0.05],
       corpseTime: ['Corpo fica (s)', 1, 120, 1], knockResist: ['Resiste a empurrão', 0, 1, 0.01],
+      xp: ['Recompensa (XP)', 0, 1000000, 100], xpRange: ['Ganha XP quem está até (m)', 10, 1000, 5],
     };
     const ATT = {
       enabled: ['Ativo'], damage: ['Dano', 0, 500, 1], range: ['Alcance (m)', 1, 40, 0.5], arc: ['Abertura (graus)', 10, 360, 5],
@@ -595,6 +596,32 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
       expandable(fu.add(us, 'beamWidth', 0.3, 8, 0.05).name('Raio do feixe (m)'));
       expandable(fu.add(us, 'flare', 0, 4, 0.05).name('Tamanho do clarão (x)'));
       expandable(fu.add(us, 'particles', 0, 3, 0.05).name('Partículas (x)'));
+    }
+    // ----- Transformações (src/forms/): cada forma ganha sua pasta -----
+    if (forms) {
+      const ff = pw.addFolder('Transformações  ·  Power Up no máximo');
+      const fs = forms.settings;
+      ff.add(fs, 'enabled').name('Ativas');
+      expandable(ff.add(fs, 'doubleTap', 0.15, 1, 0.05).name('Voltar: 2 toques em até (s)'));
+      expandable(ff.add(fs, 'effects', 0, 3, 0.05).name('Efeitos (x)'));
+      const act = new Proxy({}, { get: (_, k) => (...a) => forms.actions[k](...a) }); // multiplayer troca as ações
+      ff.add({ r: () => act.revert() }, 'r').name('Voltar ao normal');
+      const LBL = {
+        minLevel: ['Level mínimo', 1, 100, 1], minTech: ['Técnica mínima (pontos)', 0, 300, 1], scale: ['Tamanho do corpo (x)', 0.5, 3, 0.01],
+        punch: ['Dano dos golpes (x)', 0.1, 5, 0.05], power: ['Dano dos poderes (x)', 0.1, 5, 0.05], size: ['Tamanho dos poderes (x)', 0.1, 4, 0.05],
+        resist: ['Menos dano sofrido (0–0,9)', 0, 0.9, 0.01], run: ['Velocidade de corrida (x)', 0.3, 3, 0.05],
+      };
+      for (const [id, def] of Object.entries(forms.types || {})) {
+        const fo = ff.addFolder(`${def.icon} ${def.name}`);
+        fo.add({ t: () => act.test(id) }, 't').name('Transformar agora (teste, sem requisitos)');
+        for (const [k, v] of Object.entries(fs[id])) {
+          const l = LBL[k];
+          if (l) expandable(fo.add(fs[id], k, l[1], l[2], l[3]).name(l[0]));
+          else fo.add(fs[id], k).name(k);
+        }
+        fo.close();
+      }
+      ff.close();
     }
     fp.add(ps, 'enabled').name('Ativos');
     fp.add(ps, 'freeCast').name('Sem gastar essência');

@@ -39,7 +39,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, powerUp, progress, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, progress, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -69,11 +69,21 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       reset: () => net.send({ t: 'admin', a: 'lvReset' }),
     };
   }
+  // transformações: quem decide é o servidor (Power Up no máximo + requisitos); daqui só se pede para voltar
+  const formOf = new Map(); // jogador → forma (também de quem ainda não apareceu na foto)
+  if (forms) {
+    forms.set(player, null, { quiet: true });
+    forms.actions = {
+      revert: () => net.send({ t: 'cmd', s: seq + 1, c: { t: 'form', f: '' } }),
+      test: (id) => net.send({ t: 'admin', a: 'form:' + (id || '') }),
+    };
+  }
   // mundo do servidor: botões do painel e conversa viram mensagens
   if (world) {
     world.destruction.hooks.onRebuild = () => net.send({ t: 'admin', a: 'rebuild' });
     world.npcs.respawn = () => net.send({ t: 'admin', a: 'respawnNpcs' });
     world.werewolf.bringNear = () => net.send({ t: 'admin', a: 'bringWolf' });
+    if (world.bosses?.view) world.bosses.view.myId = () => myId;
     if (world.bosses) world.bosses.actions = {
       spawn: (type) => net.send({ t: 'admin', a: 'bossSpawn:' + type }),
       clear: () => net.send({ t: 'admin', a: 'bossClear' }),
@@ -159,6 +169,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       ring.position.set(0, 0.42, 0.27);
       ch.model.torso.add(ring);
     }
+    if (forms && formOf.get(s.id)) forms.set(ch, formOf.get(s.id), { quiet: true });
     const weapons = createWeaponHolder(ch.model, { start: s.w || 'fists' });
     const r = { id: s.id, kind: s.k, name: s.n, ch, weapons, buf: [], stanceW: 0, tag: null };
     // lutador "de vitrine": só o que os efeitos precisam ler (estado vem do servidor)
@@ -198,6 +209,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (playerFighter.target === r.life) combat.setLock(null);
     r.tag?.remove();
     powerUp?.clear(r.ch);
+    forms?.forget(r.ch);
     remotes.delete(id);
   }
 
@@ -350,6 +362,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         // level/atributos de alguém (o meu inteiro; dos outros só o level aparece no nome)
         if (ev.t === myId) { if (progress) unpackProgress(ev.p, progress.state); }
         else { const r = remotes.get(ev.t); if (r) r.life.level = ev.p?.lv | 0; }
+        break;
+      }
+      case 'form': {
+        formOf.set(ev.a, ev.f || null);
+        const body = ev.a === myId ? player : remotes.get(ev.a)?.ch;
+        if (body && forms) forms.set(body, ev.f || null, { quiet: !!ev.q });
         break;
       }
       case 'pu': {

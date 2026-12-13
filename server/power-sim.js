@@ -18,7 +18,7 @@ import { createPowerUp } from '../src/powers/powerup.js';
 // ---------------------------------------------------------------------------
 const MAX_AIM = 450; // mira mais longe que isso é puxada para perto
 
-export function createPowerSim({ health, destruction, colliders, emit }) {
+export function createPowerSim({ health, destruction, colliders, emit, onRelease = null }) {
   const powers = createPowerSystem({
     scene: fakeScene, camera: new THREE.PerspectiveCamera(), player: { position: new THREE.Vector3() },
     fx: createNullFX(),
@@ -31,7 +31,7 @@ export function createPowerSim({ health, destruction, colliders, emit }) {
   powers.attachPowerUp(pu);
   const owner = new Map(); // corpo → jogador
   pu.hooks.onStart = (body, el) => { const p = owner.get(body); if (p) emit({ k: 'pu', a: p.id, s: 1, e: el }); };
-  pu.hooks.onRelease = (body, lv, ex) => { const p = owner.get(body); if (p) emit({ k: 'pu', a: p.id, s: ex ? 2 : 0, lv: +lv.toFixed(3) }); };
+  pu.hooks.onRelease = (body, lv, ex) => { const p = owner.get(body); if (p) { emit({ k: 'pu', a: p.id, s: ex ? 2 : 0, lv: +lv.toFixed(3) }); onRelease?.(p, lv, ex); } };
   pu.hooks.onBuff = (body, b) => { const p = owner.get(body); if (p) p.fighter.dmgMul = b ? b.dmg : 1; };
   function powerUp(p, on, element = 'fire') {
     owner.set(p.character, p);

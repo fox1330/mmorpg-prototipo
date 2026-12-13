@@ -58,6 +58,8 @@ export const BOSS_COMMON = {
   enrageDamage: 1.25,  // na fúria: dano (x)
   corpseTime: 15,      // segundos caído antes de sumir
   knockResist: 0.97,   // quanto ignora empurrões (1 = nada)
+  xp: 0,               // XP dado a cada jogador quando o boss é derrotado
+  xpRange: 150,        // ganha o XP quem estiver vivo até essa distância (m) na morte
 };
 
 const MODES = ['intro', 'idle', 'move', 'attack', 'dead'];

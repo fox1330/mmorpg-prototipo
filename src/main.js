@@ -28,6 +28,7 @@ import { createPowerUp, createPowerUpHud } from './powers/powerup.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress, unpackProgress } from './progress.js';
 import { createProgressUI } from './ui/progress-ui.js';
 import { createBossSystem } from './bosses/index.js';
+import { createForms } from './forms/index.js';
 import { createBossHud } from './bosses/hud.js';
 import { createHealth } from './health.js';
 import { createDeathFX } from './deathfx.js';
@@ -270,6 +271,7 @@ const bosses = createBossSystem({ scene, colliders, health, view: bossView, remo
   targets: () => [{ id: 'me', life: me, fighter: playerFighter, character: player }] });
 const bossHud = createBossHud({ bosses, getPos: () => player.position });
 bossView.hud = bossHud;
+bosses.hooks.onReward.push((id, xp) => { if (!MP && id === 'me') progress.actions.xp(xp); });
 // botões do painel (no multiplayer viram pedidos ao servidor: mp-game troca)
 bosses.actions = {
   spawn(type) {
@@ -283,15 +285,32 @@ bosses.actions = {
 keybinds.doc('Poderes', 'Usar poder 1 / 2 / 3', ['Digit1', 'Digit2', 'Digit3']);
 keybinds.doc('Poderes', 'Trocar elemento', ['KeyQ']);
 
+// ---------- Transformações (src/forms/): Power Up no máximo com os requisitos → forma (ex.: tigre) ----------
+const forms = createForms({ fx: powers.fx, shake: (a, p) => powers.ctx.shake(a, p) });
+// solo: muda aqui mesmo. Multiplayer (net/mp-game.js) troca por pedidos ao servidor.
+forms.actions = { revert: () => forms.set(player, null), test: (id) => forms.set(player, id || null) };
+forms.hooks.onChange.push((body, id) => { if (body === player && id) bossHud.title(body.form.name.toUpperCase(), 'transformação', 2.5); });
+
 // ---------- Power Up (segurar): fica mais forte por um tempo (src/powers/powerup.js) ----------
 const powerUp = createPowerUp({ powers, scene: fxScene });
+// segurou até o máximo (explodiu) com level e técnica suficientes → transforma (no multiplayer o servidor decide)
+powerUp.hooks.onRelease = (body, lv, ex) => {
+  if (MP || body !== player || !ex || player.form) return;
+  const id = forms.pick(progress.state);
+  if (id) forms.set(player, id);
+};
 powers.attachPowerUp(powerUp);
 // golpes também ficam mais fortes com o buff (no multiplayer quem calcula é o servidor)
 powerUp.hooks.onBuff = (body, b) => { if (body === player) playerFighter.dmgMul = b ? b.dmg : 1; };
 const puHud = createPowerUpHud({ powerUp, body: player, visible: () => powers.settings.enabled && powers.settings.hud });
 keybinds.define('powers.powerup', { keys: ['Digit4'], label: 'Power Up (segurar)', group: 'Poderes', hint: 'quanto mais segurar, mais forte' });
+let puTap = -1e9; // transformado: apertar duas vezes seguidas volta ao normal
 keybinds.on('powers.powerup', (e) => {
-  if (e?.repeat || !powers.settings.enabled || !me.alive || npcs.talking || keyguide.open || progressUI.open || player.action) return;
+  if (e?.repeat) return;
+  const now = performance.now();
+  if (player.form && me.alive && now - puTap < forms.settings.doubleTap * 1000) { puTap = -1e9; powerUp.cancel(player); forms.actions.revert(); return; }
+  puTap = now;
+  if (!powers.settings.enabled || !me.alive || npcs.talking || keyguide.open || progressUI.open || player.action) return;
   powerUp.start(player, { element: powers.settings.element });
 });
 keybinds.onUp('powers.powerup', () => { if (powerUp.chargeOf(player)) powerUp.release(player); });
@@ -338,7 +357,7 @@ const touch = MOBILE ? createTouchControls({ keyboard, tpc, canvas: renderer.dom
 const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, clouds, grass, leaves, lakes });
 // celular: começa e fica no Equilibrado (o F3 / botão de gráficos ainda deixa escolher outro)
 if (MOBILE) gfx.applyPreset('Equilibrado');
-const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, progress, bosses, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
+const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
   combatCtx: { combat, tpc, dummy, keyguide, player } });
 
 // ---------- Multiplayer ----------
@@ -349,6 +368,7 @@ if (MP) {
   const toSync = [
     ['combat', combat.settings],
     ['powerup', powerUp.settings],
+    ['forms', forms.settings],
     ['progress', progress.settings],
     ['bosses', bosses.settings],
     ...Object.entries(bosses.types).map(([id, T]) => ['boss_' + id, { s: T.settings, a: T.attacks }]),
@@ -369,7 +389,7 @@ if (MP) {
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { scene, colliders, player, me, health, combat, powers, powerUp, progress, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, progress, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
@@ -436,6 +456,8 @@ function frame() {
   powers.update(dt, renderer);
   if (!me.alive) powerUp.clear(player); // morreu: perde a carga e o buff
   powerUp.update(dt);
+  if (!MP && !me.alive && player.form) forms.set(player, null); // morreu: volta ao normal
+  forms.update(dt);
   puHud.update();
   applyEffects(progress.state, progress.settings, { life: me, fighter: playerFighter, character: player });
   progressUI.update();
@@ -466,6 +488,7 @@ try {
   powers.warmup({ onStep: () => gfx.compile() });
   powerUp.warmup({ onStep: () => gfx.compile() });
   bosses.warmup(() => gfx.compile());
+  forms.warmup(scene, () => gfx.compile());
   gfx.compile();
 } catch (e) { console.warn("[aquecimento]", e); }
 
@@ -479,4 +502,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { perf, player, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, progress, progressUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, get mp() { return mp; } };
+window.__game = { perf, player, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, get mp() { return mp; } };

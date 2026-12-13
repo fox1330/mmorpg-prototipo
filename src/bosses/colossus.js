@@ -464,7 +464,8 @@ function onEvent(view, ev, boss) {
     }
     case 'die': {
       view.fx.screenFlash(0.3, 0.8, '#ffb070');
-      view.hud?.title('DERROTADO', boss.def.name, 3);
+      const got = ev.xp && ev.to?.includes(view.myId?.() ?? 'me');
+      view.hud?.title('DERROTADO', got ? `${boss.def.name}  ·  +${ev.xp.toLocaleString('pt-BR')} XP` : boss.def.name, got ? 4 : 3);
       break;
     }
   }
@@ -501,7 +502,7 @@ function render(view, boss, dt) {
 export const colossus = {
   id: 'colossus', name: 'Colosso de Magma', title: 'COLOSSO DE MAGMA', subtitle: 'o gigante desperta',
   height: 12, radius: 3, colliderRadius: 2.6,
-  settings: { hp: 6000, speed: 3.4, scale: 1 },
+  settings: { hp: 6000, speed: 3.4, scale: 1, xp: 10000 },
   build, locomotion, deathPose, onEvent, render,
   attacks: [PUNCH, SLAM, BLAST, GRAB, ROAR],
 };

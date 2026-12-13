@@ -99,6 +99,12 @@ export function effects(st, s = PROGRESS_DEFAULTS) {
 // aplica no corpo: vida (essência extra, resistência), lutador (socos) e personagem (corrida)
 export function applyEffects(st, s, { life = null, fighter = null, character = null } = {}) {
   const e = effects(st, s);
+  // transformação (forms/): multiplica por cima dos atributos
+  const f = character?.form?.stats;
+  if (f) {
+    e.punch *= f.punch; e.power *= f.power; e.size *= f.size; e.run *= f.run;
+    e.resist = 1 - (1 - e.resist) * (1 - Math.min(0.9, Math.max(0, f.resist)));
+  }
   if (life) { life.essenceBonus = e.essence; life.resist = e.resist; life.level = st.level; }
   if (fighter) fighter.punchMul = e.punch;
   if (character) {

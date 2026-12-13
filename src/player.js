@@ -24,6 +24,7 @@ export function buildModel({ skinColor = 0xf0c9a0, clothColor = 0x2f5fa8, pantsC
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     m.castShadow = true;
+    m.userData.base = true; // corpo normal (forms/ esconde na transformação)
     parent.add(m);
     return m;
   };
