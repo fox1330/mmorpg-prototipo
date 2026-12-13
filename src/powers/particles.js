@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../terrain.js';
 import { env } from '../env.js';
+import { vortexField } from '../vortexfield.js';
 
 // ---------------------------------------------------------------------------
 // Sistema de partículas genérico para poderes (reutilizável por qualquer poder).
@@ -164,6 +165,8 @@ export class ParticleSystem {
       v[j] += (W.x - v[j]) * k;
       v[j + 1] += (0 - v[j + 1]) * k * 0.5 + this.buoy[i] * dt;
       v[j + 2] += (W.z - v[j + 2]) * k;
+      // redemoinhos (Tornado): leva a partícula em espiral
+      if (vortexField.list.length) vortexField.apply(p[j], p[j + 1], p[j + 2], v, j, dt);
       // turbulência: redemoinhos baratos (senos com fase por partícula)
       const tb = this.turb[i];
       if (tb > 0) {

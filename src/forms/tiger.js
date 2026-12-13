@@ -165,14 +165,14 @@ export const tiger = {
   build: buildTiger,
   // valores padrão (painel dev): como chega na forma e quanto fica mais forte
   defaults: {
-    minLevel: 100,    // level mínimo
-    minTech: 70,      // pontos mínimos em Técnica
+    minLevel: 1,    // level mínimo
+    minTech: 0,      // pontos mínimos em Técnica
     scale: 1.3,       // tamanho do corpo (x)
     punch: 1.8,       // dano dos golpes (x)
     power: 1.5,       // dano dos poderes (x)
     size: 1.25,       // tamanho dos poderes (x)
     resist: 0.35,     // menos dano sofrido (0..0.9)
-    run: 1.15,        // velocidade de corrida (x)
+    run: 1.40,        // velocidade de corrida (x)
   },
   // pede: level e técnica
   eligible: (st, s) => !!st && st.level >= s.minLevel && (st.attrs?.tech || 0) >= s.minTech,

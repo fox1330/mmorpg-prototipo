@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../../terrain.js';
 import { wind } from '../../wind.js';
+import { vortexField } from '../../vortexfield.js';
+import { RAMPS } from '../particles.js';
 
 // Tornado (poder segurável): enquanto a tecla fica apertada, o céu fecha em volta, um funil
 // desce da nuvem até o chão e anda devagar para onde a câmera aponta. Quem chega perto é
@@ -40,6 +42,7 @@ function funnelMaterial() {
       uTime: { value: 0 }, uBottom: { value: new THREE.Vector3() }, uTop: { value: new THREE.Vector3() },
       uR0: { value: 0.5 }, uR1: { value: 6 }, uFlare: { value: 2.4 }, uReach: { value: 1 },
       uOpacity: { value: 1 }, uDark: { value: 0.3 }, uSpin: { value: 1 }, uSeed: { value: 0 }, uWobble: { value: 1 },
+      uFire: { value: 0 }, uFireGlow: { value: 0.6 },
       uLight: { value: new THREE.Color(0.78, 0.8, 0.82) }, uShade: { value: new THREE.Color(0.2, 0.22, 0.25) },
     }]),
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
@@ -75,7 +78,7 @@ function funnelMaterial() {
     fragmentShader: /* glsl */ `
       #include <common>
       #include <fog_pars_fragment>
-      uniform float uTime, uReach, uOpacity, uDark, uSpin, uSeed;
+      uniform float uTime, uReach, uOpacity, uDark, uSpin, uSeed, uFire, uFireGlow;
       uniform vec3 uLight, uShade;
       varying float vH;
       varying vec2 vDir;
@@ -94,11 +97,19 @@ function funnelMaterial() {
         float grow = smoothstep(cut - 0.02, cut + 0.1, vH);
         float top = 1.0 - smoothstep(0.9, 1.0, vH) * 0.6;   // entra na nuvem
         float alpha = (0.35 + 0.65 * dens) * rim * grow * top * uOpacity * (0.75 + 0.25 * uDark);
-        if (alpha < 0.01) discard;
         // claro no meio, escuro nas dobras e mais escuro em cima; uDark escurece tudo
         float shade = n * 0.8 + 0.2 + vFacing * 0.25 - vH * 0.25;
         vec3 col = mix(uShade, uLight, clamp(shade, 0.0, 1.0));
         col = mix(col, uShade * 0.6, uDark * 0.55);
+        // tornado de fogo: labaredas subindo enroladas (mais embaixo), fumaça escura entre elas
+        if (uFire > 0.001) {
+          float fl = fbm(vec3(cos(a) * 2.4, sin(a) * 2.4, vH * 30.0 - uTime * 3.0 + uSeed * 2.0));
+          float fm = uFire * smoothstep(0.3, 0.72, fl + (1.0 - vH) * 0.3 * uFire) * (1.0 - vH * 0.55);
+          vec3 hot = mix(vec3(0.85, 0.2, 0.03), vec3(1.0, 0.62, 0.2), smoothstep(0.45, 0.9, fl)) * (1.0 + uFireGlow * 1.4);
+          col = mix(col * (1.0 - 0.55 * uFire), hot, clamp(fm * 1.4, 0.0, 1.0));
+          alpha = max(alpha, clamp(fm * 1.5, 0.0, 1.0) * rim * grow * top * uOpacity);
+        }
+        if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
         #include <fog_fragment>
       }`,
@@ -113,7 +124,7 @@ function cloudMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uRadius: { value: 100 }, uSag: { value: 10 },
-      uCover: { value: 0 }, uDark: { value: 0.5 }, uSeed: { value: 0 }, uHole: { value: 3 },
+      uCover: { value: 0 }, uDark: { value: 0.5 }, uSeed: { value: 0 }, uHole: { value: 3 }, uFire: { value: 0 },
       uLight: { value: new THREE.Color(0.52, 0.55, 0.58) }, uShade: { value: new THREE.Color(0.1, 0.11, 0.13) },
     }]),
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
@@ -139,7 +150,7 @@ function cloudMaterial() {
     fragmentShader: /* glsl */ `
       #include <common>
       #include <fog_pars_fragment>
-      uniform float uTime, uRadius, uCover, uDark, uSeed, uHole;
+      uniform float uTime, uRadius, uCover, uDark, uSeed, uHole, uFire;
       uniform vec3 uLight, uShade;
       varying vec2 vP;
       varying float vD;
@@ -160,13 +171,49 @@ function cloudMaterial() {
         if (alpha < 0.01) discard;
         vec3 col = mix(uShade, uLight, clamp(n2 * 0.9 + (1.0 - uDark) * 0.35, 0.0, 1.0));
         col *= 1.0 - 0.35 * uDark * (1.0 - vD);       // mais escuro no meio
+        col += vec3(0.6, 0.22, 0.05) * uFire * (1.0 - smoothstep(0.0, 0.45, vD)); // fogo iluminando a nuvem por baixo
         gl_FragColor = vec4(col, alpha);
         #include <fog_fragment>
       }`,
   });
 }
 
+// ---------- linhas de ar em espiral (sucção perto do funil) ----------
+// Cada linha é uma fita voltada para a câmera que corre por uma espiral logarítmica: começa
+// longe (raio da sucção), gira e se fecha sobre o funil subindo um pouco. A cabeça é visível
+// e o rabo some. Recalculada na CPU todo quadro (poucas linhas, poucos pontos).
+const SP = 12; // pontos por linha
+function spiralMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uOpacity: { value: 0.5 }, uColor: { value: new THREE.Color(0.9, 0.92, 0.94) } }]),
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_vertex>
+      attribute float aAlpha;
+      varying float vA; varying float vS;
+      void main() {
+        vA = aAlpha; vS = uv.y;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_fragment>
+      uniform float uOpacity; uniform vec3 uColor;
+      varying float vA; varying float vS;
+      void main() {
+        float a = vA * (1.0 - abs(vS * 2.0 - 1.0)) * uOpacity;  // borda da fita suave
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(uColor, a);
+        #include <fog_fragment>
+      }`,
+  });
+}
+
 // cores das partículas (≤ 1: sem brilho)
+const FIRE_DIM = [new THREE.Color(1.0, 0.55, 0.15), new THREE.Color(0.85, 0.25, 0.04), new THREE.Color(0.25, 0.05, 0.01)];
 const DUST = [new THREE.Color(0.62, 0.58, 0.52), new THREE.Color(0.52, 0.5, 0.47), new THREE.Color(0.42, 0.41, 0.4)];
 const DEBRIS = [new THREE.Color(0.3, 0.24, 0.17), new THREE.Color(0.24, 0.2, 0.15), new THREE.Color(0.2, 0.17, 0.13)];
 const GRASS = [new THREE.Color(0.32, 0.5, 0.16), new THREE.Color(0.27, 0.4, 0.13), new THREE.Color(0.22, 0.3, 0.1)];
@@ -186,9 +233,9 @@ export function windTornado() {
       hideWeapon: true,
       maxTime: 10,       // quanto tempo pode segurar (s)
       speed: 4,          // velocidade do tornado (m/s): lento
-      turn: 1.2,         // quão rápido vira para onde a câmera aponta (rad/s)
-      startDist: 14,     // distância da frente do personagem onde ele desce (m)
-      maxDist: 70,       // não se afasta mais que isso do personagem (m)
+      turn: 2.5,         // quão rápido vira na direção da mira (rad/s)
+      minDist: 10,       // aparece/anda no mínimo a essa distância do personagem (m)
+      maxDist: 70,       // aparece/anda no máximo a essa distância do personagem (m)
       damage: 0.8,       // dano nas casas por segundo
       bosses: false,     // levanta bosses também
       // tamanho e força: "size" vem multiplicado pela Técnica (e pelo Power Up).
@@ -211,6 +258,18 @@ export function windTornado() {
       clouds: 1,         // tamanho da nuvem de tempestade (x)
       storm: 1,          // escurece o céu e a luz (0 = não)
       particles: 1,      // poeira, detritos e grama (x)
+      suction: 1.8,      // raio da sucção em espiral (x alcance); mais longe é só ventania
+      spiralLines: 1,    // linhas de ar em espiral sendo sugadas (x)
+      spiralOpacity: 0.4,// quanto as linhas aparecem
+      spiralTurns: 1.3,  // voltas que o ar dá até chegar no funil
+      particleSwirl: 1,  // quanto o tornado arrasta as partículas do mundo em espiral (x; 0 = nada)
+      // tornado de fogo: passando por chamas (gente, casas ou chão pegando fogo) ele pega fogo
+      fireAbsorb: 0.12,  // quanto cada chama perto acende o tornado (por segundo)
+      fireDecay: 0.03,   // quanto o fogo apaga por segundo longe das chamas
+      fireReach: 1.2,    // distância em que ele sente as chamas (x alcance)
+      fireDamage: 1.6,   // dano no fogo máximo (x)
+      fireSpread: 1,     // põe fogo em quem é sugado e no chão por onde passa (0 = não)
+      fireGlow: 0.6,     // brilho das chamas (0 = sem brilho)
       // tempos (s)
       cloudTime: 1.0,    // nuvens fechando antes do funil
       descendTime: 1.6,  // funil descendo da nuvem até o chão
@@ -235,17 +294,39 @@ export function windTornado() {
       const CLOUD_R = (70 + W * 9) * s.clouds;
       const Q = () => fx.settings.quality * s.particles;
 
-      // direção inicial (câmera) e ponto onde desce
-      const heading = new THREE.Vector3();
-      const camHoriz = (out) => {
-        const r = ctx.aimRay();
-        out.set(r.dir.x, 0, r.dir.z);
-        if (out.lengthSq() < 1e-4) out.set(Math.sin(player.facing), 0, Math.cos(player.facing));
-        return out.normalize();
+      // ---------- mira ----------
+      // ponto no chão (horizontal) entre minDist e maxDist do personagem
+      const clampDist = (p) => {
+        const dx = p.x - player.position.x, dz = p.z - player.position.z;
+        let d = Math.hypot(dx, dz);
+        let nx = dx, nz = dz;
+        if (d < 1e-3) { nx = Math.sin(player.facing); nz = Math.cos(player.facing); d = 1e-3; } else { nx /= d; nz /= d; }
+        const c = THREE.MathUtils.clamp(d, s.minDist, Math.max(s.minDist, s.maxDist));
+        p.set(player.position.x + nx * c, 0, player.position.z + nz * c);
+        p.y = terrainHeight(p.x, p.z);
+        return p;
       };
-      camHoriz(heading);
-      const pos = player.position.clone().addScaledVector(heading, s.startDist);
-      pos.y = terrainHeight(pos.x, pos.z);
+      // onde o raio da mira toca o chão (olhando para o céu: o mais longe permitido nessa direção)
+      const aimGround = (out) => {
+        const { origin: o, dir: d } = ctx.aimRay();
+        const start = Math.max(0, o.distanceTo(player.position) - 1), far = start + s.maxDist * 2.5 + 20;
+        let prev = start, hit = -1;
+        for (let t = start; t < far; t += 1.5) {
+          if (o.y + d.y * t < terrainHeight(o.x + d.x * t, o.z + d.z * t)) {
+            let a = prev, b = t;
+            for (let i = 0; i < 6; i++) { const m = (a + b) / 2; if (o.y + d.y * m < terrainHeight(o.x + d.x * m, o.z + d.z * m)) b = m; else a = m; }
+            hit = b; break;
+          }
+          prev = t;
+        }
+        if (hit >= 0) out.copy(o).addScaledVector(d, hit);
+        else out.set(player.position.x + d.x * 1e3, 0, player.position.z + d.z * 1e3); // céu: vai até o máximo
+        return clampDist(out);
+      };
+      // aparece no ponto mirado (ctx.aim também acerta seres; no servidor vem do navegador)
+      const pos = clampDist(ctx.aim());
+      const heading = new THREE.Vector3(pos.x - player.position.x, 0, pos.z - player.position.z).normalize();
+      const target = pos.clone();
       const top = pos.clone(); top.y += H;   // topo do funil (segue a base com atraso)
       const shown = pos.clone();             // posição desenhada (navegador no multiplayer: vem do servidor)
       const srv = pos.clone();
@@ -275,6 +356,7 @@ export function windTornado() {
 
       // ---------- desenho ----------
       const layers = [], clouds = [];
+      let spiral = null;
       if (!headless) {
         // funil: núcleo mais denso + casca externa mais larga e mais lenta
         const LAY = [
@@ -292,6 +374,28 @@ export function windTornado() {
           ctx.scene.add(mesh);
           layers.push({ mesh, u, ...l });
         }
+        // linhas de ar em espiral
+        const n = Math.round(70 * s.spiralLines * Math.min(1.5, fx.settings.quality) * (0.7 + 0.6 * g));
+        if (n > 0 && s.spiralOpacity > 0) {
+          const geo = new THREE.BufferGeometry();
+          const V = n * SP * 2;
+          const uv = new Float32Array(V * 2), idx = [];
+          for (let i = 0; i < n; i++) for (let j = 0; j < SP; j++) {
+            const v0 = (i * SP + j) * 2;
+            uv[v0 * 2 + 1] = 0; uv[v0 * 2 + 3] = 1;
+            if (j < SP - 1) idx.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2);
+          }
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(V * 3), 3).setUsage(THREE.DynamicDrawUsage));
+          geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(V), 1).setUsage(THREE.DynamicDrawUsage));
+          geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          geo.setIndex(idx);
+          const mesh = new THREE.Mesh(geo, spiralMaterial());
+          mesh.frustumCulled = false; mesh.renderOrder = 6;
+          ctx.scene.add(mesh);
+          const lines = [];
+          for (let i = 0; i < n; i++) lines.push(newLine({}, Math.random()));
+          spiral = { mesh, geo, lines, u: mesh.material.uniforms };
+        }
         for (let i = 0; i < 2; i++) {
           const mesh = new THREE.Mesh(cloudGeo, cloudMaterial());
           mesh.frustumCulled = false; mesh.renderOrder = 5;
@@ -306,6 +410,9 @@ export function windTornado() {
 
       // ---------- estado ----------
       let t = 0, life = 0, reach = 0, cover = 0, dmgT = 0, netT = 0, houseT = 0;
+      let fire = 0, fireV = 0, srvFire = 0, igniteT = 0, lightT = 0, fireAcc = 0, emberAcc = 0;
+      const ownFlames = new Set(); // chamas que o próprio tornado acendeu (não alimentam ele)
+      const swirl = headless ? null : vortexField.add({ radius: 1, height: 1 });
       let dustAcc = 0, debrisAcc = 0, grassAcc = 0;
       const want = new THREE.Vector3(), tmp = new THREE.Vector3(), v = new THREE.Vector3();
       const acc = new Map(); // ser → dano acumulado
@@ -318,7 +425,67 @@ export function windTornado() {
         if (!mirror) ctx.net({ r: 1, p: [+pos.x.toFixed(2), +pos.z.toFixed(2)] });
       }
 
+      // linha nova: ângulo, altura e velocidade sorteados; p = quanto já andou (0 longe, 1 no funil)
+      function newLine(l = {}, p = 0) {
+        l.p = p; l.a0 = rnd(0, TAU); l.h = rnd(0.2, 2.5 + W * 0.15); l.v = rnd(0.35, 0.6); l.len = rnd(0.12, 0.22);
+        l.w = rnd(0.05, 0.12) * (1 + g); l.op = rnd(0.5, 1);
+        return l;
+      }
+      const _p = new THREE.Vector3(), _q = new THREE.Vector3(), _side = new THREE.Vector3(), _view = new THREE.Vector3();
+      // ponto da espiral em p (0..1): raio fecha do raio da sucção até perto do funil, girando no sentido do vento
+      function spiralAt(l, p, R, rIn, ground, out) {
+        const r = rIn + (R - rIn) * Math.pow(1 - p, 1.4);
+        const a = l.a0 - s.spiralTurns * TAU * Math.log(R / r) / Math.log(R / rIn);
+        out.set(shown.x + Math.sin(a) * r, 0, shown.z + Math.cos(a) * r);
+        out.y = Math.max(ground, terrainHeight(out.x, out.z)) + l.h + p * p * (3 + H * 0.12);
+        return out;
+      }
+      function drawSpiral(dt, k) {
+        if (!spiral) return;
+        const R = REACH * s.suction, rIn = Math.max(0.6, W * 0.5 * s.tipWidth + 0.5);
+        const ground = terrainHeight(shown.x, shown.z) - 50;
+        const pos = spiral.geo.attributes.position.array, al = spiral.geo.attributes.aAlpha.array;
+        const cam = ctx.camera.position;
+        spiral.u.uOpacity.value = s.spiralOpacity * k;
+        let vi = 0;
+        for (const l of spiral.lines) {
+          l.p += dt * l.v * (0.5 + 0.5 * k) * (1 + l.p * 1.5); // acelera chegando no funil
+          if (l.p >= 1) newLine(l);
+          for (let j = 0; j < SP; j++) {
+            const pj = Math.max(0, l.p - (j / (SP - 1)) * l.len);
+            spiralAt(l, pj, R, rIn, ground, _p);
+            spiralAt(l, Math.max(0, pj - 0.01), R, rIn, ground, _q);
+            // fita voltada para a câmera: largura perpendicular ao caminho e à visão
+            _side.subVectors(_p, _q); _view.subVectors(cam, _p);
+            _side.cross(_view).normalize().multiplyScalar(l.w * (1 + pj));
+            const fade = Math.min(1, l.p * 6) * Math.min(1, (1 - l.p) * 5); // entra longe, some no funil
+            const a = (1 - j / (SP - 1)) * fade * l.op;
+            pos[vi * 3] = _p.x - _side.x; pos[vi * 3 + 1] = _p.y - _side.y; pos[vi * 3 + 2] = _p.z - _side.z; al[vi++] = a;
+            pos[vi * 3] = _p.x + _side.x; pos[vi * 3 + 1] = _p.y + _side.y; pos[vi * 3 + 2] = _p.z + _side.z; al[vi++] = a;
+          }
+        }
+        spiral.geo.attributes.position.needsUpdate = true;
+        spiral.geo.attributes.aAlpha.needsUpdate = true;
+      }
+
+      // chamas perto da base acendem o tornado; longe delas ele apaga devagar
+      function absorbFire(dt, k) {
+        let sum = 0;
+        const R = REACH * s.fireReach * k;
+        for (const b of fx.burning || []) {
+          if (ownFlames.has(b.pos)) continue;
+          const dx = b.pos.x - pos.x, dz = b.pos.z - pos.z;
+          if (dx * dx + dz * dz > R * R) continue;
+          sum += Math.min(1, b.left / 2) * (0.5 + Math.min(3, b.radius) * 0.5);
+        }
+        fire = THREE.MathUtils.clamp(fire + dt * (s.fireAbsorb * sum - s.fireDecay * (1 - Math.min(1, sum))), 0, 1);
+        // esquece chamas que já apagaram
+        if (ownFlames.size > 40) for (const p of ownFlames) if (!(fx.burning || []).some((b) => b.pos === p)) ownFlames.delete(p);
+      }
+
       function cleanup() {
+        if (swirl) vortexField.remove(swirl);
+        if (spiral) { ctx.scene.remove(spiral.mesh); spiral.geo.dispose(); spiral.mesh.material.dispose(); spiral = null; }
         for (const l of [...layers, ...clouds]) { ctx.scene.remove(l.mesh); l.mesh.material.dispose(); }
         layers.length = clouds.length = 0;
       }
@@ -336,7 +503,7 @@ export function windTornado() {
           const R = REACH * k + e.radius;
           if (d > R || e.pos.y - pos.y > H * 0.6) continue;
           const f = 1 - d / R;   // 1 no centro, 0 na borda
-          acc.set(e, (acc.get(e) || 0) + DPS * (s.edgeDamage + (1 - s.edgeDamage) * f) * dt * k);
+          acc.set(e, (acc.get(e) || 0) + DPS * lerp(1, s.fireDamage, fire) * (s.edgeDamage + (1 - s.edgeDamage) * f) * dt * k);
           if (!tick) continue;
           // gira em volta (tangente), puxa para dentro e levanta
           const nx = d > 0.01 ? dx / d : 1, nz = d > 0.01 ? dz / d : 0;
@@ -346,8 +513,16 @@ export function windTornado() {
           const vy = big ? 0 : LIFT * f * k * (0.5 + Math.random() * 0.5);
           const amount = acc.get(e) || 0;
           acc.set(e, 0);
-          const res = amount > 0 ? ctx.damage(e, amount, { element: 'wind', dk: 1 - f, knock: { x: vx * 2, z: vz * 2 } }) : null;
-          if (!res?.killed) e.knock(vx, vy, vz);
+          const res = amount > 0 ? ctx.damage(e, amount, { element: fire > 0.5 ? 'fire' : 'wind', dk: 1 - f, knock: { x: vx * 2, z: vz * 2 } }) : null;
+          if (!res?.killed) {
+            e.knock(vx, vy, vz);
+            // tornado de fogo: quem é sugado pega fogo
+            if (fire > 0.25 && s.fireSpread > 0) {
+              health.addDot(e, health.settings.fireDps * fire * s.fireSpread, 3);
+              fx.burn(e.pos, { duration: 3, radius: e.radius + 0.2, height: e.height || 1.6 });
+              ownFlames.add(e.pos);
+            }
+          }
         }
         if (tick) dmgT = 0;
         // casas (o navegador no multiplayer recebe o estado das casas do servidor)
@@ -376,6 +551,7 @@ export function windTornado() {
           u.uReach.value = k;
           u.uOpacity.value = s.opacity * l.op;
           u.uSpin.value = 1.6 * s.spin * l.spin;
+          u.uFire.value = fireV; u.uFireGlow.value = s.fireGlow;
         }
         for (const c of clouds) {
           const u = c.u;
@@ -384,6 +560,7 @@ export function windTornado() {
           u.uCover.value = cover;
           u.uSag.value = H * 0.12 * cover;
           u.uHole.value = W * 0.4;
+          u.uFire.value = fireV * cover;
         }
         // céu escuro e luz fraca perto do tornado (main.js → dayNight.setStorm)
         if (s.storm > 0 && world.setStorm) {
@@ -391,7 +568,33 @@ export function windTornado() {
           world.setStorm(cover * (0.35 + 0.65 * DARK) * s.storm * (1 - THREE.MathUtils.smoothstep(dc, CLOUD_R * 0.5, CLOUD_R * 1.4)));
         }
         // vento local: a grama e as árvores giram e são puxadas em volta do funil
-        if (k > 0.02) wind.setGust(base, REACH * 1.6, WIND * k);
+        // perto: sucção em espiral; longe (até 3x o alcance): ventania soprando para fora
+        if (k > 0.02) wind.setGust(base, REACH * 3, WIND * k, 1, REACH * s.suction);
+        drawSpiral(dt, k);
+        // partículas do mundo (poeira, fogo, fumaça...) entram na espiral
+        if (swirl) Object.assign(swirl, { x: base.x, y: base.y, z: base.z, radius: REACH * s.suction, height: H,
+          spin: (6 + PULL * 1.2) * k * s.particleSwirl, pull: (2 + PULL * 0.35) * k * s.particleSwirl, lift: (2 + LIFT * 0.6) * k * s.particleSwirl });
+        // fogo: labaredas e brasas subindo enroladas no funil, luz laranja na base
+        if (fireV > 0.03 && k > 0.5) {
+          fireAcc += dt * 160 * fireV * Q();
+          while (fireAcc >= 1) {
+            fireAcc -= 1;
+            const h = Math.pow(Math.random(), 1.8) * 0.6, a = rnd(0, TAU);
+            const rr = W * 0.5 * (s.tipWidth + (1 - s.tipWidth) * Math.pow(h, s.flare)) * rnd(0.7, 1.15) + 0.3;
+            const x = base.x + (top.x - base.x) * h + Math.sin(a) * rr, z = base.z + (top.z - base.z) * h + Math.cos(a) * rr;
+            fx.fire.emit({ pos: new THREE.Vector3(x, base.y + h * H + 0.2, z), vel: new THREE.Vector3(Math.cos(a) * 4, rnd(2, 5), -Math.sin(a) * 4),
+              life: rnd(0.5, 1.1), size: [rnd(0.8, 1.6) * (1 + g), 0.3], ramp: s.fireGlow > 0.3 ? RAMPS.fire : FIRE_DIM, alpha: 0.6, drag: 0.6, buoyancy: 2, turbulence: 2, ground: false });
+          }
+          emberAcc += dt * 30 * fireV * Q();
+          while (emberAcc >= 1) {
+            emberAcc -= 1;
+            const a = rnd(0, TAU), rr = rnd(0.3, 1) * REACH;
+            fx.embers.emit({ pos: new THREE.Vector3(base.x + Math.sin(a) * rr, base.y + rnd(0.2, 3), base.z + Math.cos(a) * rr), vel: new THREE.Vector3(0, rnd(1, 4), 0),
+              life: rnd(1, 2.2), size: [0.12, 0.05], ramp: RAMPS.ember, drag: 0.5, buoyancy: 1.5 });
+          }
+          lightT -= dt;
+          if (lightT <= 0 && s.fireGlow > 0) { lightT = 0.2; fx.light(new THREE.Vector3(base.x, base.y + 4, base.z), 0xff6a20, (4 + 22 * fireV) * s.fireGlow, REACH * 3, 0.3); }
+        }
         // partículas na base: nuvem de poeira girando, detritos e grama arrancada
         if (k > 0.85) {
           const spinV = 6 + PULL;
@@ -433,6 +636,7 @@ export function windTornado() {
         onNet(d) {
           if (!mirror) return;
           if (d.p) srv.set(d.p[0], 0, d.p[1]);
+          if (d.f != null) srvFire = d.f;
           if (d.r) { if (!released) { released = true; endT = 0; endPose(); } }
         },
         update(dt) {
@@ -451,27 +655,46 @@ export function windTornado() {
             if (reach <= 0) cover = Math.max(0, cover - dt / CLOUD_T);
           }
           const k = THREE.MathUtils.smoothstep(reach, 0, 1);
-          // anda devagar para onde a câmera aponta (no servidor: mira mandada pelo navegador)
+          // anda devagar até o ponto da mira (no servidor: mira mandada pelo navegador)
           if (!released) {
-            camHoriz(want);
-            const cur = Math.atan2(heading.x, heading.z), tgt = Math.atan2(want.x, want.z);
-            const diff = Math.atan2(Math.sin(tgt - cur), Math.cos(tgt - cur));
-            const na = cur + THREE.MathUtils.clamp(diff, -s.turn * dt, s.turn * dt);
-            heading.set(Math.sin(na), 0, Math.cos(na));
-            pos.addScaledVector(heading, s.speed * dt * (0.3 + 0.7 * k));
-            // preso a uma distância máxima do personagem
-            tmp.subVectors(pos, player.position).setY(0);
-            if (tmp.length() > s.maxDist) pos.copy(player.position).addScaledVector(tmp.normalize(), s.maxDist);
-            pos.y = terrainHeight(pos.x, pos.z);
+            aimGround(target);
+            want.set(target.x - pos.x, 0, target.z - pos.z);
+            const dist = want.length();
+            if (dist > 0.4) {
+              const cur = Math.atan2(heading.x, heading.z), tgt = Math.atan2(want.x, want.z);
+              const diff = Math.atan2(Math.sin(tgt - cur), Math.cos(tgt - cur));
+              const na = cur + THREE.MathUtils.clamp(diff, -s.turn * dt, s.turn * dt);
+              heading.set(Math.sin(na), 0, Math.cos(na));
+              // freia chegando no ponto (e enquanto ainda está virando)
+              const step = s.speed * dt * (0.3 + 0.7 * k) * Math.max(0.25, Math.cos(diff));
+              pos.addScaledVector(heading, Math.min(step, dist));
+            }
+            clampDist(pos);
           }
           if (mirror) {
             // segue o servidor, com a previsão local para não ficar travado
             pos.lerp(tmp.set(srv.x, pos.y, srv.z), 1 - Math.exp(-dt * 3));
           } else {
             netT -= dt;
-            if (netT <= 0 && !released) { netT = 0.25; ctx.net({ p: [+pos.x.toFixed(2), +pos.z.toFixed(2)] }); }
+            if (netT <= 0 && !released) { netT = 0.25; ctx.net({ p: [+pos.x.toFixed(2), +pos.z.toFixed(2)], f: +fire.toFixed(2) }); }
           }
           shown.copy(pos);
+          // fogo: o servidor (ou o jogo solo) decide; o navegador no multiplayer segue
+          if (mirror) fire = srvFire;
+          else if (k > 0.3) {
+            absorbFire(dt, k);
+            // tornado de fogo deixa o chão pegando fogo por onde passa
+            igniteT -= dt;
+            if (fire > 0.5 && s.fireSpread > 0 && igniteT <= 0) {
+              igniteT = 0.5 / s.fireSpread;
+              const a = rnd(0, TAU), rr = Math.sqrt(Math.random()) * REACH * 0.7;
+              const p = new THREE.Vector3(pos.x + Math.sin(a) * rr, 0, pos.z + Math.cos(a) * rr);
+              p.y = terrainHeight(p.x, p.z);
+              fx.burn(p, { duration: rnd(3, 6), radius: rnd(0.6, 1.3), height: 1.2, offY: 0, rate: 0.9 });
+              ownFlames.add(p);
+            }
+          } else fire = Math.max(0, fire - dt * s.fireDecay);
+          fireV += (fire - fireV) * (1 - Math.exp(-dt * 2)) ;
           if (k > 0.3) pull(dt, k);
           if (!headless) draw(dt, k);
           if (released && reach <= 0 && cover <= 0) { ended = true; cleanup(); }

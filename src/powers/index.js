@@ -354,6 +354,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     explosions.update(dt);
     updateStowed();
     if (!world.headless) { fx.update(dt, camera, renderer); hud.update(); }
+    else fx.tickBurning?.(dt); // servidor: só conta o tempo das chamas (fx-null.js)
   }
 
   // ---------- HUD (barra de poderes + mira) ----------

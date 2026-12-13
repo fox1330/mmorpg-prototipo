@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { terrainHeight, LAKES } from './terrain.js';
 import { wind } from './wind.js';
 import { env } from './env.js';
+import { vortexField } from './vortexfield.js';
 
 // ---------------------------------------------------------------------------
 // Partículas de poeira e terra (simuladas na CPU, desenhadas como pontos macios).
@@ -246,6 +247,7 @@ export function createDust({ scene }) {
       vel[j] += (W.x - vel[j]) * k;
       vel[j + 2] += (W.z - vel[j + 2]) * k;
       vel[j + 1] += grav[i] * dt;
+      if (vortexField.list.length) vortexField.apply(pos[j], pos[j + 1], pos[j + 2], vel, j, dt); // redemoinhos (Tornado)
       vel[j + 1] *= 1 - Math.min(1, 0.6 * dt);
       pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
       const g = terrainHeight(pos[j], pos[j + 2]) + 0.05;

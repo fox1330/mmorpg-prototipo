@@ -43,6 +43,8 @@ export const wind = {
     uGustPos: { value: new THREE.Vector3(0, -9999, 0) },
     uGustRadius: { value: 1 },
     uGustStrength: { value: 0 },
+    // sucção em espiral perto do centro (ex.: Tornado): x = força (0..1), y = raio da sucção
+    uGustPull: { value: new THREE.Vector2(0, 0) },
     // Ondas de choque (poderes, explosões): até 4 ao mesmo tempo.
     // A = (x, z, frente da onda, raio máximo)  B = (dir x, dir z, cos do cone ou -2 = radial, força)
     uBlastA: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 1)) },
@@ -205,11 +207,14 @@ export const wind = {
       u.uBlastC.value[i].set(b.width, Math.max(1, b.speed), k.w, b.sustain ? -1 : k.z);
     }
   },
-  setGust(pos, radius, strength) {
+  // pull (0..1) e pullRadius: perto do centro o vento puxa para dentro girando (espiral);
+  // mais longe que pullRadius continua soprando para fora (ventania)
+  setGust(pos, radius, strength, pull = 0, pullRadius = 0) {
     const u = this.uniforms;
     u.uGustPos.value.copy(pos);
     u.uGustRadius.value = Math.max(radius, 0.01);
     u.uGustStrength.value = strength;
+    u.uGustPull.value.set(pull, Math.max(pullRadius, 0.01));
   },
   // Intensidade da rajada local sentida num ponto (0..strength)
   gustAt(p) {
@@ -225,6 +230,7 @@ export const GUST_GLSL = /* glsl */ `
 uniform vec3 uGustPos;
 uniform float uGustRadius;
 uniform float uGustStrength;
+uniform vec2 uGustPull;
 uniform vec4 uBlastA[8];
 uniform vec4 uBlastB[8];
 uniform vec4 uBlastC[8];
@@ -283,6 +289,14 @@ vec2 gustOffset(vec2 wp, float t) {
   vec2 tang = vec2(-n.y, n.x);
   // ondas saindo do centro + leve pulsar
   float wave = 0.55 + 0.45 * sin(t * 7.0 - dist * 1.6);
-  return res + (n * 0.8 + tang * 0.6) * f * wave * uGustStrength;
+  vec2 dir = n * 0.8 + tang * 0.6;
+  // sucção: perto do centro puxa para dentro girando, com ondas correndo para o meio
+  float pin = uGustPull.x * (1.0 - smoothstep(uGustPull.y * 0.55, uGustPull.y, dist));
+  if (pin > 0.0) {
+    float swirl = 0.6 + 0.4 * sin(t * 9.0 + dist * 1.8 + atan(d.y, d.x) * 2.0);
+    dir = mix(dir, (-n * 0.75 + tang * 1.1) * swirl / max(wave, 0.1), pin);
+    f = max(f, pin * (0.6 + 0.4 * (1.0 - dist / uGustPull.y)));
+  }
+  return res + dir * f * wave * uGustStrength;
 }
 `;
