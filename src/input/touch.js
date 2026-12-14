@@ -65,9 +65,9 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
     #touchui .btn small { position: absolute; bottom: -14px; left: 50%; transform: translateX(-50%); font-size: 9px; white-space: nowrap; text-shadow: 0 1px 2px #000; opacity: .9; }
     #touchui .btn.on { background: rgba(255,210,90,.55); border-color: #ffe7a0; transform: scale(.93); }
     #touchui .btn.hide { display: none; }
-    body.touch #powerbar { pointer-events: auto; bottom: 10px; }
+    body.touch #powerbar { pointer-events: auto; bottom: 10px; z-index: 9; }
     body.touch #powerbar .slot { touch-action: none; }
-    body.touch #powerel { pointer-events: auto; }
+    body.touch #powerel { pointer-events: auto; z-index: 9; }
     @media (orientation: portrait) {
       #touchui .btn.top { right: calc(var(--px, var(--x)) * var(--s)); top: calc(var(--py, var(--y)) * var(--s)); }
       body.touch #powerbar { bottom: calc(260px * var(--ts, 1)); }
@@ -187,7 +187,9 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
   const flying = () => !!player?.flying;
   // grupo de ação (canto de baixo, direita)
   addButton({ id: 'light', icon: '👊', label: 'Ataque', action: 'combat.light', place: { x: 22, y: 26, w: 78 } });
-  addButton({ id: 'heavy', icon: '💥', label: 'Pesado', action: 'combat.heavy', place: { x: 116, y: 18, w: 58 } });
+  addButton({ id: 'heavy', icon: '💥', label: 'Pesado (segurar)', action: 'combat.heavy', hold: true, place: { x: 116, y: 18, w: 58 } });
+  // agarrar: com alguém agarrado, segurar o pesado carrega o arremesso e soltar lança
+  addButton({ id: 'grab', icon: '✋', label: 'Agarrar', action: 'combat.grab', hold: false, place: { x: 190, y: 40, w: 50 } });
   addButton({ id: 'jump', icon: '⤒', label: 'Pular / subir', key: 'Space', place: { x: 30, y: 122, w: 60 } });
   addButton({ id: 'down', icon: '⤓', label: 'Descer', key: 'KeyC', show: flying, place: { x: 112, y: 100, w: 52 } });
   addButton({ id: 'dodge', icon: '↯', label: 'Esquiva', action: 'combat.dodge', show: () => !flying(), place: { x: 112, y: 100, w: 52 } });
