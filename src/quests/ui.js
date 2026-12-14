@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests } from './core.js';
+import { npcQuestIds, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests } from './core.js';
 import { terrainHeight } from '../terrain.js';
 
 // ---------------------------------------------------------------------------
@@ -51,7 +51,7 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
   npcs.hooks.dialog = (npc) => {
     if (!settings.enabled) return [];
     const defs = getDefs(), st = getState(), pages = [];
-    for (const q of turnIns(defs, st, npc.name)) {
+    for (const q of turnIns(defs, st, npc.name, npcQuestIds(npc))) {
       if (isComplete(st, q)) {
         pages.push({ title: '✔ ' + q.title, text: 'Fez tudo o que eu pedi?', sub: `Recompensa: ${rewardText(q.rewards, settings.xpMul)}`,
           choices: [
@@ -60,7 +60,7 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
           ] });
       } else pages.push({ title: q.title, text: q.progress, sub: objLines(q, st) });
     }
-    for (const q of offers(defs, st, npc.name, getLevel())) {
+    for (const q of offers(defs, st, npc.name, getLevel(), npcQuestIds(npc))) {
       pages.push({ title: '❗ ' + q.title, text: q.offer, sub: `${objLines(q, st)}\nRecompensa: ${rewardText(q.rewards, settings.xpMul)}`,
         choices: [
           { label: 'Aceitar', act: () => { actions.accept(q.id, npc); return [{ text: 'Conto com você!' }]; } },
@@ -72,9 +72,9 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
   npcs.hooks.mark = (npc) => {
     if (!settings.enabled || !settings.markers) return null;
     const defs = getDefs(), st = getState();
-    const ti = turnIns(defs, st, npc.name);
+    const ti = turnIns(defs, st, npc.name, npcQuestIds(npc));
     if (ti.some((q) => isComplete(st, q))) return '?';
-    if (offers(defs, st, npc.name, getLevel()).length) return '!';
+    if (offers(defs, st, npc.name, getLevel(), npcQuestIds(npc)).length) return '!';
     return ti.length ? '…' : null;
   };
 

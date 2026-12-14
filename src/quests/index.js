@@ -20,7 +20,13 @@ export function createQuestSystem({ health, players, onChange = () => {}, onRewa
   const byId = (id) => defs.find((d) => d.id === id) || null;
 
   const near = (p, npc) => !npc?.pos || Math.hypot(p.pos.x - npc.pos.x, p.pos.z - npc.pos.z) <= settings.giveRange + 1.5;
-  const matchNpc = (name, npc) => !npc || baseName(npc.name).toLowerCase() === String(name).toLowerCase();
+  // o NPC com lista de quests (editor) dá/recebe só as dela; sem lista vale o nome (giver / turnIn)
+  const matchNpc = (d, field, npc) => {
+    if (!npc) return true;
+    const byName = baseName(npc.name).toLowerCase() === String(d[field]).toLowerCase();
+    if (!Array.isArray(npc.quests)) return byName;
+    return npc.quests.includes(d.id) || (field === 'turnIn' && d.turnIn !== d.giver && byName);
+  };
 
   // mortes contam para quem tem a quest e está perto
   health.on('death', (e) => {
@@ -48,7 +54,7 @@ export function createQuestSystem({ health, players, onChange = () => {}, onRewa
     newState: newQuestState,
     accept(p, id, npc = null) {
       const d = byId(id);
-      if (!settings.enabled || !d || !p.quests || !matchNpc(d.giver, npc) || !near(p, npc)) return false;
+      if (!settings.enabled || !d || !p.quests || !matchNpc(d, 'giver', npc) || !near(p, npc)) return false;
       if (!canTake(p.quests, d, p.progress?.level || 1) || !accept(p.quests, d)) return false;
       if (npc) onTalk(p.quests, defs, npc.name); // já está falando com ele
       onPos(p.quests, defs, p.pos);
@@ -57,7 +63,7 @@ export function createQuestSystem({ health, players, onChange = () => {}, onRewa
     },
     turnIn(p, id, npc = null) {
       const d = byId(id);
-      if (!settings.enabled || !d || !p.quests || !matchNpc(d.turnIn, npc) || !near(p, npc) || !isComplete(p.quests, d)) return false;
+      if (!settings.enabled || !d || !p.quests || !matchNpc(d, 'turnIn', npc) || !near(p, npc) || !isComplete(p.quests, d)) return false;
       const r = turnIn(p.quests, d);
       applyRewards(r, { progress: p.progress, progressSettings: p.progressSettings, addXp, life: p.life, health, xpMul: settings.xpMul });
       onReward(p, r, d);

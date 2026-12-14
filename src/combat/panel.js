@@ -101,7 +101,8 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   const L = tpc.lockSettings;
   grow(fc.add(L, 'shoulder', -3, 3, 0.05).name('Para o lado (m)'));
   fc.add(L, 'pitch', -0.3, 1.2, 0.01).name('Inclinação');
-  fc.add(L, 'focus', 0, 1, 0.01).name('Olhar para o alvo');
+  fc.add(L, 'focus', 0, 1, 0.01).name('Olhar para o alvo (1 = no centro)');
+  grow(fc.add(L, 'smooth', 0.5, 30, 0.1).name('Suavidade ao seguir (menor = mais suave)'));
   grow(fc.add(L, 'turn', 0.5, 30, 0.1).name('Rapidez para virar'));
   grow(fc.add(L, 'distance', 2, 16, 0.1).name('Distância mínima'));
   fc.add(L, 'mouse', 0, 1, 0.01).name('Mouse ainda mexe (x)');

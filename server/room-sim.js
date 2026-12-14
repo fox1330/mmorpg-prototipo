@@ -9,11 +9,13 @@ import { wind } from '../src/wind.js';
 import { createRoomGlobals, useRoomGlobals } from './room-globals.js';
 import { createWorldSim } from './world-sim.js';
 import { createPowerSim } from './power-sim.js';
+import { linkCreaturePowers } from '../src/creatures/powers.js';
 import { applyCustomPowers } from '../src/powers/custom/index.js';
 import { createForms } from '../src/forms/index.js';
 import { createDive } from '../src/moves/dive.js';
 import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
 import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
+import { ECONOMY, addMoney } from '../src/economy/index.js';
 import { createQuestSystem } from '../src/quests/index.js';
 import { newQuestState, packQuests } from '../src/quests/core.js';
 import { applyMapColliders } from '../src/map/defaults.js';
@@ -72,6 +74,7 @@ export class RoomSim {
     this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e),
       onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
     if (creatures?.powers) applyCustomPowers(this.powers.powers, creatures.powers); // poderes do Criador de poder
+    linkCreaturePowers(this.world.creatures, this.powers.powers); // criaturas com ataques de poder elemental
 
     // queda rápida (no ar, segurando Ctrl): o impacto de verdade é calculado aqui
     this.dive = createDive({ powers: this.powers.powers, headless: true });
@@ -89,6 +92,7 @@ export class RoomSim {
     for (const p of this.powers.list) this.sync.register('pw.' + p.id, p.settings);
     this.sync.register('powerup', this.powers.powerUpSettings);
     this.sync.register('forms', this.forms.settings);
+    this.sync.register('economy', ECONOMY);
     this.sync.register('dive', this.dive.settings);
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
@@ -220,8 +224,8 @@ export class RoomSim {
       case 'qa': case 'qt': { // aceitar / entregar: confere o aldeão e a distância
         const n = this.world.npcs.list[c.i | 0];
         if (!n || n.dead || n.hidden) break;
-        if (c.t === 'qa') this.quests.accept(p, String(c.id), { name: n.name, pos: n.pos });
-        else this.quests.turnIn(p, String(c.id), { name: n.name, pos: n.pos });
+        if (c.t === 'qa') this.quests.accept(p, String(c.id), { name: n.name, pos: n.pos, quests: n.def?.quests });
+        else this.quests.turnIn(p, String(c.id), { name: n.name, pos: n.pos, quests: n.def?.quests });
         break;
       }
       case 'qx': this.quests.abandon(p, String(c.id)); break;
@@ -341,7 +345,8 @@ export class RoomSim {
   // o editor de criaturas salvou: catálogo ou pontos do mapa
   setCreatures(data, what) {
     useRoomGlobals(this.globals);
-    if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
+    if (what === 'npcs') this.world.npcs.setDefs(data.npcs);
+    else if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
     else if (what === 'spawns') this.world.creatures.setSpawns(data.spawns);
     else if (what === 'map') applyMapColliders(this.colliders, data.map);
     else if (what === 'powers') applyCustomPowers(this.powers.powers, data.powers); // Criador de poder
@@ -355,7 +360,8 @@ export class RoomSim {
     const n = Math.max(1, Math.min(1e7, +msg.n || 1));
     if (p && msg.a === 'xp') { addXp(p.progress, n, this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'lv') { addLevels(p.progress, Math.round(n), this.progressSettings); this.emitProgress(p); return; }
-    if (p && msg.a === 'lvReset') { p.progress = newProgress(); this.emitProgress(p); return; }
+    if (p && msg.a === 'money') { addMoney(p.progress, n); this.emitProgress(p); return; }
+    if (p && msg.a === 'lvReset') { const m = p.progress.money; p.progress = newProgress(); p.progress.money = m; this.emitProgress(p); return; }
     if (p && String(msg.a).startsWith('form:')) { this.setForm(p, String(msg.a).slice(5) || null); return; } // painel: testar forma
     if (p && String(msg.a).startsWith('q:')) { this.questAdmin(p, String(msg.a).slice(2)); return; } // painel: quests
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }

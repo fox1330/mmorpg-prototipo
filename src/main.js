@@ -25,6 +25,7 @@ import { createNPCs } from './npcs.js';
 import { createDestruction } from './destruction.js';
 import { loadModel, enableDropImport, pickFiles } from './models.js';
 import { createPowerSystem } from './powers/index.js';
+import { linkCreaturePowers, mirrorCreaturePowers } from './creatures/powers.js';
 import { registerAllPowers } from './powers/all.js';
 import { applyCustomPowers } from './powers/custom/index.js';
 import { createPowerUp, createPowerUpHud } from './powers/powerup.js';
@@ -52,6 +53,7 @@ import { buildWorldLayout } from './world/layout.js';
 import { dummySettings } from './combat/dummy.js';
 import { openLobby } from './ui/lobby.js';
 import { createMultiplayer } from './net/mp-game.js';
+import { ECONOMY, addMoney } from './economy/index.js';
 import { createQuestGame } from './quests/game.js';
 import { createPlayerLooks } from './playerdef/index.js';
 import { PLAYER_TUNE } from './playerdef/tune.js';
@@ -218,7 +220,7 @@ npcs.attachHealth(health);
 animals.attachHealth(health);
 if (MP) destruction.setRemote(true);
 const wolfLife = health.register({
-  kind: 'werewolf', name: 'Lobisomem', maxHp: health.baseHp('werewolf'), pos: werewolf.state.position,
+  kind: 'werewolf', typeId: 'werewolf', name: 'Lobisomem', maxHp: health.baseHp('werewolf'), pos: werewolf.state.position,
   get height() { return werewolf.settings.height; }, radius: 0.6,
   getRoot: () => werewolf.state.root, active: () => werewolf.state.loaded,
   knock: (vx, vy, vz) => werewolf.knockback(vx * 0.7, vy * 0.6, vz * 0.7),
@@ -262,6 +264,7 @@ const powers = createPowerSystem({
     isBusy: () => !!npcs.talking || progressUI.open,
     onNoEssence: (reason) => hud.noEssence(reason),
     setStorm: (k) => dayNight.setStorm(k), // céu de tempestade (Tornado)
+    focus: (out) => tpc.lockCenter(out), // alvo travado: os poderes vão nele
     targets: () => {
       const out = [];
       for (const e of health.entities) if (e !== me && e.alive && e.active()) out.push(e.pos);
@@ -279,10 +282,15 @@ health.setDeathFX(createDeathFX({ fx: powers.fx, health }));
 const isDown = (...c) => keyboard.has(...c);
 const combat = createCombat({
   fxScene, camera, tpc, keybinds, health, fx: powers.fx, shake, wind,
-  getMoveInput: () => ({
-    forward: (isDown('KeyW', 'ArrowUp') ? 1 : 0) - (isDown('KeyS', 'ArrowDown') ? 1 : 0),
-    right: (isDown('KeyD', 'ArrowRight') ? 1 : 0) - (isDown('KeyA', 'ArrowLeft') ? 1 : 0),
-  }),
+  getMoveInput: () => {
+    // teclado + joystick de toque (senão a esquiva no celular sempre vai para trás)
+    const v = keyboard.virtual;
+    const cl = (n) => Math.max(-1, Math.min(1, n));
+    return {
+      forward: cl((isDown('KeyW', 'ArrowUp') ? 1 : 0) - (isDown('KeyS', 'ArrowDown') ? 1 : 0) + (v?.forward || 0)),
+      right: cl((isDown('KeyD', 'ArrowRight') ? 1 : 0) - (isDown('KeyA', 'ArrowLeft') ? 1 : 0) + (v?.right || 0)),
+    };
+  },
   isBusy: () => !!npcs.talking || keyguide.open || progressUI.open,
   authority: !MP, // multiplayer: o servidor decide acertos e dano
 });
@@ -322,6 +330,8 @@ const creatureView = createCreatureViewKit({ scene, fx: powers.fx, shake, base: 
 const creatures = createCreatureSystem({ colliders, health, view: creatureView, remote: MP,
   targets: () => [{ id: 'me', life: me, fighter: playerFighter, character: player }] });
 creatures.hooks.onReward.push((id, xp) => { if (!MP && id === 'me') progress.actions.xp(xp); });
+// ataques com poderes elementais: solo lança aqui; multiplayer só desenha o que o servidor lançou
+if (MP) mirrorCreaturePowers(creatures, powers); else linkCreaturePowers(creatures, powers);
 creatures.actions = {
   spawn(id) {
     const d = creatures.defs.get(id), f = player.facing, dist = 4 + (d?.body.radius || 1) * 2;
@@ -334,6 +344,7 @@ creatures.actions = {
 if (!MP) {
   const getJson = (f) => fetch('assets/creatures/' + f, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   Promise.all([getJson('catalog.json'), getJson('spawns.json')]).then(([c, s]) => { creatures.setCatalog(c); creatures.setSpawns(s); });
+  getJson('npcs.json').then((n) => { if (n) npcs.setDefs(n); }); // aldeões do editor (aba NPCs)
 }
 // barra de vida grande: boss de verdade ou criatura marcada como boss (o mais perto)
 const crBossWrap = new WeakMap();
@@ -435,9 +446,10 @@ const saveProgress = () => { if (!MP) try { localStorage.setItem(PROGRESS_KEY, J
 progress.actions = {
   spend: (id) => { if (spend(progress.state, id, progress.settings)) saveProgress(); },
   xp: (n) => { addXp(progress.state, n, progress.settings); saveProgress(); },
+  money: (n) => { addMoney(progress.state, n); saveProgress(); },
   levels: (n) => { addLevels(progress.state, n, progress.settings); saveProgress(); },
   refund: () => { refund(progress.state); saveProgress(); },
-  reset: () => { Object.assign(progress.state, newProgress()); saveProgress(); },
+  reset: () => { const m = progress.state.money; Object.assign(progress.state, newProgress()); progress.state.money = m; saveProgress(); },
 };
 // ---------- Quests (src/quests/): aldeões dão quests com recompensa; dados em assets/quests/quests.json ----------
 // solo: conta aqui e salva neste navegador. Multiplayer: o servidor conta e dá a recompensa.
@@ -475,6 +487,7 @@ if (MP) {
     ['forms', forms.settings],
     ['dive', dive.settings],
     ['progress', progress.settings],
+    ['economy', ECONOMY],
     ['quests', quests.settings],
     ['bosses', bosses.settings],
     ...Object.entries(bosses.types).map(([id, T]) => ['boss_' + id, { s: T.settings, a: T.attacks }]),
@@ -502,7 +515,7 @@ if (MP) {
 }
 
 // ---------- Modo editor (F4, só administrador): criaturas do catálogo e pontos no mapa ----------
-const editor = createEditor({ MP, session, assetBase, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
+const editor = createEditor({ MP, session, assetBase, npcs, quests, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
 
 // ---------- Desempenho (F3): medidas e qualidade gráfica deste computador ----------
 const perf = createPerfPanel({ renderer, gfx, keybinds, presets: PRESETS.filter((p) => p !== 'Personalizado'), getNet: () => mp?.netStats || null, mobile: MOBILE ? 'Equilibrado' : null });

@@ -58,7 +58,10 @@ export class ThirdPersonCamera {
     // Alvo travado (combate): { pos: Vector3 vivo, height } ou null. Com alvo, a câmera fica
     // atrás do jogador olhando para o alvo, deslocada para o lado (ombro) para o alvo aparecer.
     this.lock = null;
-    this.lockSettings = { shoulder: 1.4, pitch: 0.2, focus: 0.75, turn: 7, distance: 6, mouse: 0.35 };
+    // focus 1 = alvo no centro da tela; smooth = rapidez com que o olhar acompanha o alvo (menor = mais suave)
+    this.lockSettings = { shoulder: 1.4, pitch: 0.2, focus: 1, turn: 7, distance: 6, mouse: 0.35, smooth: 7 };
+    this._focusPt = null; // ponto olhado no alvo (segue o alvo suavemente, inclusive ao trocar de alvo)
+    this._lockBlend = 0;  // 0..1: entra e sai do foco aos poucos
     this._shoulder = 0;  // deslocamento atual (suave ao entrar/sair)
     this._lookAt = new THREE.Vector3();
 
@@ -90,6 +93,11 @@ export class ThirdPersonCamera {
     this.yaw -= dx * k;
     this.pitch = THREE.MathUtils.clamp(this.pitch + dy * k, -0.35, 1.35);
   }
+  // centro do alvo travado (para a câmera e para a mira dos poderes)
+  lockCenter(out = new THREE.Vector3()) {
+    if (!this.lock) return null;
+    return out.copy(this.lock.pos).setY(this.lock.pos.y + (this.lock.height || 1.7) * 0.62);
+  }
   zoom(d) { this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + d, 2.5, 16); }
 
   update(dt, playerPos) {
@@ -120,6 +128,14 @@ export class ThirdPersonCamera {
     }
     this.distance += (wantDist - this.distance) * (1 - Math.exp(-10 * dt));
     this._shoulder += ((this.lock ? L.shoulder : 0) - this._shoulder) * (1 - Math.exp(-6 * dt));
+    const ks = 1 - Math.exp(-Math.max(0.5, L.smooth) * dt);
+    this._lockBlend += ((this.lock ? 1 : 0) - this._lockBlend) * ks;
+    if (this.lock) {
+      // centro do alvo (mesma altura da marca do alvo na tela)
+      const c = this.lockCenter(this._lockTmp || (this._lockTmp = new THREE.Vector3()));
+      if (!this._focusPt) this._focusPt = this._lookSm ? this._lookSm.clone() : c.clone();
+      this._focusPt.lerp(c, ks);
+    } else if (this._lockBlend < 0.01) this._focusPt = null;
 
     const cp = Math.cos(this.pitch);
     const pos = this.camera.position;
@@ -136,12 +152,8 @@ export class ThirdPersonCamera {
     if (pos.y < minY) pos.y = minY;
     // olha um pouco na direção do alvo (o alvo fica bem enquadrado)
     const look = this._lookAt.set(this.target.x + sx, this.target.y, this.target.z + sz);
-    if (this.lock) {
-      const ty = this.lock.pos.y + (this.lock.height || 1.6) * 0.6;
-      look.x += (this.lock.pos.x - look.x) * L.focus;
-      look.z += (this.lock.pos.z - look.z) * L.focus;
-      look.y += (ty - look.y) * L.focus * 0.6;
-    }
+    // travado: olha para o alvo (focus 1 = alvo bem no centro da tela)
+    if (this._focusPt) look.lerp(this._focusPt, L.focus * this._lockBlend);
     this._lookSm = this._lookSm || look.clone();
     this._lookSm.lerp(look, 1 - Math.exp(-14 * dt));
     this.camera.lookAt(this._lookSm);

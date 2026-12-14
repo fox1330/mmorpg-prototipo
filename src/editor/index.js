@@ -4,13 +4,15 @@ import { createMapTab } from './map-tab.js';
 import { createPlayerTab } from './player-tab.js';
 import { createMapBuilder } from './map-builder.js';
 import { createPowerTab } from './power-tab.js';
+import { createNpcTab } from './npc-tab.js';
+import { createQuestTab } from './quest-tab.js';
 
 // ---------------------------------------------------------------------------
 // Modo editor (F4): só para o administrador do jogo.
 //   • no computador do próprio servidor (localhost) libera sem senha;
 //   • pela internet, só quem entrou com a senha de admin;
 //   • no GitHub Pages sem servidor não aparece (não tem onde salvar).
-// Abas: Criaturas (catálogo: modelo, animações, ataques, hitboxes, atributos), Jogador (modelo,
+// Abas: Quests (criar e editar sem programar: objetivos, recompensas, textos), NPCs (aldeões: aparência, onde ficam/andam, falas e quais quests dão), Criaturas (catálogo: modelo, animações, ataques, hitboxes, atributos), Jogador (modelo,
 // animações, golpes e velocidades de todos os jogadores), Mapa (objetos do cenário e pontos fixos) e
 // Criador de poder (poderes e elementos novos: atributos, partículas e shader).
 // Salva em assets/creatures/ no servidor (vai junto quando publicar).
@@ -92,6 +94,7 @@ export function createEditor(ctx) {
     saveSpawns: (spawns) => call('spawns', { method: 'POST', body: JSON.stringify(spawns) }).then((j) => j.spawns),
     saveMap: (data) => call('map', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.map),
     savePowers: (data) => call('powers', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.powers),
+    saveNpcs: (data) => call('npcs', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.npcs),
     savePlayer: (def) => call('player', { method: 'POST', body: JSON.stringify(def) }).then((j) => j.player),
   };
 
@@ -124,6 +127,8 @@ export function createEditor(ctx) {
     ['player', '🧍 Jogador', createPlayerTab(shell)],
     ['map', '🗺️ Mapa', createMapTab(shell)],
     ['powers', '✨ Criador de poder', createPowerTab(shell)],
+    ['npcs', '🧑 NPCs', createNpcTab(shell)],
+    ['quests', '📜 Quests', createQuestTab(shell)],
   ];
   shell.tabs = Object.fromEntries(pages.map(([id, , t]) => [id, t]));
   let cur = null;

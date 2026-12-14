@@ -16,7 +16,9 @@
 //   body:   raio e altura do corpo (onde leva golpes), se bloqueia a passagem
 //   stats:  vida, velocidades, visão, comportamento, XP, renascer...
 //   boss:   é boss? (barra de vida grande, letreiro, fúria)
-//   attacks:[ { id, name, anim, kind: 'melee' | 'projectile', dur, speed, damage, ..., hitboxes: [...] } ]
+//   attacks:[ { id, name, anim, kind: 'melee' | 'projectile' | 'power', dur, speed, damage, ..., hitboxes: [...] } ]
+//           kind 'power': lança um poder elemental do jogo (Bola de Fogo, Tornado, poderes do Criador de poder...)
+//           pelo id (power), no momento fireAt, mirando no alvo. O dano do poder é multiplicado por stats.damage.
 //
 // Tempos dos golpes (hitbox e disparo) são FRAÇÕES do ataque (0 = começo, 1 = fim): mudar a
 // velocidade da animação não desalinha o golpe.
@@ -67,6 +69,13 @@ export const STATS_DEFAULTS = {
   respawn: 30,         // segundos para renascer (pontos fixos no mapa)
   corpseTime: 6,       // segundos caído antes de sumir
   fleeHp: 0,           // foge com essa fração de vida (0 = nunca)
+  // inteligência (IA)
+  keepDistance: 0,     // mantém essa distância do alvo (m): recua se chegar perto (bom para quem usa poderes). 0 = encosta
+  strafe: 0.5,         // enquanto espera a recarga perto do alvo, anda de lado em volta dele (0 = nunca, 1 = sempre)
+  dodge: 0.25,         // chance de pular para o lado quando o alvo começa um golpe perto (0..1)
+  lead: 0.7,           // mira adiantada nos projéteis e poderes: prevê para onde o alvo vai (0 = mira onde ele está)
+  callHelp: 12,        // ao ser atacada, chama as criaturas até essa distância (m) para a luta (0 = luta sozinha)
+  smartPick: true,     // escolhe o ataque que combina com a distância (senão: só pela chance)
 };
 
 export const BOSS_DEFAULTS = {
@@ -90,7 +99,8 @@ export const HITBOX_DEFAULTS = {
 export const ATTACK_DEFAULTS = {
   id: '', name: 'Ataque',
   anim: '',            // animação do modelo
-  kind: 'melee',       // 'melee' (hitboxes) | 'projectile' (dispara uma bola)
+  kind: 'melee',       // 'melee' (hitboxes) | 'projectile' (dispara uma bola) | 'power' (poder elemental do jogo)
+  power: '',           // id do poder (kind 'power'), ex.: 'fireball', 'tornado', 'cp_...'
   enabled: true,
   dur: 1.2,            // duração (s) com velocidade 1 (vem da animação)
   speed: 1,            // velocidade da animação (x)
@@ -149,7 +159,8 @@ export function normalizeHitbox(h) { return pick(HITBOX_DEFAULTS, h); }
 export function normalizeAttack(a, i = 0) {
   const o = pick(ATTACK_DEFAULTS, a);
   o.id = slug(o.id) || 'atk' + (i + 1);
-  o.kind = o.kind === 'projectile' ? 'projectile' : 'melee';
+  o.kind = ['projectile', 'power'].includes(o.kind) ? o.kind : 'melee';
+  o.power = String(o.power || '').replace(/[^\w-]/g, '').slice(0, 60);
   o.hitboxes = (Array.isArray(a?.hitboxes) ? a.hitboxes : []).slice(0, 8).map(normalizeHitbox);
   o.dur = Math.max(0.1, o.dur); o.speed = Math.max(0.05, o.speed);
   return o;

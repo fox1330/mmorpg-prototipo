@@ -117,7 +117,9 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
     joyId = e.pointerId;
     capture(zone, e.pointerId);
     ox = e.clientX; oy = e.clientY;
-    joy.style.left = ox + 'px'; joy.style.top = oy + 'px';
+    // o joystick fica dentro da zona (que não começa no topo da tela): posição relativa a ela
+    const zr = zone.getBoundingClientRect();
+    joy.style.left = (ox - zr.left) + 'px'; joy.style.top = (oy - zr.top) + 'px';
     joyMove(ox, oy);
   });
   zone.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) joyMove(e.clientX, e.clientY); });

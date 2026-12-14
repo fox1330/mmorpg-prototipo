@@ -8,10 +8,14 @@
 //     level: 1, requires: ['outra-quest'],    requisitos
 //     repeatable: false,
 //     offer: 'texto ao oferecer', progress: 'texto enquanto não terminou', done: 'texto ao entregar',
-//     objectives: [ ... ], rewards: { xp, points, heal, essence } }
+//     objectives: [ ... ], rewards: { xp, points, money, heal, essence } }
 //
 // Objetivos (todos ao mesmo tempo, em qualquer ordem):
-//   { type: 'kill',    kind: 'animal'|'npc'|'werewolf'|'creature'|'boss', name: 'Ovelha' (opcional), count: 3 }
+//   { type: 'kill',    target: 'animal:sheep', name: 'Ovelha' (só para mostrar), count: 3 }
+//       target = id do tipo de criatura (life.typeId no health.js):
+//         'animal:sheep|cow|ox' · 'npc:<id do NPC>' · 'werewolf' · 'boss:<id do boss>' · 'creature:<id do catálogo>'
+//         grupos: 'animal:*' · 'npc:*' · 'boss:*' (inclui criaturas do catálogo marcadas como boss) · 'creature:*' · 'any'
+//       (formato antigo, sem target: kind 'animal'|'npc'|'werewolf'|'creature'|'boss' + name)
 //   { type: 'talk',    npc: 'Seu Joaquim' }
 //   { type: 'goto',    x, z, r: 6, label: 'Portão do vilarejo' }
 //   { type: 'collect', item: 'Erva', spots: [{ x, z }, ...], count (opcional = todos), r: 1.6 }
@@ -21,6 +25,8 @@
 //   onKill(st, defs, life) · onTalk(st, defs, nome) · onPos(st, defs, pos)   → true se mudou algo
 //   isComplete(st, def) · turnIn(st, def) → recompensas · packQuests / unpackQuests
 // ---------------------------------------------------------------------------
+
+import { ECONOMY, formatMoney, addMoney } from '../economy/index.js';
 
 export const QUEST_DEFAULTS = {
   enabled: true,
@@ -37,7 +43,7 @@ const str = (v, d = '') => (v == null ? d : String(v));
 
 function normObjective(o) {
   const type = OBJ_TYPES.includes(o?.type) ? o.type : 'kill';
-  if (type === 'kill') return { type, kind: str(o.kind, 'animal'), name: str(o.name), count: Math.max(1, num(o.count, 1) | 0), label: str(o.label) };
+  if (type === 'kill') return { type, target: str(o.target), kind: str(o.kind, 'animal'), name: str(o.name), count: Math.max(1, num(o.count, 1) | 0), label: str(o.label) };
   if (type === 'talk') return { type, npc: str(o.npc, 'Seu Joaquim'), count: 1, label: str(o.label) };
   if (type === 'goto') return { type, x: num(o.x, 0), z: num(o.z, 0), r: Math.max(0.5, num(o.r, 6)), count: 1, label: str(o.label, 'Lugar marcado') };
   const spots = (Array.isArray(o.spots) ? o.spots : []).map((s) => ({ x: num(s.x, 0), z: num(s.z, 0) }));
@@ -60,7 +66,7 @@ export function normalizeQuest(q, i = 0) {
     progress: str(q?.progress, 'Ainda não terminou? Estou esperando.'),
     done: str(q?.done, 'Muito obrigado!'),
     objectives: (Array.isArray(q?.objectives) && q.objectives.length ? q.objectives : [{ type: 'talk', npc: str(q?.giver, 'Seu Joaquim') }]).map(normObjective),
-    rewards: { xp: Math.max(0, num(r.xp, 0)), points: Math.max(0, num(r.points, 0) | 0), heal: !!r.heal, essence: !!r.essence },
+    rewards: { xp: Math.max(0, num(r.xp, 0)), points: Math.max(0, num(r.points, 0) | 0), money: Math.max(0, num(r.money, 0) | 0), heal: !!r.heal, essence: !!r.essence },
   };
 }
 
@@ -75,17 +81,22 @@ export function normalizeQuests(data) {
 export function objectiveText(o, have = 0) {
   const n = `${Math.min(have, o.count)}/${o.count}`;
   if (o.label && o.type !== 'goto') return `${o.label} ${n}`;
-  if (o.type === 'kill') return `Derrotar ${o.name || KIND_NAMES[o.kind] || o.kind} ${n}`;
+  if (o.type === 'kill') return `Derrotar ${o.name || TARGET_GROUPS[o.target] || KIND_NAMES[o.kind] || o.kind} ${n}`;
   if (o.type === 'talk') return `Falar com ${o.npc}`;
   if (o.type === 'goto') return `Ir até: ${o.label}`;
   return `Coletar ${o.item} ${n}`;
 }
 const KIND_NAMES = { animal: 'animais', npc: 'aldeões', werewolf: 'Lobisomem', creature: 'criaturas', boss: 'boss' };
+// grupos de alvos do objetivo "derrotar" (o editor também lista cada tipo, um por um)
+export const TARGET_GROUPS = { any: 'qualquer criatura', 'animal:*': 'qualquer animal', 'npc:*': 'qualquer aldeão', 'creature:*': 'qualquer criatura do catálogo', 'boss:*': 'qualquer boss' };
+// formato antigo (kind) → grupo
+export const KIND_GROUP = { animal: 'animal:*', npc: 'npc:*', werewolf: 'werewolf', creature: 'creature:*', boss: 'boss:*' };
 
 export function rewardText(r, xpMul = 1) {
   const out = [];
   if (r.xp > 0) out.push(`${Math.round(r.xp * xpMul)} XP`);
   if (r.points > 0) out.push(`${r.points} ponto${r.points > 1 ? 's' : ''} de atributo`);
+  if (r.money > 0) out.push(formatMoney(r.money * ECONOMY.rewardMul));
   if (r.heal) out.push('vida cheia');
   if (r.essence) out.push('essência cheia');
   return out.join(' · ') || 'nada';
@@ -96,7 +107,9 @@ export function newQuestState() { return { active: {}, done: {} }; }
 
 const sameName = (a, b) => str(a).toLowerCase() === str(b).toLowerCase();
 // nome base do aldeão ("Marta 2" → "Marta"; aldeões repetidos quando há muitos)
-export const baseName = (n) => str(n).replace(/ \d+$/, '');
+export const baseName = (n) => str(n).trim(); // (antes tirava o número de aldeões repetidos; hoje cada NPC tem nome próprio)
+// quais quests o NPC dá/recebe quando o editor (aba NPCs) definiu a lista; null = pelo nome (giver)
+export const npcQuestIds = (npc) => (Array.isArray(npc?.def?.quests) ? npc.def.quests : Array.isArray(npc?.quests) ? npc.quests : null);
 
 export function canTake(st, def, level = 1) {
   if (!def.enabled || st.active[def.id]) return false;
@@ -106,12 +119,12 @@ export function canTake(st, def, level = 1) {
 }
 
 // quests que esse aldeão pode oferecer agora
-export function offers(defs, st, giver, level = 1) {
-  return defs.filter((d) => sameName(d.giver, baseName(giver)) && canTake(st, d, level));
+export function offers(defs, st, giver, level = 1, ids = null) {
+  return defs.filter((d) => (ids ? ids.includes(d.id) : sameName(d.giver, baseName(giver))) && canTake(st, d, level));
 }
 // quests ativas que se entregam a esse aldeão
-export function turnIns(defs, st, npc) {
-  return defs.filter((d) => st.active[d.id] && sameName(d.turnIn, baseName(npc)));
+export function turnIns(defs, st, npc, ids = null) {
+  return defs.filter((d) => st.active[d.id] && (ids ? ids.includes(d.id) || (d.turnIn !== d.giver && sameName(d.turnIn, baseName(npc))) : sameName(d.turnIn, baseName(npc))));
 }
 
 export function accept(st, def) {
@@ -136,11 +149,21 @@ const each = (st, defs, fn) => {
 };
 
 // alguém morreu perto (life do health.js)
+// o alvo (id de tipo ou grupo) bate com esse ser?
+export function targetMatches(t, life) {
+  const id = String(life.typeId || life.kind || '');
+  if (!t || life.kind === 'player' || life.kind === 'rplayer') return false;
+  if (t === 'any') return life.kind !== 'dummy';
+  if (t === id) return true;
+  if (t === 'boss:*' && life.boss) return true; // criatura do catálogo marcada como boss também vale
+  return t.endsWith(':*') && id.startsWith(t.slice(0, -1));
+}
 export function killMatches(o, life) {
   if (o.type !== 'kill') return false;
-  const kind = life.boss ? 'boss' : life.kind;
-  if (o.kind && o.kind !== kind && !(o.kind === 'creature' && life.kind === 'creature')) return false;
-  return !o.name || sameName(baseName(life.name), o.name);
+  if (o.target) return targetMatches(o.target, life);
+  // formato antigo: com nome, vale o nome (qualquer tipo); sem nome, o tipo
+  if (o.name) return sameName(baseName(life.name), o.name);
+  return targetMatches(KIND_GROUP[o.kind] || 'any', life);
 }
 export function onKill(st, defs, life) {
   return each(st, defs, (o, a, i) => (killMatches(o, life) ? (a.c[i] = (a.c[i] | 0) + 1, true) : false));
@@ -184,6 +207,7 @@ export function applyRewards(r, { progress, progressSettings, addXp, life, healt
   if (!r) return;
   if (r.xp > 0 && progress) addXp(progress, r.xp * xpMul, progressSettings);
   if (r.points > 0 && progress) progress.points += r.points;
+  if (r.money > 0 && progress) addMoney(progress, r.money);
   if (r.heal && life?.alive) life.hp = life.maxHp;
   if (r.essence && life?.alive) life.essence = life.maxEssence || life.essence;
 }

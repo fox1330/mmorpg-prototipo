@@ -55,6 +55,7 @@ export function createHealth() {
       kind: 'npc', name: '', height: 1.8, radius: 0.4, element: null,
       knock: () => {}, onDeath: () => {}, onRevive: () => {}, active: () => true, getRoot: () => null,
       ...def,
+      typeId: def.typeId || def.kind || 'npc', // id do TIPO (quests): 'animal:sheep', 'boss:colossus', 'creature:<id do catálogo>'...
       hp: def.maxHp, alive: true, deadT: 0, deathMode: null, lastHit: -1e9, dots: [],
       essence: def.maxEssence || 0,
     };

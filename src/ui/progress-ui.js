@@ -1,4 +1,5 @@
 import { ATTRS, xpToNext, effects } from '../progress.js';
+import { ECONOMY, formatMoney } from '../economy/index.js';
 
 // ---------------------------------------------------------------------------
 // Barra de level (embaixo da essência) e tela de atributos.
@@ -13,6 +14,7 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
     #lvbar { position: fixed; left: 18px; top: 72px; z-index: 6; width: 234px; margin-top: 6px; pointer-events: auto; font-family: system-ui, sans-serif; color: #eef3ea; cursor: pointer; }
     #lvbar .row { display: flex; align-items: center; gap: 7px; }
     #lvbar .lv { font: 800 12px system-ui, sans-serif; color: #ffd36a; text-shadow: 0 1px 3px #000; min-width: 40px; }
+    #lvbar .money { margin-top: 3px; font-size: 12px; font-weight: 700; color: #ffe08a; text-shadow: 0 1px 2px #000; }
     #lvbar .xp { position: relative; flex: 1; height: 7px; border-radius: 5px; background: rgba(8,12,10,.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); overflow: hidden; }
     #lvbar .xp b { position: absolute; inset: 0 auto 0 0; background: linear-gradient(180deg, #ffe7a0, #e0a83a); transition: width .25s; }
     #lvbar .pts { font: 700 10px system-ui, sans-serif; color: #10140f; background: #ffd36a; border-radius: 8px; padding: 1px 6px; display: none; animation: ptsPulse 1s infinite alternate; }
@@ -44,12 +46,12 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
   const bar = document.createElement('div');
   bar.id = 'lvbar';
   bar.title = 'Atributos (P)';
-  bar.innerHTML = '<div class="row"><span class="lv"></span><div class="xp"><b></b></div><span class="pts"></span></div><div class="txt"></div>';
+  bar.innerHTML = '<div class="row"><span class="lv"></span><div class="xp"><b></b></div><span class="pts"></span></div><div class="txt"></div><div class="money"></div>';
   // dentro do bloco de vida/essência (hud.js), logo abaixo da essência
   const vitals = document.getElementById('vitals');
   if (vitals) { bar.style.position = 'static'; vitals.insertBefore(bar, vitals.querySelector('.hint')); }
   else document.body.appendChild(bar);
-  const lvEl = bar.querySelector('.lv'), xpEl = bar.querySelector('.xp b'), ptsEl = bar.querySelector('.pts'), txtEl = bar.querySelector('.txt');
+  const lvEl = bar.querySelector('.lv'), xpEl = bar.querySelector('.xp b'), ptsEl = bar.querySelector('.pts'), txtEl = bar.querySelector('.txt'), moneyEl = bar.querySelector('.money');
   bar.addEventListener('click', () => toggle());
 
   // ---------- tela ----------
@@ -102,7 +104,7 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
     if (!st) return;
     const max = st.level >= settings.maxLevel;
     const need = xpToNext(st.level, settings);
-    const key = `${st.level}|${st.xp}|${st.points}|${Object.values(st.attrs).join(',')}|${open}|${settings.maxLevel}|${need}`;
+    const key = `${st.level}|${st.xp}|${st.points}|${Object.values(st.attrs).join(',')}|${open}|${settings.maxLevel}|${need}|${st.money}|${ECONOMY.showHud}|${ECONOMY.enabled}|${ECONOMY.symbol}`;
     if (key === lastKey) return;
     lastKey = key;
     if (prevLevel !== null && st.level > prevLevel) levelUp();
@@ -110,6 +112,8 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
     lvEl.textContent = `Nv ${st.level}`;
     xpEl.style.width = `${max ? 100 : Math.min(100, (st.xp / need) * 100)}%`;
     txtEl.textContent = max ? 'level máximo' : `${st.xp} / ${need} xp`;
+    moneyEl.style.display = ECONOMY.enabled && ECONOMY.showHud ? '' : 'none';
+    moneyEl.textContent = formatMoney(st.money);
     ptsEl.style.display = st.points > 0 ? 'inline-block' : 'none';
     ptsEl.textContent = `+${st.points}`;
     if (!open) return;

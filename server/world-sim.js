@@ -33,6 +33,7 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
   windstorm.settings.target = 'nenhum';
   const animals = createAnimals({ scene: fakeScene, colliders });
   const npcs = createNPCs({ scene: fakeScene, village, colliders });
+  if (crData?.npcs) npcs.setDefs(crData.npcs); // aldeões do editor (aba NPCs)
   const destruction = createDestruction(fakeScene, village.houses, { debris: false });
   let time = 0;
   // bosses: o servidor simula (IA, dano, agarrar); os navegadores desenham pelo estado e pelos eventos
@@ -57,7 +58,7 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
 
   // ---------- vida ----------
   const wolfLife = health.register({
-    kind: 'werewolf', name: 'Lobisomem', maxHp: health.baseHp('werewolf'), pos: werewolf.state.position,
+    kind: 'werewolf', typeId: 'werewolf', name: 'Lobisomem', maxHp: health.baseHp('werewolf'), pos: werewolf.state.position,
     get height() { return werewolf.settings.height; }, radius: 0.6,
     getRoot: () => null, active: () => werewolf.state.loaded,
     knock: (vx, vy, vz) => werewolf.knockback(vx * 0.7, vy * 0.6, vz * 0.7),

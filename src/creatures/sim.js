@@ -10,7 +10,10 @@ import { pushOut, nearby } from '../collision.js';
 //   const c = createCreature(def, { id, colliders, health, emit, targets, position, facing, remote })
 //   c.update(dt) · c.netState() · c.applyNet(A, B, k) · c.dispose() · c.gone
 // targets() → [{ id, life, fighter, character }]  quem ela pode atacar (jogadores)
-// emit(ev)  → eventos { k: 'cr', c: id, e: 'hurt' | 'shot' | 'boom' | 'die' | 'title' | 'enrage', ... }
+// emit(ev)  → eventos { k: 'cr', c: id, e: 'hurt' | 'shot' | 'boom' | 'die' | 'title' | 'enrage' | 'cast' | 'rel' | 'dodge', ... }
+// power     → { cast(id, opts) → true se lançou, release(caster, id) }  poderes elementais (ataque kind 'power')
+// c.caster  → "corpo" que o sistema de poderes usa para lançar (posição, virada, mão)
+// c.alert() → chamada para a luta (outra criatura perto foi atacada)
 // ---------------------------------------------------------------------------
 export const MODES = ['idle', 'walk', 'run', 'attack', 'hurt', 'alert', 'dead', 'flee', 'return'];
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -34,7 +37,7 @@ export function hitboxAt(h, k) {
   return [h.x + (h.x2 - h.x) * u, h.y + (h.y2 - h.y) * u, h.z + (h.z2 - h.z) * u];
 }
 
-export function createCreature(def, { id, colliders, health, emit = () => {}, targets = () => [], position, facing = 0, remote = false, spawnId = null, home = null }) {
+export function createCreature(def, { id, colliders, health, emit = () => {}, targets = () => [], position, facing = 0, remote = false, spawnId = null, home = null, power = null }) {
   const S = def.stats, B = def.boss, BD = def.body, ATT = def.attacks;
   const st = {
     pos: new THREE.Vector3(position.x, terrainHeight(position.x, position.z), position.z),
@@ -45,6 +48,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     cds: {}, rest: 0.5, target: null, provoked: 0, fleeT: 0, hurtT: 0, alertT: 0, seen: false,
     wanderTo: null, wanderWait: Math.random() * S.wanderPause, enraged: false, deadT: 0, gone: false,
     shots: [], titled: false,
+    dodgeT: 0, dodgeDir: 0, seenMove: null, strafeT: 0, strafeSide: 0,
   };
 
   // corpo para o jogador não atravessar
@@ -52,7 +56,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
   if (BD.solid) colliders.push(collider);
 
   const life = health.register({
-    kind: 'creature', name: def.name, maxHp: S.hp, pos: st.pos, height: BD.height, radius: BD.radius,
+    kind: 'creature', typeId: 'creature:' + def.id, name: def.name, maxHp: S.hp, pos: st.pos, height: BD.height, radius: BD.radius,
     getMaxHp: () => S.hp, getRoot: () => null, active: () => !st.gone,
     noRespawn: true, noDeathFx: true, boss: !!B.enabled,
     knock: (vx, vy, vz) => { const k = 1 - Math.min(1, S.knockResist); st.knock.x += vx * k; st.knock.z += vz * k; if (st.pos.y > terrainHeight(st.pos.x, st.pos.z) + 0.05) st.vy = vy * k; },
@@ -60,6 +64,18 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     onRevive() { st.mode = 'idle'; st.deadT = 0; st.gone = false; },
   });
   life.netId = 'C' + id;
+
+  // "corpo" para os poderes elementais (powers/index.js castRemote): o mesmo formato do jogador
+  const caster = {
+    position: st.pos, velocity: st.vel, creature: true, heldBy: null, action: null, model: null, selfCollider: collider,
+    get facing() { return st.facing; }, set facing(v) { /* a IA decide a virada */ },
+    // a pose vem da animação do ataque; a ação só existe para os poderes que conferem player.action
+    playAction(o) { const act = { ...o, t: 0 }; caster.action = act; return act; },
+    handPos(side = 'R', out = new THREE.Vector3()) {
+      const f = st.attack?.def.from || { x: 0.3, y: BD.height * 0.6, z: BD.radius + 0.3 };
+      return localToWorld(st.pos, st.facing, side === 'L' ? -f.x : f.x, f.y, f.z, out);
+    },
+  };
 
   const enrageMul = () => (st.enraged ? B.enrageSpeed : 1);
   const dmgMul = () => S.damage * (st.enraged ? B.enrageDamage : 1);
@@ -109,7 +125,13 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     const opts = [];
     ATT.forEach((a, i) => {
       if (!a.enabled || (st.cds[a.id] || 0) > 0 || dist < a.minRange || dist > a.maxRange) return;
-      opts.push([i, a.weight]); sum += Math.max(0, a.weight);
+      let w = Math.max(0, a.weight);
+      if (S.smartPick) {
+        // prefere o ataque feito para essa distância (meio da faixa mín..máx)
+        const mid = (a.minRange + a.maxRange) / 2, span = (a.maxRange - a.minRange) / 2 + 0.5, x = (dist - mid) / span;
+        w *= 0.4 + 1 / (1 + x * x);
+      }
+      opts.push([i, w]); sum += w;
     });
     if (!opts.length || sum <= 0) return -1;
     let r = Math.random() * sum;
@@ -127,6 +149,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     const a = st.attack;
     if (!a) return;
     st.cds[a.def.id] = a.def.cooldown;
+    if (a.def.kind === 'power') { releasePower(); caster.action = null; } // poderes seguráveis (Tornado...) param no fim do ataque
     st.attack = null;
     st.rest = S.restTime / enrageMul();
   }
@@ -150,9 +173,50 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       }
     } else if (!a.fired && k >= A.fireAt) {
       a.fired = true;
-      fire(A);
+      if (A.kind === 'power') firePower(A); else fire(A);
     }
     if (a.t >= a.dur) endAttack();
+  }
+
+  // ---------- mira ----------
+  // centro do corpo do alvo; com "lead", onde ele vai estar quando o tiro chegar
+  function aimPoint(t, speed, out) {
+    const p = t.character.position, v = t.character.velocity;
+    out.set(p.x, p.y + (t.life.height || 1.8) * 0.55, p.z);
+    if (S.lead > 0 && v && speed > 0) {
+      const tt = Math.min(1.5, Math.hypot(p.x - st.pos.x, p.z - st.pos.z) / speed) * S.lead;
+      out.x += v.x * tt; out.z += v.z * tt;
+    }
+    return out;
+  }
+
+  // ---------- poderes elementais ----------
+  const POWER_SPEED = 30; // m/s (para a mira adiantada; os poderes têm velocidades parecidas)
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  function firePower(A) {
+    if (!A.power || !power?.cast) return;
+    const t = st.target;
+    const from = localToWorld(st.pos, st.facing, A.from.x, A.from.y, A.from.z, new THREE.Vector3());
+    const to = t ? aimPoint(t, POWER_SPEED, new THREE.Vector3()) : localToWorld(st.pos, st.facing, 0, A.from.y, 20, new THREE.Vector3());
+    const dir = to.clone().sub(from).normalize();
+    const scale = { dmg: dmgMul(), size: 1 };
+    // mira viva (poderes que seguem a mira enquanto duram, ex.: Tornado): continua no alvo
+    const aimRay = () => {
+      const tg = st.target;
+      if (!tg) return null;
+      const o = from.clone().set(st.pos.x, st.pos.y + BD.height * 0.8, st.pos.z);
+      return { origin: o, dir: aimPoint(tg, POWER_SPEED, new THREE.Vector3()).sub(o).normalize() };
+    };
+    if (power.cast(A.power, { caster, casterLife: life, aim: to.toArray(), dir: dir.toArray(), scale, aimRay })) {
+      st.casting = A.power;
+      emit({ k: 'cr', c: id, e: 'cast', id: A.power, aim: to.toArray().map(r2), dir: dir.toArray().map(r3), b: +scale.dmg.toFixed(3) });
+    }
+  }
+  function releasePower() {
+    if (!st.casting) return;
+    power?.release?.(caster, st.casting);
+    emit({ k: 'cr', c: id, e: 'rel', id: st.casting });
+    st.casting = null;
   }
 
   // ---------- projéteis ----------
@@ -160,7 +224,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
   function fire(A) {
     const from = localToWorld(st.pos, st.facing, A.from.x, A.from.y, A.from.z, new THREE.Vector3());
     const t = st.target;
-    const to = t ? _w.set(t.character.position.x, t.character.position.y + (t.life.height || 1.8) * 0.55, t.character.position.z)
+    const to = t ? aimPoint(t, A.projSpeed, _w)
       : localToWorld(st.pos, st.facing, 0, A.from.y, A.projRange, _w);
     const dir = to.clone().sub(from).normalize();
     const s = { n: nextShot++, A, pos: from, dir, dist: 0 };
@@ -202,7 +266,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     st.provoked = Math.max(0, st.provoked - dt);
     st.fleeT = Math.max(0, st.fleeT - dt);
     const homeD = Math.hypot(st.pos.x - st.home.x, st.pos.z - st.home.z);
-    let want = 0, wantMode = 'idle', goal = null;
+    let want = 0, wantMode = 'idle', goal = null, mdir = null; // mdir: anda nessa direção sem virar (recuar, de lado)
 
     if (st.hurtT > 0) {
       st.hurtT -= dt;
@@ -211,6 +275,15 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       return move(dt, 0);
     }
     if (st.attack) { st.mode = 'attack'; stepAttack(dt); return move(dt, 0, true); }
+    // esquiva: pulo rápido para o lado, ainda olhando o alvo
+    if (st.dodgeT > 0) {
+      st.dodgeT -= dt;
+      const sp = S.runSpeed * 2.2;
+      st.vel.x = Math.sin(st.dodgeDir) * sp; st.vel.z = Math.cos(st.dodgeDir) * sp;
+      if (st.target) turnTo(st.target.character.position.x, st.target.character.position.z, dt);
+      st.mode = 'run';
+      return move(dt, 0, true);
+    }
 
     // voltando para casa (longe demais): ignora todo mundo e se cura ao chegar
     if (st.mode === 'return') {
@@ -240,10 +313,33 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
         if (st.alertT > 0) { st.alertT -= dt; turnTo(tp.x, tp.z, dt); st.mode = 'alert'; return move(dt, 0); }
         const dist = Math.hypot(tp.x - st.pos.x, tp.z - st.pos.z);
         const ang = turnTo(tp.x, tp.z, dt);
+        const toT = Math.atan2(tp.x - st.pos.x, tp.z - st.pos.z);
+        // o alvo começou um golpe perto: chance de esquivar (uma vez por golpe)
+        const fm = tg.fighter?.move || null;
+        if (fm !== st.seenMove) {
+          st.seenMove = fm;
+          if (fm && S.dodge > 0 && dist < 4.5 && Math.random() < S.dodge) {
+            st.dodgeT = 0.32; st.dodgeDir = toT + (Math.random() < 0.5 ? 1 : -1) * (Math.PI / 2 + (Math.random() - 0.5) * 0.8);
+            emit({ k: 'cr', c: id, e: 'dodge' });
+            st.mode = 'run';
+            return move(dt, 0, true);
+          }
+        }
         st.rest -= dt;
         const i = st.rest <= 0 && ang < 0.6 ? chooseAttack(dist) : -1;
         if (i >= 0) { startAttack(i); st.mode = 'attack'; return move(dt, 0, true); }
-        if (dist > stopAt()) { goal = tp; want = S.runSpeed * (ang > 1.2 ? 0.3 : 1); wantMode = 'run'; }
+        const keep = S.keepDistance;
+        if (keep > 0 && dist < keep * 0.75) {
+          // perto demais (quem usa poderes): recua sem dar as costas
+          mdir = toT + Math.PI; want = S.runSpeed * 0.75; wantMode = 'run';
+        } else if (dist > (keep > 0 ? keep : stopAt())) { goal = tp; want = S.runSpeed * (ang > 1.2 ? 0.3 : 1); wantMode = 'run'; }
+        else if (S.strafe > 0) {
+          // esperando a recarga: anda de lado em volta do alvo (troca de lado às vezes ou se trombar)
+          st.strafeT -= dt;
+          if (st.strafeT <= 0) { st.strafeSide = Math.random() < S.strafe ? (Math.random() < 0.5 ? 1 : -1) : 0; st.strafeT = 1 + Math.random() * 2; }
+          if ((st.stuckT || 0) > 0.5) { st.strafeSide = -st.strafeSide; st.stuckT = 0; }
+          if (st.strafeSide) { mdir = toT + st.strafeSide * Math.PI / 2; want = S.walkSpeed; wantMode = 'walk'; }
+        }
       } else {
         st.seen = false; st.alertT = 0;
         // passeia perto de casa
@@ -265,14 +361,14 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       if (ang > 1.4) want *= 0.25;
     }
     st.mode = want > 0 ? wantMode : 'idle';
-    return move(dt, want * enrageMul());
+    return move(dt, want * enrageMul(), false, mdir);
   }
 
-  function move(dt, want, keepVel = false) {
+  function move(dt, want, keepVel = false, dirAng = null) {
     if (!keepVel) {
-      const k = 1 - Math.exp(-6 * dt);
-      st.vel.x += (Math.sin(st.facing) * want - st.vel.x) * k;
-      st.vel.z += (Math.cos(st.facing) * want - st.vel.z) * k;
+      const k = 1 - Math.exp(-6 * dt), fa = dirAng ?? st.facing;
+      st.vel.x += (Math.sin(fa) * want - st.vel.x) * k;
+      st.vel.z += (Math.cos(fa) * want - st.vel.z) * k;
     }
     const ox = st.pos.x, oz = st.pos.z;
     st.pos.x += (st.vel.x + st.knock.x) * dt;
@@ -303,7 +399,8 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
 
   function die() {
     if (st.mode === 'dead') return;
-    st.mode = 'dead'; st.deadT = 0; st.attack = null; st.hurtT = 0; st.shots.length = 0;
+    releasePower();
+    st.mode = 'dead'; st.deadT = 0; st.attack = null; st.hurtT = 0; st.shots.length = 0; st.dodgeT = 0;
     emit({ k: 'cr', c: id, e: 'die' });
   }
   // levou um golpe (o sistema chama pelo health.on('damage'))
@@ -314,6 +411,12 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     if (st.mode === 'return') st.mode = 'idle';
     // boss e quem está atacando não param (só os pequenos levam "susto")
     if (S.hurtStun > 0 && !B.enabled && !st.attack && amount > 0) st.hurtT = S.hurtStun;
+  }
+  // outra criatura perto foi atacada e chamou ajuda
+  function alert() {
+    if (st.mode === 'dead' || remote || S.behavior === 'passive') return;
+    st.provoked = Math.max(st.provoked, 10);
+    if (st.mode === 'return') st.mode = 'idle';
   }
 
   function syncCollider() {
@@ -354,6 +457,6 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     health.unregister(life);
   }
 
-  return { id, def, st, life, spawnId, update, onHurt, netState, applyNet, dispose, collider,
+  return { id, def, st, life, spawnId, caster, update, onHurt, alert, netState, applyNet, dispose, collider,
     get gone() { return st.gone; } };
 }

@@ -88,7 +88,7 @@ export function createBoss(def, { id, scene, colliders, health, emit = () => {},
   const grabber = createGrabber({ socket: (out) => socketPos('handR', out), facing: () => st.facing, owner: null });
 
   const life = health.register({
-    kind: 'boss', name: def.name, maxHp: S.hp, pos: st.pos,
+    kind: 'boss', typeId: 'boss:' + def.id, name: def.name, maxHp: S.hp, pos: st.pos,
     get height() { return def.height * S.scale; }, get radius() { return def.radius * S.scale; },
     getMaxHp: () => S.hp, getRoot: () => model.root, active: () => !st.gone,
     noRespawn: true, noDeathFx: true, boss: true,

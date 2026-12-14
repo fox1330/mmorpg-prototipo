@@ -15,6 +15,8 @@ export const PENS = [
   { kind: 'ox', x: C.x, z: C.z + 58, hx: 10, hz: 7, count: 3 },
   { kind: 'sheep', x: C.x - 58, z: C.z, hx: 7, hz: 10, count: 8 },
 ];
+// nome de cada tipo de animal (vida, quests: id 'animal:<tipo>')
+export const ANIMAL_NAMES = { cow: 'Vaca', ox: 'Boi', sheep: 'Ovelha' };
 
 const mat = (c, r = 0.9) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
 const M = {
@@ -191,11 +193,11 @@ export function createAnimals({ scene, colliders }) {
 
   // ---------- vida ----------
   const HP_SCALE = { cow: 1.6, ox: 2.2, sheep: 0.7 };
-  const NAMES = { cow: 'Vaca', ox: 'Boi', sheep: 'Ovelha' };
+  const NAMES = ANIMAL_NAMES;
   function attachHealth(health) {
     for (const a of animals) {
       a.life = health.register({
-        kind: 'animal', name: NAMES[a.kind] || a.kind, hpScale: HP_SCALE[a.kind] || 1,
+        kind: 'animal', typeId: 'animal:' + a.kind, name: NAMES[a.kind] || a.kind, hpScale: HP_SCALE[a.kind] || 1,
         maxHp: health.baseHp('animal', HP_SCALE[a.kind] || 1), pos: a.pos, height: 1.4 * a.body.size, radius: a.body.radius,
         getRoot: () => a.body.root, active: () => settings.visible,
         knock(vx, vy, vz) {

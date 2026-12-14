@@ -46,6 +46,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     noCooldown: false,
     hud: true,
     crosshair: true,
+    followFocus: true, // com alvo travado, os poderes vão nele (não na mira)
     element: 'fire',  // elemento ativo (tecla Q troca)
     lifeDamage: 1,    // multiplicador global do dano na vida
     freeCast: false,  // poderes não gastam essência
@@ -58,7 +59,16 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
 
   // ---------- mira ----------
   const AIM_NDC_Y = 0.12; // mira um pouco acima do centro (o boneco fica no centro)
+  // Alvo focado (combate): world.focus() → ponto no centro do alvo ou null. Com foco, todos os
+  // poderes do jogador vão no alvo, não na mira (settings.followFocus desliga)
+  const _fc = new THREE.Vector3();
+  function focusPoint() {
+    if (!settings.followFocus) return null;
+    return world.focus?.(_fc) || null;
+  }
   function aim(maxDist = 320) {
+    const f = focusPoint();
+    if (f) return f.clone();
     _ray.setFromCamera(new THREE.Vector2(0, AIM_NDC_Y), camera);
     const o = _ray.ray.origin, d = _ray.ray.direction;
     // pula o trecho entre a câmera e o jogador
@@ -92,6 +102,8 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   }
   // raio da mira (câmera passando pela mira): { origin, dir }
   function aimRay() {
+    const f = focusPoint();
+    if (f) return { origin: camera.position.clone(), dir: f.clone().sub(camera.position).normalize() };
     _ray.setFromCamera(new THREE.Vector2(0, AIM_NDC_Y), camera);
     return { origin: _ray.ray.origin.clone(), dir: _ray.ray.direction.clone() };
   }
@@ -113,7 +125,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     house: { radius: 2.8, height: 4, offY: 0, rate: 2.6 },
   };
   function hit({ center, radius, minR = 0, force = 10, damage = 1, dir = null, coneDeg = null, sphere = false, vTol = Infinity,
-    status = 'fire', burn = true, burnTime = 6, onHit = null, power = null, reach = null, exclude = undefined, element: elementOpt = null, edge = 0.3 }) {
+    status = 'fire', burn = true, burnTime = 6, onHit = null, power = null, reach = null, exclude = undefined, element: elementOpt = null, edge = 0.3, spare = null }) {
     if (!burn) status = null;
     const coneCos = dir && coneDeg ? Math.cos(THREE.MathUtils.degToRad(coneDeg / 2)) : -2;
     const opts = { dir, coneCos, minR, sphere, vTol, y: center.y };
@@ -134,7 +146,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     // seres vivos (tudo que está registrado no sistema de vida, menos quem lançou)
     const self = exclude === undefined ? world.playerLife : exclude;
     if (health) for (const e of health.entities) {
-      if (e === self || (exclude === undefined && e.kind === 'player') || !e.alive || !e.active()) continue;
+      if (e === self || (exclude === undefined && e.kind === 'player') || !e.alive || !e.active() || spare?.(e)) continue;
       const cy = e.pos.y + e.height * 0.5;
       const dx = e.pos.x - center.x, dz = e.pos.z - center.z, dy = cy - center.y;
       if (Math.abs(dy) > vTol + e.height * 0.5) continue;
@@ -262,6 +274,16 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     hud.flashElement();
   }
 
+  // câmera vista pelos poderes do jogador: igual à real, mas com alvo focado a direção é jogador → alvo
+  const castCam = {
+    get position() { return camera.position; },
+    getWorldDirection(v) {
+      const f = focusPoint();
+      if (!f) return camera.getWorldDirection(v);
+      v.copy(f).sub(player.position); v.y -= 1.2; // do peito do jogador
+      return v.lengthSq() > 1e-4 ? v.normalize() : camera.getWorldDirection(v);
+    },
+  };
   function use(id) {
     const p = typeof id === 'string' ? registry.find((x) => x.id === id) : id;
     if (!p || !settings.enabled) return false;
@@ -277,9 +299,9 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     if (!c.ok) { hud.deny(p); world.onNoEssence?.(c.reason); return false; }
     if (me) payCost(me, c, world.health?.drain);
     // multiplayer: avisa antes de lançar (mira e direção da câmera no momento)
-    if (world.onCast) world.onCast(p, { aim: aim(), dir: camera.getWorldDirection(new THREE.Vector3()), from: player.position.clone(), ray: aimRay() });
+    if (world.onCast) world.onCast(p, { aim: aim(), dir: castCam.getWorldDirection(new THREE.Vector3()), from: player.position.clone(), ray: aimRay() });
     // Power Up, Técnica...: o poder sai maior e mais forte
-    const inst = p.cast({ ...ctx, self: world.playerLife, net: (d) => world.onPowerNet?.(player, p.id, d) }, scaleSettings(p.settings, scaleOf(player)));
+    const inst = p.cast({ ...ctx, camera: castCam, self: world.playerLife, net: (d) => world.onPowerNet?.(player, p.id, d) }, scaleSettings(p.settings, scaleOf(player)));
     if (inst) active.push({ update: (dt) => inst.update(dt), inst, body: player, id: p.id });
     stowFor(p, player, p.settings);
     p.cooldownLeft = p.settings.cooldown;
@@ -294,15 +316,16 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   // wrap(fn) roda cada passo do poder.
   // scale: { dmg, size } do Power Up de quem lançou (ou null)
   // aimRay: () => { origin, dir } mira que muda enquanto o poder dura (servidor: vem do navegador)
-  function castRemote(id, { caster, casterLife = null, aim: aimPt, dir, scale = null, wrap = (fn) => fn(), aimRay: liveRay = null }) {
+  // spare(vida) → true: o poder não acerta esse ser (ex.: criaturas não se acertam entre si)
+  function castRemote(id, { caster, casterLife = null, aim: aimPt, dir, scale = null, wrap = (fn) => fn(), aimRay: liveRay = null, spare = null }) {
     const p = registry.find((x) => x.id === id);
     if (!p || !caster) return false;
     const d = new THREE.Vector3().fromArray(dir || [0, 0, 1]).normalize();
     const a = new THREE.Vector3().fromArray(aimPt || [0, 0, 0]);
     const fakeCam = { position: caster.position.clone().addScaledVector(d, -4).setY(caster.position.y + 2), getWorldDirection: (v) => v.copy(d) };
     const ray = () => liveRay?.() || { origin: fakeCam.position.clone(), dir: d.clone() };
-    const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife }),
-      aimRay: ray, damage: (e, n, o) => damageLife(e, n, o, casterLife), self: casterLife, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
+    const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife, spare }),
+      aimRay: ray, damage: (e, n, o) => (spare?.(e) ? { killed: false } : damageLife(e, n, o, casterLife)), self: casterLife, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
     const s = scaleSettings(p.settings, scale);
     const inst = wrap(() => p.cast(ctxR, s));
     stowFor(p, caster, p.settings);
@@ -435,7 +458,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
           elLabel.dataset.t = text;
           elLabel.textContent = text;
         }
-        cross.style.display = settings.hud && settings.crosshair ? 'block' : 'none';
+        cross.style.display = settings.hud && settings.crosshair && !focusPoint() ? 'block' : 'none'; // com alvo focado, a marca do alvo é a mira
         for (const [p, s] of slots) {
           s.el.style.display = p.element === settings.element ? '' : 'none';
           const left = settings.noCooldown ? 0 : p.cooldownLeft;

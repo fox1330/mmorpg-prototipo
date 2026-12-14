@@ -83,6 +83,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       xp: (n) => net.send({ t: 'admin', a: 'xp', n }),
       levels: (n) => net.send({ t: 'admin', a: 'lv', n }),
       refund: () => net.send({ t: 'admin', a: 'refund' }),
+      money: (n) => net.send({ t: 'admin', a: 'money', n }),
       reset: () => net.send({ t: 'admin', a: 'lvReset' }),
     };
   }
@@ -111,10 +112,11 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     // criaturas do editor: catálogo vem na entrada e a cada vez que o admin salva
     if (world.creatures) {
       if (joined.creatures) { world.creatures.setCatalog(joined.creatures.catalog); world.creatures.setSpawns(joined.creatures.spawns); }
+      if (joined.creatures?.npcs) world.npcs?.setDefs(joined.creatures.npcs);
       if (joined.creatures?.player) playerLooks?.set(joined.creatures.player);
       if (joined.creatures?.map) mapObjects?.set(joined.creatures.map);
       if (joined.creatures?.powers && powers) applyCustomPowers(powers, joined.creatures.powers);
-      net.on('creatures', (m) => { if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
+      net.on('creatures', (m) => { if (m.npcs) world.npcs?.setDefs(m.npcs); if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
       world.creatures.actions = {
         spawn: (id) => net.send({ t: 'admin', a: 'crSpawn:' + id }),
         clear: () => net.send({ t: 'admin', a: 'crClear' }),

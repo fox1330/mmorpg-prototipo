@@ -22,7 +22,9 @@ const AUTO = {
 const ATTACK_RX = /attack|atk|bite|slash|punch|swipe|claw|smash|stab|kick|strike|ataq|golpe|mord|soco|chute/i;
 
 export function createCreatureTab(E) {
-  const { creatures, api, say } = E;
+  const { creatures, api, say, powers } = E;
+  // poderes do jogo que uma criatura pode usar (fogo, raio, vento e os do Criador de poder)
+  const powerOpts = () => (powers?.list || []).map((p) => [p.id, `${p.icon || ''} ${p.name} · ${p.element || ''}`.trim()]);
   const page = el('div', { style: 'flex-direction:row' });
 
   // ---------- estado ----------
@@ -205,7 +207,7 @@ export function createCreatureTab(E) {
     if (!g || !draft) return null;
     const a = draft.attacks[g.a];
     if (!a) return null;
-    if (g.from) return a.kind === 'projectile' ? { o: a.from, kx: 'x', ky: 'y', kz: 'z' } : null;
+    if (g.from) return a.kind !== 'melee' ? { o: a.from, kx: 'x', ky: 'y', kz: 'z' } : null;
     const h = a.hitboxes[g.h];
     if (!h) return null;
     return g.end ? { o: h, kx: 'x2', ky: 'y2', kz: 'z2' } : { o: h, kx: 'x', ky: 'y', kz: 'z' };
@@ -542,7 +544,14 @@ export function createCreatureTab(E) {
       N(d.stats, 'wander', 'Passeia até (m)', { min: 0, max: 100, step: 0.5, hint: '0 = fica parado no lugar.' }),
       N(d.stats, 'wanderPause', 'Pausa entre passeios (s)', { min: 0, max: 60, step: 0.5 }),
       N(d.stats, 'restTime', 'Pausa entre ataques (s)', { min: 0, max: 10, step: 0.05 }),
-      N(d.stats, 'fleeHp', 'Foge com vida abaixo de', { min: 0, max: 1, step: 0.01, hint: 'Fração da vida (0,2 = 20%). 0 = nunca foge.' }));
+      N(d.stats, 'fleeHp', 'Foge com vida abaixo de', { min: 0, max: 1, step: 0.01, hint: 'Fração da vida (0,2 = 20%). 0 = nunca foge.' }),
+      el('div', { class: 'ed-note', style: 'margin-top:8px' }, '🧠 Inteligência na luta'),
+      N(d.stats, 'keepDistance', 'Mantém distância (m)', { min: 0, max: 60, step: 0.5, hint: 'Recua quando o alvo chega mais perto que isso, sem dar as costas. Bom para quem usa poderes e projéteis. 0 = encosta no alvo.' }),
+      N(d.stats, 'strafe', 'Anda em volta do alvo', { min: 0, max: 1, step: 0.05, hint: 'Enquanto espera a recarga, anda de lado em volta do alvo em vez de ficar parada. 0 = nunca, 1 = sempre.' }),
+      N(d.stats, 'dodge', 'Esquiva', { min: 0, max: 1, step: 0.05, hint: 'Chance de pular para o lado quando o alvo começa um golpe perto dela.' }),
+      N(d.stats, 'lead', 'Mira adiantada', { min: 0, max: 1, step: 0.05, hint: 'Projéteis e poderes miram onde o alvo VAI estar (prevê o movimento). 0 = mira onde ele está.' }),
+      N(d.stats, 'callHelp', 'Chama ajuda até (m)', { min: 0, max: 100, step: 1, hint: 'Ao ser atacada, as outras criaturas até essa distância entram na luta. 0 = luta sozinha.' }),
+      C(d.stats, 'smartPick', 'Escolhe o ataque pela distância', { hint: 'Prefere o ataque feito para a distância atual do alvo (perto: corpo a corpo; longe: poderes e projéteis).' }));
     form.append(sc);
 
     // boss
@@ -594,7 +603,7 @@ export function createCreatureTab(E) {
       hint: looped ? 'Animação em loop: repete durante essa duração.' : 'Vem da animação; sem animação (ou com a animação em loop), escolha aqui.' });
     card.append(
       Sel(a, 'anim', 'Animação', clipOpts(), { onChange: (v) => { const dd = clipDur(v); if (dd && draft.loops?.[v] !== true) a.dur = dd; renderForm(); } }),
-      Sel(a, 'kind', 'Tipo', [['melee', 'Corpo a corpo (hitboxes)'], ['projectile', 'Projétil (bola)']], { onChange: () => { prev.gizmo = null; renderForm(); } }),
+      Sel(a, 'kind', 'Tipo', [['melee', 'Corpo a corpo (hitboxes)'], ['projectile', 'Projétil (bola)'], ['power', '✨ Poder elemental (fogo, raio, vento...)']], { onChange: () => { if (a.kind === 'power' && !a.power) { a.power = powerOpts()[0]?.[0] || ''; if (a.maxRange < 8) a.maxRange = 20; if (a.minRange < 1) a.minRange = 4; } prev.gizmo = null; renderForm(); } }),
       durRow,
       N(a, 'speed', 'Velocidade (x)', { min: 0.1, max: 4, step: 0.05 }),
       N(a, 'damage', 'Dano', { min: 0, max: 5000, step: 1 }),
@@ -613,6 +622,16 @@ export function createCreatureTab(E) {
       card.append(C(a, 'hitOnce', 'Um acerto por alvo', { hint: 'Desligado: acerta de novo a cada passo enquanto encosta (dano contínuo).' }));
       a.hitboxes.forEach((h, j) => card.append(hitboxCard(a, i, h, j, N, C)));
       card.append(button('+ Hitbox', () => { a.hitboxes.push(defaultHitbox()); prev.gizmo = { a: i, h: a.hitboxes.length - 1 }; changed(); renderForm(); }));
+    } else if (a.kind === 'power') {
+      const gz = () => { prev.gizmo = { a: i, from: true }; setMode('attack:' + i); };
+      const fx = N(a.from, 'x', 'Sai de: x', { min: -20, max: 20, step: 0.05 }), fy = N(a.from, 'y', 'Sai de: y', { min: -2, max: 40, step: 0.05 }), fz = N(a.from, 'z', 'Sai de: z', { min: -20, max: 20, step: 0.05 });
+      refreshers.push(() => { fx.refresh(); fy.refresh(); fz.refresh(); });
+      const opts = powerOpts();
+      card.append(
+        opts.length ? Sel(a, 'power', 'Poder', opts, { onChange: () => changed() }) : el('div', { class: 'ed-note' }, 'Nenhum poder carregado.'),
+        el('div', { class: 'ed-note' }, 'Lança o poder do jogo mirando no alvo (o mesmo do jogador, com efeitos e dano dele). O dano é multiplicado pelo "Dano (x)" dos atributos; o "Dano" acima não vale para poderes. Poderes seguráveis (Tornado) param no fim do ataque. Não acerta outras criaturas.'),
+        N(a, 'fireAt', 'Lança em (fração)', { min: 0, max: 1, step: 0.01, onChange: renderMarks }),
+        el('div', { style: 'margin:4px 0' }, button('◎ Arrastar ponto de saída', gz)), fx, fy, fz);
     } else {
       const gz = () => { prev.gizmo = { a: i, from: true }; setMode('attack:' + i); };
       const fx = N(a.from, 'x', 'Sai de: x', { min: -20, max: 20, step: 0.05 }), fy = N(a.from, 'y', 'Sai de: y', { min: -2, max: 40, step: 0.05 }), fz = N(a.from, 'z', 'Sai de: z', { min: -20, max: 20, step: 0.05 });

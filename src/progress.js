@@ -41,7 +41,7 @@ export const PROGRESS_DEFAULTS = {
 };
 
 export function newProgress() {
-  return { level: 1, xp: 0, points: 0, attrs: Object.fromEntries(IDS.map((id) => [id, 0])) };
+  return { level: 1, xp: 0, points: 0, money: 0, attrs: Object.fromEntries(IDS.map((id) => [id, 0])) };
 }
 
 export function xpToNext(level, s = PROGRESS_DEFAULTS) {
@@ -116,13 +116,14 @@ export function applyEffects(st, s, { life = null, fighter = null, character = n
 }
 
 export function packProgress(st) {
-  return { lv: st.level, xp: st.xp, pt: st.points, a: IDS.map((id) => st.attrs[id] | 0) };
+  return { lv: st.level, xp: st.xp, pt: st.points, m: st.money | 0, a: IDS.map((id) => st.attrs[id] | 0) };
 }
 export function unpackProgress(o, st = newProgress()) {
   if (!o) return st;
   st.level = Math.max(1, o.lv | 0);
   st.xp = Math.max(0, o.xp | 0);
   st.points = Math.max(0, o.pt | 0);
+  st.money = Math.max(0, o.m | 0);
   IDS.forEach((id, i) => { st.attrs[id] = Math.max(0, (o.a?.[i]) | 0); });
   return st;
 }

@@ -4,6 +4,7 @@ import { pushOut, nearby, invalidate, topOf } from './collision.js';
 import { buildModel } from './player.js';
 import { wind } from './wind.js';
 import { terrainHeight as groundAt, WORLD_HALF } from './terrain.js';
+import { normalizeNpcs, hexNum, BUILD_SCALE } from './npcdata/index.js';
 
 // ---------------------------------------------------------------------------
 // Aldeões do vilarejo.
@@ -11,38 +12,13 @@ import { terrainHeight as groundAt, WORLD_HALF } from './terrain.js';
 //   (casas, barracas da feira, poço). Entram em casa às vezes e voltam a sair.
 // - Param e olham para o jogador quando ele chega perto; tecla E abre o diálogo.
 // - Fogem para casa quando o lobisomem chega perto; à noite a maioria vai dormir.
+// - Quem define são os dados em src/npcdata (editor, aba NPCs): cada NPC é do vilarejo (acima), "fixed"
+//   (parado num ponto) ou "roam" (anda por aí perto de um ponto). Os dois últimos não entram em casa.
 // ---------------------------------------------------------------------------
-
-const DEFS = [
-  { name: 'Dona Benta', look: { cloth: 0xb0413e, pants: 0x5a3b2a, skirt: true, hair: 0xd8d8d8, apron: true },
-    lines: ['Bom dia, viajante! O pão acabou de sair do forno.', 'Meus netos vivem correndo pela praça. Cuidado para não tropeçar neles!', 'Se tiver fome, passe lá em casa. Sempre sobra uma broa.'] },
-  { name: 'Seu Joaquim', look: { cloth: 0x5b5b5b, pants: 0x2e2a26, hair: 0x2a1d14, apron: true, big: true },
-    lines: ['Sou o ferreiro daqui. Se precisar de uma espada, é só pedir.', 'O martelo não descansa: ferradura, prego, enxada... tudo passa por mim.', 'Dizem que prata espanta certas criaturas. Eu não duvido.'] },
-  { name: 'Marta', look: { cloth: 0x6f8f3a, pants: 0x4a3b2a, skirt: true, hat: 'straw', hair: 0x8a5a2b },
-    lines: ['A colheita deste ano promete, se o vento deixar.', 'Plantei abóbora atrás da minha casa. Vê se não pisa!', 'Tem dias que o vento sopra tão forte que até as galinhas voam.'] },
-  { name: 'Tonico', look: { cloth: 0xd9a03a, pants: 0x3c4f7a, hair: 0x3b2314, kid: true },
-    lines: ['Ei! Quer apostar uma corrida até o poço?', 'Minha mãe disse para eu não sair da praça quando escurece.', 'Uma vez eu vi uns olhos vermelhos no meio da grama. É verdade!'] },
-  { name: 'Irmã Clara', look: { cloth: 0x2b2b3a, pants: 0x2b2b3a, skirt: true, hood: 0xe8e4da },
-    lines: ['Que a luz guie seus passos, filho.', 'Os lampiões da praça são acesos toda noite. Ninguém fica no escuro aqui.', 'Reze antes de dormir. As noites andam estranhas.'] },
-  { name: 'Velho Bento', look: { cloth: 0x7a6a50, pants: 0x3a3024, hair: 0xeeeeee, beard: 0xeeeeee, slow: true },
-    lines: ['Na minha época, essa planície era só mato.', 'Já vi muito inverno passar por estas montanhas.', 'O lobisomem? Hum... Ele aparece quando o vento muda. Escute o que eu digo.'] },
-  { name: 'Rosa', look: { cloth: 0xc46aa0, pants: 0x4a3b2a, skirt: true, hair: 0x1e1410 },
-    lines: ['Tecidos finos, tingidos aqui mesmo! Dá uma olhada na barraca.', 'O vermelho é o mais vendido. Deve ser porque combina com os telhados.', 'Volte amanhã, vou ter tecido novo.'] },
-  { name: 'Zé da Roça', look: { cloth: 0xa88a5a, pants: 0x3c4f7a, hat: 'straw' },
-    lines: ['Ô de casa! Tá perdido, moço?', 'Meu feno é o mais cheiroso do vilarejo, pode perguntar.', 'Quando o vento aperta, eu amarro tudo. Já perdi um monte de feno assim.'] },
-  { name: 'Lúcia', look: { cloth: 0x3f6f8f, pants: 0x2e2a26, hair: 0xb8862b, hat: 'cap' },
-    lines: ['Sou a guarda do portão. Nada passa sem eu ver.', 'Se ouvir uivos, corra para dentro de uma casa.', 'A estrada até o portão é segura de dia. De noite... nem tanto.'] },
-  { name: 'Mestre Otávio', look: { cloth: 0x5a3a7a, pants: 0x2a2030, hair: 0x555555, hat: 'tall', big: true },
-    lines: ['Compro, vendo, troco. Qual é o seu interesse?', 'Os viajantes contam que além das montanhas existe outro reino.', 'Preço justo para todos. Bom, quase todos.'] },
-  { name: 'Pedrinho', look: { cloth: 0x4f9a5a, pants: 0x5a3b2a, hair: 0xd8b060, kid: true },
-    lines: ['Você é um aventureiro de verdade?', 'Quando eu crescer, vou ter uma espada igual à do Seu Joaquim!', 'Shhh... estou brincando de esconde-esconde.'] },
-  { name: 'Ana', look: { cloth: 0xe0d6c0, pants: 0x6a4a3a, skirt: true, hair: 0x6a3a1a, apron: true },
-    lines: ['Estou levando água do poço. Ele nunca seca!', 'Dizem que o poço é mais antigo que o próprio vilarejo.', 'Se precisar de algo, estou sempre por aqui.'] },
-];
 
 function decorate(model, look) {
   const m = model;
-  const mat = (c, r = 0.85) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const mat = (c, r = 0.85) => new THREE.MeshStandardMaterial({ color: hexNum(c) ?? c, roughness: r });
   const add = (geo, material, parent, x, y, z) => {
     const o = new THREE.Mesh(geo, material);
     o.position.set(x, y, z);
@@ -72,10 +48,18 @@ function decorate(model, look) {
   if (look.apron) add(new THREE.BoxGeometry(0.36, 0.5, 0.02), mat(0xf2efe6), m.torso, 0, 0.18, 0.25);
 }
 
+// corpo + roupas do NPC a partir da definição (jogo e preview do editor). i = posição na lista (varia a altura)
+export function buildNpcModel(def, i = 0) {
+  const model = buildModel({ skinColor: hexNum(def.skin), clothColor: hexNum(def.cloth), pantsColor: hexNum(def.pants) });
+  decorate(model, def);
+  const scale = (def.build === 'normal' ? BUILD_SCALE.normal + (i % 3) * 0.03 - 0.02 : BUILD_SCALE[def.build]) * def.scale;
+  model.root.scale.setScalar(scale);
+  return { model, scale };
+}
+
 export function createNPCs({ scene, village, colliders }) {
   const nav = village.nav;
   const settings = {
-    count: 10,
     speed: 1.0,          // multiplicador da velocidade de caminhada
     talkDistance: 2.6,   // distância para conversar (m)
     flee: true,          // fogem do lobisomem
@@ -90,6 +74,7 @@ export function createNPCs({ scene, village, colliders }) {
   const group = new THREE.Group();
   scene.add(group);
   let npcs = [];
+  let defsList = normalizeNpcs(null); // dados dos NPCs (setDefs troca)
 
   // ---------- rede de caminhos ----------
   const P = (a, r) => new THREE.Vector3(nav.cx + Math.cos(a) * r, 0, nav.cz + Math.sin(a) * r);
@@ -130,7 +115,7 @@ export function createNPCs({ scene, village, colliders }) {
   function registerLife(n) {
     if (!health) return;
     n.life = health.register({
-      kind: 'npc', name: n.name, maxHp: health.baseHp('npc'), pos: n.pos, height: 1.8 * n.scale, radius: 0.35,
+      kind: 'npc', typeId: 'npc:' + (n.def?.id || n.name), name: n.name, maxHp: health.baseHp('npc'), pos: n.pos, height: 1.8 * n.scale, radius: 0.35,
       getRoot: () => n.object, active: () => !n.hidden, ownFall: true,
       knock(vx, vy, vz) {
         launch(n, settings.windLift + 1);
@@ -148,16 +133,25 @@ export function createNPCs({ scene, village, colliders }) {
         n.dead = false;
         show(n);
         n.object.rotation.set(0, n.facing, 0);
-        n.pos.copy(n.home.chain[n.home.chain.length - 1]);
+        n.pos.copy(n.home ? n.home.chain[n.home.chain.length - 1] : n.spot);
         n.pos.y = groundAt(n.pos.x, n.pos.z);
         n.vel.set(0, 0, 0);
-        n.at = n.home; n.state = 'idle'; n.timer = 1 + Math.random() * 3; n.air = null; n.running = false;
+        n.at = n.home || null; n.state = 'idle'; n.timer = 1 + Math.random() * 3; n.air = null; n.running = false;
+        n.path = []; n.idx = 0; n.target = null; n.stuck = 0; n.lastDist = 1e9;
+        if (n.life) n.life.held = null;
+        // fora do vilarejo: volta exatamente para o ponto dele, olhando para a direção escolhida
+        if (n.mode !== 'village') {
+          n.facing = n.mode === 'fixed' ? n.def.facing : n.facing;
+          n.faceTarget = n.mode === 'fixed' ? n.def.facing : null;
+          n.timer = n.mode === 'fixed' ? 3 : 2 + Math.random() * 4;
+          n.object.rotation.set(0, n.facing, 0);
+        }
       },
     });
   }
 
   // ---------- criação ----------
-  function spawn(count) {
+  function spawn() {
     for (const n of npcs) {
       group.remove(n.object);
       const ci = colliders.indexOf(n.collider);
@@ -168,33 +162,33 @@ export function createNPCs({ scene, village, colliders }) {
     npcs = [];
     invalidate(colliders);
     const doors = destinations.filter((d) => d.kind === 'door');
-    for (let i = 0; i < count; i++) {
-      const def = DEFS[i % DEFS.length];
-      const look = def.look;
-      const model = buildModel({ skinColor: [0xf0c9a0, 0xd9a87a, 0xa8754a, 0x7a5030][i % 4], clothColor: look.cloth, pantsColor: look.pants });
-      decorate(model, look);
-      const scale = look.kid ? 0.72 : look.big ? 1.08 : 0.95 + (i % 3) * 0.03;
-      model.root.scale.setScalar(scale);
+    let vi = 0; // índice entre os NPCs do vilarejo (escolhe casa e ponto de partida)
+    defsList.forEach((def, i) => {
+      const { model, scale } = buildNpcModel(def, i);
       group.add(model.root);
-      const home = doors[(i * 5) % doors.length];
-      const start = destinations[(i * 7 + 3) % destinations.length];
-      const pos = start.chain[start.chain.length - 1].clone();
+      const village = def.mode === 'village';
+      const home = village ? doors[(vi * 5) % doors.length] : null;
+      const start = village ? destinations[(vi * 7 + 3) % destinations.length] : null;
+      const spot = new THREE.Vector3(def.x, groundAt(def.x, def.z), def.z);
+      const pos = village ? start.chain[start.chain.length - 1].clone() : spot.clone();
       const collider = { x: pos.x, z: pos.z, r: 0.35 * scale + 0.05, npc: true, h: 1.8 * scale };
       colliders.push(collider);
       npcs.push({
-        def, model, object: model.root, scale, collider,
-        name: def.name + (i >= DEFS.length ? ` ${Math.floor(i / DEFS.length) + 1}` : ''),
-        pos, vel: new THREE.Vector3(), facing: Math.random() * 6, home, at: start,
+        def, model, object: model.root, scale, collider, mode: def.mode, spot,
+        name: def.name,
+        pos, vel: new THREE.Vector3(), facing: village ? Math.random() * 6 : def.facing, home, at: start,
         state: 'idle', timer: 1 + Math.random() * 4, path: [], idx: 0,
-        speed: (look.kid ? 1.9 : look.slow ? 1.05 : 1.45) * (0.9 + Math.random() * 0.2),
+        speed: def.speed * (0.9 + Math.random() * 0.2),
         running: false, phase: Math.random() * 10, stuck: 0, lastDist: 1e9,
-        nightOwl: i % 4 === 3, lineIdx: 0, label: null,
-        resist: (look.kid ? 0.8 : look.big ? 1.2 : 1) * (0.9 + Math.random() * 0.25), air: null, dead: false,
+        nightOwl: village && vi % 4 === 3, lineIdx: 0, label: null,
+        faceTarget: village ? null : def.facing,
+        resist: (def.build === 'kid' ? 0.8 : def.build === 'big' ? 1.2 : 1) * (0.9 + Math.random() * 0.25), air: null, dead: false,
       });
+      if (village) vi++;
       registerLife(npcs[npcs.length - 1]);
-    }
+    });
   }
-  spawn(settings.count);
+  spawn();
 
   // ---------- rótulos e diálogo (DOM simples) ----------
   const css = document.createElement('style');
@@ -247,7 +241,7 @@ export function createNPCs({ scene, village, colliders }) {
     hooks.onTalk?.(npc, true);
     const s = situational();
     // fala da situação primeiro, depois duas falas do personagem (variando a cada conversa)
-    const own = npc.def.lines;
+    const own = npc.def.lines?.length ? npc.def.lines : ['...'];
     lines = [];
     const extra = hooks.dialog?.(npc) || [];
     lines.push(...extra);
@@ -325,11 +319,25 @@ export function createNPCs({ scene, village, colliders }) {
   function show(n) { n.hidden = false; n.object.visible = true; }
   function homeDest(n) { return n.home; }
   function homeIntact(n) {
-    const h = village.houses[n.home.home];
+    const h = n.home && village.houses[n.home.home];
     return !h || h.health > 0.15;
   }
 
+  // NPC fora do vilarejo: anda em linha reta até um ponto (sem a rede de caminhos)
+  function walkTo(n, p, run = false) {
+    n.path = [p.clone()]; n.idx = 0; n.target = { kind: 'spot' }; n.state = 'walk'; n.running = run; n.stuck = 0; n.lastDist = 1e9;
+  }
   function think(n) {
+    if (n.mode === 'fixed') {
+      // parado: se algo o tirou do ponto (vento, empurrão), volta andando
+      if (Math.hypot(n.pos.x - n.spot.x, n.pos.z - n.spot.z) > 0.6) walkTo(n, n.spot); else n.timer = 3;
+      return;
+    }
+    if (n.mode === 'roam') {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * n.def.radius;
+      walkTo(n, new THREE.Vector3(n.spot.x + Math.cos(a) * r, 0, n.spot.z + Math.sin(a) * r));
+      return;
+    }
     // escolhe o próximo destino
     const r = Math.random();
     let dest;
@@ -342,9 +350,14 @@ export function createNPCs({ scene, village, colliders }) {
   }
 
   function arrive(n) {
-    n.at = n.target;
     n.state = 'idle';
     n.running = false;
+    if (n.mode !== 'village') {
+      n.timer = n.mode === 'fixed' ? 2 : 3 + Math.random() * 7;
+      n.faceTarget = n.mode === 'fixed' ? n.def.facing : null;
+      return;
+    }
+    n.at = n.target;
     const d = n.at;
     if (d.face !== undefined) n.faceTarget = Math.atan2(Math.cos(d.face), Math.sin(d.face));
     else n.faceTarget = null;
@@ -436,6 +449,7 @@ export function createNPCs({ scene, village, colliders }) {
       if (n.timer <= 0) {
         o.rotation.x = 0; o.rotation.z = 0;
         n.state = 'idle'; n.timer = 0.5;
+        if (n.mode !== 'village') { walkTo(n, n.spot); return; } // volta para o ponto dele
         // reaparece numa posição de onde consegue voltar pelos caminhos
         n.at = null;
         let bestD = 1e9;
@@ -500,7 +514,6 @@ export function createNPCs({ scene, village, colliders }) {
   }
 
   function update(dt, { playerPos, werewolfPos, dayState, windStrength, destroyed, camera }) {
-    if (npcs.length !== Math.max(0, Math.round(settings.count))) { closeDialog(); spawn(Math.max(0, Math.round(settings.count))); }
     world.night = dayState ? dayState.night : 0;
     world.wind = windStrength || 0;
     world.destroyed = destroyed || 0;
@@ -527,13 +540,14 @@ export function createNPCs({ scene, village, colliders }) {
         render(n, dt);
         continue;
       }
-      const sleepy = settings.sleepAtNight && world.night > 0.6 && !n.nightOwl;
+      const vill = n.mode === 'village';
+      const sleepy = vill && settings.sleepAtNight && world.night > 0.6 && !n.nightOwl;
       if (werewolfPos) world.werewolfDist = Math.min(world.werewolfDist, Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z));
       const eff = windAt(n.pos, wv);
       const bracing = !n.hidden && eff > settings.windReact * n.resist;
-      const danger = wolfNear(n.pos) || bracing;
+      const danger = vill && (wolfNear(n.pos) || bracing);
 
-      if (n.hidden && !homeIntact(n)) {
+      if (vill && n.hidden && !homeIntact(n)) {
         // a casa foi destruída: sai para fora
         show(n);
         n.pos.copy(n.home.chain[2]);
@@ -576,7 +590,12 @@ export function createNPCs({ scene, village, colliders }) {
           // preso (ex.: outro NPC no caminho): pula para o próximo ponto
           if (dist > n.lastDist - 0.02 * dt * 60) n.stuck += dt; else n.stuck = Math.max(0, n.stuck - dt);
           n.lastDist = Math.min(n.lastDist, dist);
-          if (n.stuck > 2.5) { n.idx = Math.min(n.idx + 1, n.path.length - 1); n.stuck = 0; n.lastDist = 1e9; }
+          if (n.stuck > 2.5) {
+            if (n.mode !== 'village' && last) { // fora do vilarejo: não fica empurrando para sempre
+              if (n.mode === 'fixed' && dist < 2) n.pos.set(tgt.x, n.pos.y, tgt.z);
+              arrive(n);
+            } else { n.idx = Math.min(n.idx + 1, n.path.length - 1); n.stuck = 0; n.lastDist = 1e9; }
+          }
           const sp = n.speed * settings.speed * (n.running ? 2.6 : 1);
           tmp.multiplyScalar(Math.min(sp, dist / dt) / dist);
           moving = true;
@@ -590,7 +609,8 @@ export function createNPCs({ scene, village, colliders }) {
       if (moving) n.vel.lerp(tmp, k); else n.vel.multiplyScalar(1 - k);
 
       // separação entre aldeões e do jogador
-      for (const o of npcs) {
+      const planted = n.mode === 'fixed' && n.state === 'idle';
+      for (const o of planted ? [] : npcs) {
         if (o === n || o.hidden || o.dead || o.state === 'air' || o.state === 'down') continue;
         const dx = n.pos.x - o.pos.x, dz = n.pos.z - o.pos.z, d = Math.hypot(dx, dz);
         if (d > 0.001 && d < 0.9) { n.vel.x += (dx / d) * (0.9 - d) * 3; n.vel.z += (dz / d) * (0.9 - d) * 3; }
@@ -665,7 +685,6 @@ export function createNPCs({ scene, village, colliders }) {
 
   // multiplayer (navegador): a simulação está no servidor; aqui só a conversa e os nomes
   function interact(dt, { playerPos, werewolfPos, dayState, windStrength, destroyed, camera }) {
-    if (npcs.length !== Math.max(0, Math.round(settings.count))) { closeDialog(); spawn(Math.max(0, Math.round(settings.count))); }
     world.night = dayState ? dayState.night : 0;
     world.wind = windStrength || 0;
     world.destroyed = destroyed || 0;
@@ -719,7 +738,10 @@ export function createNPCs({ scene, village, colliders }) {
     interact, netState, applyNet, hooks,
     // multiplayer (servidor): alguém está conversando com o aldeão i (ele fica parado)
     setNetTalk(i, on) { if (npcs[i]) npcs[i].netTalk = on; },
-    respawn() { closeDialog(); spawn(Math.max(0, Math.round(settings.count))); },
+    respawn() { closeDialog(); spawn(); },
+    // dados novos dos NPCs (editor / servidor): refaz todos
+    setDefs(data) { defsList = normalizeNpcs(data); closeDialog(); spawn(); },
+    get defs() { return defsList; },
     attachHealth(h) { health = h; for (const n of npcs) registerLife(n); },
     // Explosões/poderes: arremessa quem estiver no raio (para longe do centro, ou na direção dada)
     // Devolve as posições (Vector3 vivos) de quem foi atingido, para os efeitos de fogo seguirem.

@@ -1,4 +1,5 @@
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { ECONOMY } from './economy/index.js';
 import { PRESETS } from './graphics.js';
 import { ELEMENTS } from './powers/elements.js';
 import { CLOUD_MODES } from './clouds.js';
@@ -456,7 +457,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   };
 
   const fn = beings.addFolder('Aldeões');
-  expandable(fn.add(npcs.settings, 'count', 0, 24, 1).name('Quantidade'));
+  // (quais NPCs existem e onde ficam: Editor F4 → aba NPCs)
   fn.add(npcs.settings, 'speed', 0.2, 3, 0.05).name('Velocidade (x)');
   fn.add(npcs.settings, 'talkDistance', 1, 6, 0.1).name('Distância p/ falar (m)');
   fn.add(npcs.settings, 'flee').name('Fogem do lobisomem');
@@ -617,6 +618,20 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     ft.add({ r: () => { if (confirm('Apagar todas as suas quests (ativas e concluídas)?')) act.reset(); } }, 'r').name('Zerar minhas quests');
   }
 
+  // ----- Economia (src/economy): dinheiro; por enquanto vem de quests (rewards.money) -----
+  if (progress) {
+    const fe = life.addFolder('Economia'), es = ECONOMY;
+    const act = new Proxy({}, { get: (_, k) => (...a) => progress.actions[k](...a) });
+    const m = { amount: 100 };
+    fe.add(es, 'enabled').name('Ativa');
+    fe.add(es, 'name').name('Nome da moeda');
+    fe.add(es, 'symbol').name('Símbolo / ícone');
+    fe.add(es, 'rewardMul', 0, 20, 0.1).name('Dinheiro ganho (×)');
+    fe.add(es, 'showHud').name('Saldo na tela');
+    fe.add(m, 'amount', 1, 1000000, 1).name('Valor para dar');
+    fe.add({ g: () => act.money(m.amount) }, 'g').name('Ganhar dinheiro (teste)');
+  }
+
   // ----- Level e atributos (src/progress.js). Por enquanto xp só por aqui -----
   if (progress) {
     const fl = life.addFolder('Level e atributos'), ps = progress.settings;
@@ -703,6 +718,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     fp.add(ps, 'noCooldown').name('Sem recarga');
     fp.add(ps, 'hud').name('Mostrar barra');
     fp.add(ps, 'crosshair').name('Mostrar mira');
+    fp.add(ps, 'followFocus').name('Poderes vão no alvo travado');
     expandable(fp.add(ps, 'damage', 0, 4, 0.05).name('Dano nas casas (x)'));
     expandable(fp.add(ps, 'force', 0, 4, 0.05).name('Empurrão (x)'));
     // quantidade e limite de partículas: aba Visual → Gráficos

@@ -27,7 +27,7 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
   });
   const settings = system.settings;
   const defs = () => (MP ? mpDefs : system.defs);
-  const npcRef = (n) => ({ name: n.name, pos: n.pos });
+  const npcRef = (n) => ({ name: n.name, pos: n.pos, quests: n.def?.quests });
 
   const actions = {
     accept: (id, n) => (send ? send({ t: 'qa', id, i: npcs.list.indexOf(n) }) : system.accept(self, id, npcRef(n))),
@@ -78,6 +78,7 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
     settings, state, ui, system, actions: panelActions,
     get defs() { return defs(); },
     get raw() { return raw; },
+    setData, // editor visual (aba Quests) aplica o que salvou
     update(dt) { if (!MP) system.update(dt); ui.update(dt); },
     // multiplayer
     attachNet(cmd, adm) { send = cmd; admin = adm; },

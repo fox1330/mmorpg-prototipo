@@ -8,6 +8,8 @@ import { normalizeCatalog, normalizeSpawns } from './defaults.js';
 //   cr.spawnTest(id, pos, facing) · cr.clearTests() · cr.update(dt)
 //   cr.netState() / cr.applyNet(A, B, k, dt) · cr.onEvent(ev) · cr.lifeById('C3') · cr.nearestBoss(pos)
 // Pontos no mapa: cada ponto mantém `count` criaturas; morreu e sumiu → renasce depois de `respawn` s.
+// cr.power = { cast(id, opts), release(caster, id) }  quem tem o sistema de poderes liga aqui (main.js / room-sim.js):
+//   ataques kind 'power' lançam poderes elementais por ele. Sem isso, esses ataques não saem.
 // view (só navegador): { make(def, c) → { update(dt), dispose() }, onEvent(ev, c), update(dt) }  (view.js)
 // ---------------------------------------------------------------------------
 export function createCreatureSystem({ colliders, health, targets = () => [], emit = () => {}, remote = false, view = null }) {
@@ -18,6 +20,7 @@ export function createCreatureSystem({ colliders, health, targets = () => [], em
   const points = new Map(); // id do ponto → { sp, key, slots: [{ c, wait }] }
   let nextId = 1;
   const hooks = { onEvent: [], onReward: [], onChange: [] };
+  const power = { cast: null, release: null }; // ligado por quem tem o sistema de poderes
 
   const send = (ev) => { if (ev.e === 'die' && !remote) reward(ev); emit(ev); if (!remote) onEvent(ev); };
   const byId = (id) => list.find((c) => c.id === id) || null;
@@ -38,7 +41,7 @@ export function createCreatureSystem({ colliders, health, targets = () => [], em
   function add(def, pos, facing, { id = null, spawnId = null, home = null } = {}) {
     const cid = id ?? nextId++;
     if (id != null) nextId = Math.max(nextId, id + 1);
-    const c = createCreature(def, { id: cid, colliders, health, emit: send, targets, position: pos, facing, remote, spawnId, home });
+    const c = createCreature(def, { id: cid, colliders, health, emit: send, targets, position: pos, facing, remote, spawnId, home, power });
     c.view = view ? view.make(def, c) : null;
     list.push(c);
     return c;
@@ -51,7 +54,15 @@ export function createCreatureSystem({ colliders, health, targets = () => [], em
   }
 
   // a criatura reage a golpes (pausa, provocada, foge)
-  health.on('damage', (e, amount) => { if (e.kind !== 'creature') return; const c = list.find((x) => x.life === e); c?.onHurt(amount); });
+  // e chama as outras por perto para a luta (stats.callHelp)
+  health.on('damage', (e, amount) => {
+    if (e.kind !== 'creature') return;
+    const c = list.find((x) => x.life === e);
+    if (!c) return;
+    c.onHurt(amount);
+    const R = c.def.stats.callHelp;
+    if (R > 0 && !remote) for (const o of list) if (o !== c && o.life.alive && o.st.pos.distanceTo(c.st.pos) <= R) o.alert();
+  });
 
   // ---------- catálogo e pontos ----------
   function setCatalog(data) {
@@ -178,6 +189,6 @@ export function createCreatureSystem({ colliders, health, targets = () => [], em
     return best;
   }
 
-  return { settings, list, hooks, get catalog() { return catalog; }, get spawns() { return spawns; }, defs,
+  return { settings, list, hooks, power, get catalog() { return catalog; }, get spawns() { return spawns; }, defs,
     setCatalog, setSpawns, spawnTest, clearTests, respawnAll, update, netState, applyNet, onEvent, lifeById, nearestBoss, byId, remove };
 }
