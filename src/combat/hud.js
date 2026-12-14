@@ -23,6 +23,11 @@ css.textContent = `
   #weaponchip { position: fixed; left: 14px; top: 74px; z-index: 6; pointer-events: none; font: 700 12px system-ui, sans-serif; color: #e8edf4;
     background: rgba(10,12,16,.55); border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 4px 9px; }
   #weaponchip b { color: #ffd27a; }
+  #weaponchip .esc { margin-left: 8px; color: #9fe0ff; }
+  #weaponchip .esc.cd { color: #8a929c; }
+  #grabhint { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 6; pointer-events: none; display: none;
+    font: 700 13px system-ui, sans-serif; color: #fff; background: rgba(10,12,16,.6); border: 1px solid rgba(255,255,255,.15); border-radius: 8px; padding: 5px 12px; }
+  #grabhint b { color: #ffd27a; }
 `;
 document.head.appendChild(css);
 
@@ -30,6 +35,8 @@ export function createCombatHUD(camera) {
   const mark = document.createElement('div'); mark.id = 'lockmark'; document.body.appendChild(mark);
   const combo = document.createElement('div'); combo.id = 'combo'; document.body.appendChild(combo);
   const chip = document.createElement('div'); chip.id = 'weaponchip'; document.body.appendChild(chip);
+  const ghint = document.createElement('div'); ghint.id = 'grabhint'; document.body.appendChild(ghint);
+  let lastHint = '';
   const pops = [];
   const v = new THREE.Vector3();
   let lastStreak = 0, comboHide = 0;
@@ -52,7 +59,7 @@ export function createCombatHUD(camera) {
       pops.push({ el, pos: pos.clone(), t: 0 });
     },
     lockPulse() { mark.classList.remove('pulse'); void mark.offsetWidth; mark.classList.add('pulse'); },
-    update(dt, { lockPos, lockHeight, streak, weaponName, weaponIcon }) {
+    update(dt, { lockPos, lockHeight, streak, weaponName, weaponIcon, escapeCd = 0, escapeOn = true, grabbing = null, mash = null, throwCharge = null }) {
       // marcador do alvo
       const s = { x: 0, y: 0 };
       if (lockPos && toScreen(v.copy(lockPos).setY(lockPos.y + (lockHeight || 1.7) * 0.62), s)) {
@@ -73,7 +80,15 @@ export function createCombatHUD(camera) {
       lastStreak = streak;
       // arma
       chip.style.display = this.settings.weaponChip ? 'block' : 'none';
-      chip.innerHTML = `${weaponIcon || ''} <b>${weaponName}</b>`;
+      // escape (esquiva apanhando): pronto ou recarregando
+      const esc = !escapeOn ? '' : escapeCd > 0 ? `<span class="esc cd">⟲ Escape ${escapeCd.toFixed(1)}s</span>` : '<span class="esc">⟲ Escape pronto</span>';
+      chip.innerHTML = `${weaponIcon || ''} <b>${weaponName}</b>${esc}`;
+      // segurando alguém: o que cada tecla faz
+      const hint = throwCharge != null ? `Arremesso: ${Math.round(throwCharge * 100)}% · solte o botão direito`
+        : mash ? `<b>C</b> várias vezes para escapar! ${'▮'.repeat(Math.min(mash[0], mash[1]))}${'▯'.repeat(Math.max(0, mash[1] - mash[0]))}`
+        : grabbing === 'hold' ? '<b>G</b> levantar pelo pescoço · <b>Clique</b> jogar no chão · <b>Botão direito</b> arremessar · <b>C</b> soltar'
+        : grabbing === 'lift' ? '<b>Clique</b> socar · <b>G</b> esmagar no chão · <b>Botão direito</b> arremessar · <b>C</b> soltar' : '';
+      if (hint !== lastHint) { ghint.innerHTML = hint; ghint.style.display = hint ? 'block' : 'none'; lastHint = hint; }
       // textos
       for (let i = pops.length - 1; i >= 0; i--) {
         const p = pops[i];

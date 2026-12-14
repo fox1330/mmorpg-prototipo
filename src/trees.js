@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { terrainHeight, WORLD_HALF } from './terrain.js';
+import { terrainHeight, WORLD_HALF, cityK } from './terrain.js';
 import { wind, GUST_GLSL } from './wind.js';
 
 // ---------------------------------------------------------------------------
@@ -199,6 +199,7 @@ export function createTrees({ count = 140, templates = 4, avoid = [] } = {}) {
   const tryAdd = (x, z) => {
     if (Math.abs(x) > WORLD_HALF - 5 || Math.abs(z) > WORLD_HALF - 5) return;
     if (Math.hypot(x, z) < 14) return; // spawn livre
+    if (cityK(x, z) > 0) return; // cidade (terrain.js CITY)
     for (const s of spots) if (Math.hypot(s.x - x, s.z - z) < 4.5) return;
     for (const a of avoid) if (Math.hypot(a.x - x, a.z - z) < a.r + 3) return;
     spots.push({ x, z });

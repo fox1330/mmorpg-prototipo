@@ -270,6 +270,13 @@ export function windTornado() {
       fireDamage: 1.6,   // dano no fogo máximo (x)
       fireSpread: 1,     // põe fogo em quem é sugado e no chão por onde passa (0 = não)
       fireGlow: 0.6,     // brilho das chamas (0 = sem brilho)
+      // impacto
+      rumble: 0.5,       // tremor contínuo da tela perto do tornado (força; 0 = não)
+      rumbleDist: 60,    // distância em que ainda se sente o tremor (m); cai até 0 nela
+      landShake: 1.6,    // tremor forte quando o funil toca o chão
+      landWave: 1,       // onda de choque e poeira quando toca o chão e quando desfaz (x; 0 = não)
+      lightning: 1,      // raios dentro da nuvem e caindo perto do funil (x; 0 = não)
+      boltDamage: 0.5,   // dano dos raios que caem no chão (fração do dano por segundo; só no servidor/solo)
       // tempos (s)
       cloudTime: 1.0,    // nuvens fechando antes do funil
       descendTime: 1.6,  // funil descendo da nuvem até o chão
@@ -413,7 +420,7 @@ export function windTornado() {
       let fire = 0, fireV = 0, srvFire = 0, igniteT = 0, lightT = 0, fireAcc = 0, emberAcc = 0;
       const ownFlames = new Set(); // chamas que o próprio tornado acendeu (não alimentam ele)
       const swirl = headless ? null : vortexField.add({ radius: 1, height: 1 });
-      let dustAcc = 0, debrisAcc = 0, grassAcc = 0;
+      let dustAcc = 0, debrisAcc = 0, grassAcc = 0, landed = false, boltT = rnd(0.8, 1.6), waveT = 0;
       const want = new THREE.Vector3(), tmp = new THREE.Vector3(), v = new THREE.Vector3();
       const acc = new Map(); // ser → dano acumulado
       const CLOUD_T = Math.max(0.05, s.cloudTime), DESC = Math.max(0.1, s.descendTime), LIFT_T = Math.max(0.1, s.liftTime);
@@ -481,6 +488,83 @@ export function windTornado() {
         fire = THREE.MathUtils.clamp(fire + dt * (s.fireAbsorb * sum - s.fireDecay * (1 - Math.min(1, sum))), 0, 1);
         // esquece chamas que já apagaram
         if (ownFlames.size > 40) for (const p of ownFlames) if (!(fx.burning || []).some((b) => b.pos === p)) ownFlames.delete(p);
+      }
+
+      // ---------- impacto: tremor, ondas de choque e raios ----------
+      // tremor contínuo: mantém o tremor da câmera num mínimo enquanto está perto (cai com a distância)
+      function rumble(k) {
+        const sh = world.shake;
+        if (!sh || s.rumble <= 0 || s.rumbleDist <= 0) return;
+        const d = ctx.camera.position.distanceTo(tmp.set(shown.x, terrainHeight(shown.x, shown.z) + 2, shown.z));
+        const near = 1 - THREE.MathUtils.smoothstep(d, 0, s.rumbleDist);
+        const want = s.rumble * k * near * (0.6 + 0.4 * g) * (0.85 + 0.15 * Math.sin(t * 7.3) * Math.sin(t * 2.1));
+        if (sh.kick < want) sh.impulse(want - sh.kick);
+      }
+      // impulso forte com a mesma queda de distância
+      function kick(amount) {
+        const sh = world.shake;
+        if (!sh || amount <= 0 || s.rumbleDist <= 0) return;
+        const d = ctx.camera.position.distanceTo(tmp.set(shown.x, terrainHeight(shown.x, shown.z), shown.z));
+        const near = 1 - THREE.MathUtils.smoothstep(d, 0, s.rumbleDist * 1.6);
+        if (near > 0) sh.impulse(amount * near);
+      }
+      // onda no chão + poeira jogada para fora + vento (toque no chão e quando desfaz)
+      function groundWave(mult) {
+        if (s.landWave <= 0) return;
+        const m = s.landWave * mult;
+        const at = new THREE.Vector3(shown.x, terrainHeight(shown.x, shown.z) + 0.2, shown.z);
+        fx.ring(at, REACH * 2.2 * m, 0.9, new THREE.Color(0.75, 0.78, 0.8).multiplyScalar(0.8 + DARK * 0.3));
+        fx.ring(at, REACH * 1.3 * m, 0.6, new THREE.Color(0.9, 0.9, 0.92));
+        if (ctx.blast) ctx.blast({ x: at.x, z: at.z, radius: REACH * 3 * m, strength: 2.5 * m, speed: 45, duration: 1, width: 6 });
+        const n = Math.round(60 * Q() * m);
+        for (let i = 0; i < n; i++) {
+          const a = rnd(0, TAU), r = rnd(0.2, 1) * W * 0.4;
+          const x = at.x + Math.sin(a) * r, z = at.z + Math.cos(a) * r, sp = rnd(10, 22) * m;
+          fx.smoke.emit({ pos: new THREE.Vector3(x, terrainHeight(x, z) + rnd(0, 1), z), vel: new THREE.Vector3(Math.sin(a) * sp, rnd(0.5, 3), Math.cos(a) * sp),
+            life: rnd(1.2, 2.4), size: [W * 0.2 + 1.5, W * 0.5 + 5], ramp: DUST, alpha: 0.2, drag: 1.6, buoyancy: 0.4, turbulence: 2, ground: false });
+        }
+      }
+      // raios: dentro da nuvem (sem dano) e às vezes caindo no chão perto do funil
+      function storm(dt, k) {
+        if (s.lightning <= 0 || cover < 0.6) return;
+        boltT -= dt * s.lightning * (0.6 + 0.8 * DARK);
+        if (boltT > 0) return;
+        boltT = rnd(0.5, 1.6);
+        const cy = top.y + 2;
+        const ground = Math.random() < 0.35 * k;
+        const a = rnd(0, TAU), r = ground ? rnd(REACH * 0.8, REACH * 2.5) : rnd(0.1, 0.6) * CLOUD_R;
+        const from = new THREE.Vector3(top.x + Math.sin(a) * r * (ground ? 0.5 : 1), cy - rnd(0, 4), top.z + Math.cos(a) * r * (ground ? 0.5 : 1));
+        const COL = new THREE.Color(1.4, 1.6, 2.6);
+        if (!ground) {
+          const b = rnd(0, TAU), L = rnd(12, 30) * (1 + g);
+          fx.bolt(from, from.clone().add(new THREE.Vector3(Math.sin(b) * L, rnd(-6, 2), Math.cos(b) * L)), { color: COL, width: 0.35 * (1 + g), glow: 5, dur: rnd(0.2, 0.4), branches: 3, jag: 0.3 });
+          fx.light(from, 0x9fb8ff, 200, CLOUD_R * 0.6, 0.18);
+          return;
+        }
+        const to = new THREE.Vector3(shown.x + Math.sin(a) * r, 0, shown.z + Math.cos(a) * r);
+        to.y = terrainHeight(to.x, to.z);
+        fx.bolt(from, to, { color: COL, width: 0.5 * (1 + g), glow: 7, dur: 0.35, branches: 4, jag: 0.25 });
+        fx.light(to.clone().setY(to.y + 3), 0xa8c0ff, 500, 60, 0.25);
+        fx.flash?.(to.clone().setY(to.y + 0.5), 2.5, new THREE.Color(1.5, 1.7, 2.5), 0.25);
+        fx.ring(to.clone().setY(to.y + 0.15), 5, 0.4, new THREE.Color(1.2, 1.4, 2));
+        fx.scorch?.(to.x, to.z, 1.6);
+        if (fx.screenFlash) {
+          const dc = ctx.camera.position.distanceTo(to);
+          if (dc < 90) fx.screenFlash(0.25 * (1 - dc / 90), 0.12, '#dfe8ff');
+        }
+        kick(0.6);
+      }
+      // dano dos raios no chão: decidido no servidor / solo (o desenho é só enfeite e aleatório)
+      function boltHit(dt, k) {
+        if (mirror || s.lightning <= 0 || s.boltDamage <= 0 || cover < 0.6 || !world.health) return;
+        waveT -= dt * s.lightning;
+        if (waveT > 0) return;
+        waveT = rnd(1.5, 3);
+        const list = world.health.entities.filter((e) => e !== ctx.self && e.alive && e.active() && !(e.kind === 'player' && ctx.self === world.playerLife && !world.headless)
+          && Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) < REACH * 2.5);
+        if (!list.length || Math.random() > 0.5 * k) return;
+        const e = list[Math.floor(Math.random() * list.length)];
+        ctx.damage(e, DPS * s.boltDamage, { element: 'lightning' });
       }
 
       function cleanup() {
@@ -695,8 +779,15 @@ export function windTornado() {
             }
           } else fire = Math.max(0, fire - dt * s.fireDecay);
           fireV += (fire - fireV) * (1 - Math.exp(-dt * 2)) ;
-          if (k > 0.3) pull(dt, k);
-          if (!headless) draw(dt, k);
+          if (k > 0.3) { pull(dt, k); boltHit(dt, k); }
+          if (!headless) {
+            draw(dt, k);
+            rumble(Math.max(k, cover * 0.3));
+            storm(dt, k);
+            // tocou o chão: estrondo; soltou e subiu: última onda
+            if (!landed && k > 0.92) { landed = true; kick(s.landShake * (0.7 + 0.5 * g)); groundWave(1); }
+            if (landed && released && k < 0.6) { landed = false; kick(s.landShake * 0.4); groundWave(0.6); }
+          }
           if (released && reach <= 0 && cover <= 0) { ended = true; cleanup(); }
           inst.liveAim = !released;
           return !ended;

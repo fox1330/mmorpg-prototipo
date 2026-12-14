@@ -1,5 +1,5 @@
 import { fakeScene } from './headless.js';
-import { Player } from '../src/player.js';
+import { Player, PLAYER_TUNE } from '../src/player.js';
 import { createHealth } from '../src/health.js';
 import { createCombatCore } from '../src/combat/core.js';
 import { createDummy } from '../src/combat/dummy.js';
@@ -9,12 +9,14 @@ import { wind } from '../src/wind.js';
 import { createRoomGlobals, useRoomGlobals } from './room-globals.js';
 import { createWorldSim } from './world-sim.js';
 import { createPowerSim } from './power-sim.js';
+import { applyCustomPowers } from '../src/powers/custom/index.js';
 import { createForms } from '../src/forms/index.js';
 import { createDive } from '../src/moves/dive.js';
 import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
 import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
 import { createQuestSystem } from '../src/quests/index.js';
 import { newQuestState, packQuests } from '../src/quests/core.js';
+import { applyMapColliders } from '../src/map/defaults.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -41,6 +43,7 @@ export class RoomSim {
     // cada sala tem o seu mundo (casas quebram só nela), o seu vento e as suas armas
     this.layout = buildWorldLayout();
     this.colliders = this.layout.colliders;
+    if (creatures?.map) applyMapColliders(this.colliders, creatures.map); // objetos do mapa (editor)
     this.globals = createRoomGlobals(); // vento e tabela de armas desta sala
     useRoomGlobals(this.globals);
     this.health = createHealth();
@@ -68,6 +71,7 @@ export class RoomSim {
     this.forms = createForms({ headless: true });
     this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e),
       onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
+    if (creatures?.powers) applyCustomPowers(this.powers.powers, creatures.powers); // poderes do Criador de poder
 
     // queda rápida (no ar, segurando Ctrl): o impacto de verdade é calculado aqui
     this.dive = createDive({ powers: this.powers.powers, headless: true });
@@ -101,11 +105,26 @@ export class RoomSim {
     this.store.merge(this.sync.snapshot());
 
     // eventos do combate → navegadores
-    this.core.on('hit', ({ attacker, target, hit, res, nx, nz }) => {
-      this.emit({ k: 'hit', a: attacker.netId, t: target.netId, w: attacker.weapons.id, mv: attacker.moveId,
-        hi: Math.max(0, attacker.move ? attacker.move.hits.indexOf(hit) : 0), r: res, nx: +nx.toFixed(3), nz: +nz.toFixed(3) });
+    this.core.on('hit', ({ attacker, target, hit, res, nx, nz, moveId, weaponId }) => {
+      const w = weaponId || attacker.weapons.id, mv = moveId || attacker.moveId;
+      this.emit({ k: 'hit', a: attacker.netId, t: target.netId, w, mv,
+        hi: Math.max(0, WEAPONS[w]?.moves[mv]?.hits.indexOf(hit) ?? 0), r: res, nx: +nx.toFixed(3), nz: +nz.toFixed(3) });
     });
     this.core.on('slam', (f) => this.emit({ k: 'slam', a: f.netId, w: f.weapons.id, mv: f.moveId }));
+    // agarrar (combat/fighter.js): efeitos para todos; quem foi agarrado segue a posição do servidor
+    //   e: take | lift | lower | slam | throw | slamHit | throwHit | end (r = motivo)
+    this.core.on('grab', ({ e, reason, attacker, target, vel, lifted, air }) => {
+      if (e === 'try') return; // a animação já vai na foto
+      this.emit({ k: 'cg', e, a: attacker.netId, t: target?.netId ?? null, ...(reason ? { r: reason } : {}), ...(lifted ? { l: 1 } : {}), ...(air ? { ar: 1 } : {}),
+        ...(vel ? { v: [vel.x, vel.y, vel.z].map((x) => +x.toFixed(2)) } : {}) });
+    });
+    // bateu numa casa: ela sofre dano (e pode quebrar)
+    this.core.on('crash', (c) => { if (c.destructible) this.world.destruction?.damageAt(c.x, c.z, 3, c.speed / 70); });
+    // arremessado que bateu forte (parede/chão): o efeito aparece para todos
+    this.core.on('crash', (c) => this.emit({ k: 'crash', a: c.attacker.netId, t: c.target.netId ?? null, c: c.kind === 'wall' ? 1 : 0, s: +c.speed.toFixed(1),
+      p: [c.x, c.y, c.z].map((v) => +v.toFixed(2)), n: [c.nx, c.ny, c.nz].map((v) => +v.toFixed(2)) }));
+    // escape (esquiva apanhando ou agarrado)
+    this.core.on('escape', (f) => this.emit({ k: 'esc', a: f.netId }));
     this.health.on('death', (e, mode) => this.emit({ k: 'die', t: e.netId, m: mode }));
     this.health.on('revive', (e) => this.emit({ k: 'rev', t: e.netId }));
   }
@@ -124,7 +143,7 @@ export class RoomSim {
   addPlayer(id, name) {
     useRoomGlobals(this.globals);
     const sp = spawnPoint(this.spawnIdx++ % 12);
-    const ch = new Player(this.colliders, { position: sp });
+    const ch = new Player(this.colliders, { position: sp, tune: PLAYER_TUNE });
     const spawn = ch.position.clone();
     const life = this.health.register({
       kind: 'player', name, maxHp: this.health.settings.playerHp, maxEssence: this.health.settings.playerEssence,
@@ -186,8 +205,12 @@ export class RoomSim {
     switch (c.t) {
       case 'light': f.command('light'); break;
       case 'heavy': f.command('heavy'); break;
+      case 'heavyDown': f.startThrowCharge(); break;
+      case 'heavyUp': f.releaseThrowCharge(); break;
       case 'dodge': f.dodge(+c.x || 0, +c.z || 0); break;
       case 'weapon': f.toggleWeapon(); break;
+      case 'parry': f.parry(); break;
+      case 'grab': f.grabKey(); break;
       case 'lock': f.target = c.id == null ? null : this.lifeById(c.id); break;
       case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir, ray: c.ray }); break;
       case 'aim': this.powers.aim(p, c); break;
@@ -319,7 +342,10 @@ export class RoomSim {
   setCreatures(data, what) {
     useRoomGlobals(this.globals);
     if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
-    else this.world.creatures.setSpawns(data.spawns);
+    else if (what === 'spawns') this.world.creatures.setSpawns(data.spawns);
+    else if (what === 'map') applyMapColliders(this.colliders, data.map);
+    else if (what === 'powers') applyCustomPowers(this.powers.powers, data.powers); // Criador de poder
+    // 'player': já aplicado no server.js (golpes e velocidades são do módulo, valem para todas as salas)
   }
 
   admin(id, msg) {

@@ -800,6 +800,8 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
       hoverAfter: ['⏱ Flutuar depois (s)', 0, 5, 0.05],
       power: ['Dano na vida', 0, 1000, 1], cost: ['Custo de essência', 0, 200, 1],
       restrikes: ['Raios extras', 0, 8, 1], skyHeight: ['Altura de onde cai (m)', 20, 400, 1], screenFlash: ['Clarão na tela', 0, 1, 0.01],
+      rumble: ['Tremor perto (força)', 0, 3, 0.05], rumbleDist: ['Distância do tremor (m)', 0, 300, 1], landShake: ['Tremor ao tocar o chão', 0, 3, 0.05],
+      landWave: ['Onda ao tocar o chão (x)', 0, 3, 0.05], lightning: ['Raios na tempestade (x)', 0, 4, 0.05], boltDamage: ['Dano dos raios (x dano/s)', 0, 5, 0.05],
     };
     const EX = {
       exFlash: ['Intensidade do clarão (x)', 0, 4, 0.05], exFlashTime: ['Tempo do clarão (s)', 0.02, 1.5, 0.01],

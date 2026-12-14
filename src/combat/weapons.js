@@ -20,6 +20,7 @@ import * as THREE from 'three';
 //   trail       rastro da lâmina durante [u0,u1]
 //   slam        impacto no chão { at: u, radius }
 //   finisher    fim do combo (mostra no guia)
+//   counter     contra-ataque (sai sozinho depois de aparar; dano x counterDamage). Nome do golpe: 'counter'
 // ---------------------------------------------------------------------------
 
 const FISTS = {
@@ -50,6 +51,9 @@ const FISTS = {
     dashPunch: { name: 'Soco correndo', clip: 'dashPunch', kind: 'light', dur: 0.5, cancel: 0.6,
       hits: [{ at: [0.35, 0.6], range: 1.9, arc: 70, dmg: 10, knock: 6, stun: 0.45, fx: 'punch' }],
       lunge: { speed: 10, at: [0, 0.55] }, next: { light: 'cross', heavy: 'kickFront' } },
+    counter: { name: 'Contra-ataque', clip: 'counterPunch', kind: 'light', counter: true, dur: 0.46, cancel: 0.62,
+      hits: [{ at: [0.24, 0.52], range: 2.0, arc: 90, dmg: 10, knock: 8, stun: 0.6, heavy: true, fx: 'punch' }],
+      lunge: { speed: 6, at: [0.02, 0.3] }, next: { light: 'hook', heavy: 'roundhouse' } },
   },
 };
 
@@ -77,6 +81,9 @@ const SWORD = {
       spin: { angle: -Math.PI * 2, at: [0.2, 0.7] },
       hits: [{ at: [0.25, 0.68], range: 2.8, arc: 360, dmg: 20, knock: 7, stun: 0.6, heavy: true, fx: 'slash' }],
       lunge: { speed: 2, at: [0.2, 0.6] }, next: {} },
+    counter: { name: 'Contra-corte', clip: 'counterSlash', kind: 'light', counter: true, dur: 0.5, cancel: 0.62, trail: [0.18, 0.6],
+      hits: [{ at: [0.24, 0.52], range: 2.7, arc: 140, dmg: 14, knock: 6, stun: 0.6, heavy: true, fx: 'slash' }],
+      lunge: { speed: 5, at: [0.02, 0.3] }, next: { light: 'slash3', heavy: 'spinSlash' } },
   },
   // modelo: lâmina ao longo de +Z da mão (cabo na origem)
   build() {

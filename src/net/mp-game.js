@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { applyCustomPowers } from '../powers/custom/index.js';
 import { Player } from '../player.js';
+import { PLAYER_TUNE } from '../playerdef/tune.js';
 import { WEAPONS, createWeaponHolder } from '../combat/weapons.js';
 import { CLIPS } from '../combat/anim/clips.js';
 import { sampleClip, applyPose } from '../combat/anim/animator.js';
@@ -40,7 +42,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -109,7 +111,10 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     // criaturas do editor: catálogo vem na entrada e a cada vez que o admin salva
     if (world.creatures) {
       if (joined.creatures) { world.creatures.setCatalog(joined.creatures.catalog); world.creatures.setSpawns(joined.creatures.spawns); }
-      net.on('creatures', (m) => { if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); });
+      if (joined.creatures?.player) playerLooks?.set(joined.creatures.player);
+      if (joined.creatures?.map) mapObjects?.set(joined.creatures.map);
+      if (joined.creatures?.powers && powers) applyCustomPowers(powers, joined.creatures.powers);
+      net.on('creatures', (m) => { if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
       world.creatures.actions = {
         spawn: (id) => net.send({ t: 'admin', a: 'crSpawn:' + id }),
         clear: () => net.send({ t: 'admin', a: 'crClear' }),
@@ -187,7 +192,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   function makeRemote(s) {
     const isDummy = s.k === 'd';
     const ch = new Player(colliders, {
-      position: { x: s.x, z: s.z },
+      position: { x: s.x, z: s.z }, tune: isDummy ? undefined : PLAYER_TUNE,
       model: isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
     });
     ch.position.set(s.x, s.y, s.z);
@@ -225,6 +230,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       document.body.appendChild(r.tag);
     }
     remotes.set(s.id, r);
+    // outros jogadores usam o perfil do jogador (modelo do editor); cada um mantém a cor da roupa
+    if (!isDummy) playerLooks?.attach(ch, { keepCloth: true, isDead: () => !r.life.alive });
     return r;
   }
   function dropRemote(id) {
@@ -238,6 +245,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     r.tag?.remove();
     powerUp?.clear(r.ch);
     forms?.forget(r.ch);
+    playerLooks?.detach(r.ch);
     remotes.delete(id);
   }
 
@@ -375,12 +383,54 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         const tf = fighterOf(ev.t);
         combat.view.hit({ attacker: att, target: tl, fighter: tf, hit: h, res: ev.r, nx: ev.nx, nz: ev.nz });
         // o meu corpo reage igual ao do servidor (a correção cuida do resto)
+        const CS = combat.settings;
         if (ev.t === myId && me.alive) {
-          if (ev.r === 'hit') playerFighter.hurt(h, ev.nx * h.knock * combat.settings.knock, ev.nz * h.knock * combat.settings.knock, att);
+          if (ev.r === 'hit' || ev.r === 'chit') playerFighter.hurt(h, ev.nx * h.knock * CS.knock, ev.nz * h.knock * CS.knock, att, ev.r === 'chit' ? CS.counterHitStun : 1);
           else if (ev.r === 'clash') playerFighter.clash(att);
+          else if (ev.r === 'parry') playerFighter.counter(att); // aparei: o contra-ataque sai aqui também
         } else if (ev.a === myId && ev.r === 'clash' && tf) playerFighter.clash(tf);
+        else if (ev.a === myId && ev.r === 'parry' && tf) playerFighter.stagger(tf, CS.counterStun); // fui aparado
         break;
       }
+      case 'cg': { // agarrar (combat/fighter.js no servidor)
+        const att = fighterOf(ev.a), L = ev.t != null ? lifeOf(ev.t) : null, CS = combat.settings;
+        const v = Array.isArray(ev.v) ? { x: +ev.v[0] || 0, y: +ev.v[1] || 0, z: +ev.v[2] || 0 } : null;
+        // fase de quem segura (remoto): a pose de quem está preso depende dela
+        const PH = { take: 'hold', lift: 'lift', lower: 'hold', slam: 'slam', throw: 'throw' };
+        if (att && att !== playerFighter) att.grab = ev.e === 'end' ? null : PH[ev.e] ? { phase: PH[ev.e] } : att.grab;
+        // efeitos (o que eu mesmo fiz já apareceu aqui na hora)
+        if (L && att && !(ev.a === myId && (ev.e === 'lift' || ev.e === 'lower'))) combat.view.grab({ e: ev.e, attacker: att, target: L, lifted: !!ev.l, air: !!ev.ar });
+        if (ev.t === myId) {
+          // eu fui agarrado: o corpo segue o servidor até soltar
+          if (ev.e === 'take' && me.alive) {
+            srvPos.copy(player.position);
+            if (!player.heldBy) serverHold.take(player, { life: me, fighter: playerFighter });
+            playerFighter.grabbedBy = att;
+          } else if (ev.e === 'end') {
+            if (player.heldBy === serverHold) { serverHold.drop(v); history.clear(); }
+            playerFighter.grabbedBy = null;
+            if (ev.r === 'escape' && me.alive) {
+              combat.view.escape(playerFighter);
+              const a = att?.character.position;
+              if (a) playerFighter.dodge(player.position.x - a.x, player.position.z - a.z);
+            }
+          } else if (ev.e === 'slamHit' && me.alive) playerFighter.hurt({ stun: CS.slamStun, heavy: true, clip: 'knockdown' }, 0, 0, att);
+          else if (ev.e === 'throwHit' && me.alive) playerFighter.hurt({ stun: CS.throwStun, heavy: true, clip: 'knockdown', up: CS.throwUp, decay: 2.2 }, v?.x || 0, v?.z || 0, att);
+        }
+        if (ev.a === myId) {
+          // eu agarrei: o servidor confirmou (ou soltou sem eu pedir)
+          if (ev.e === 'take' && L) playerFighter.mirrorTake(L, fighterOf(ev.t));
+          else if (ev.e === 'end' && playerFighter.state === 'grab' && (playerFighter.grab?.phase === 'hold' || playerFighter.grab?.phase === 'lift')
+            && ev.r !== 'drop') playerFighter.endGrab(ev.r);
+        }
+        break;
+      }
+      case 'crash': {
+        const att = fighterOf(ev.a);
+        if (Array.isArray(ev.p) && Array.isArray(ev.n)) combat.view.crash({ attacker: att, target: null, kind: ev.c ? 'wall' : 'ground', speed: ev.s || 20, x: ev.p[0], y: ev.p[1], z: ev.p[2], nx: ev.n[0], ny: ev.n[1], nz: ev.n[2] });
+        break;
+      }
+      case 'esc': { const f = fighterOf(ev.a); if (f && ev.a !== myId) combat.view.escape(f); break; }
       case 'slam': {
         const f = fighterOf(ev.a), s = WEAPONS[ev.w]?.moves[ev.mv]?.slam;
         if (f && s) combat.view.slam(f, s);
@@ -561,6 +611,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       tr.y -= tr.y * kd; tr.z -= tr.z * kd;
       const a = s.a;
       const clip = a && CLIPS[a[0]];
+      if (ch.model._tilt) { ch.model._tilt = false; ch.object.rotation.x = 0; } // pose que tomba (derrubado)
       if (clip) {
         const t = Math.min(a[2], a[1] + Math.max(0, rt - B.tm));
         const w = Math.max(0, Math.min(1, t / Math.max(0.01, a[3]), (a[2] - t) / Math.max(0.01, a[4])));

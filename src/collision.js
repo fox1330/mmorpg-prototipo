@@ -52,6 +52,8 @@ export function pushOut(pos, radius, c) {
 // numa lista pequena à parte, sempre testada.
 // Altura: c.h = altura acima do chão (m). Acima do topo o colisor não bloqueia e dá para
 // subir em cima (cercas, caixotes, pedras). Colisores desligados: x > 1e5 ou casa destruída.
+// Objetos do mapa (src/map/): c.lift = altura da base acima do chão (passa por baixo se couber),
+// c.ramp = caixa em rampa (o topo sobe de -hz até +hz no eixo local z; c.hh = altura da rampa).
 // ---------------------------------------------------------------------------
 const CELL = 8;
 const DEFAULT_H = { low: 1.0, other: 9 };
@@ -120,6 +122,14 @@ export function inside(c, x, z, pad = 0) {
   return Math.hypot(x - c.x, z - c.z) <= c.r + pad;
 }
 
+// topo de uma rampa no ponto (x, z)
+export function rampTop(c, x, z) {
+  const cos = Math.cos(c.rot || 0), sin = Math.sin(c.rot || 0);
+  const lz = (x - c.x) * sin + (z - c.z) * cos;
+  const k = Math.min(1, Math.max(0, (lz + c.hz) / (2 * c.hz || 1)));
+  return topOf(c) - c.hh * (1 - k);
+}
+
 // Empurra um corpo (pés em pos.y) para fora dos colisores que ele não consegue passar por cima.
 // Devolve a altura do chão embaixo dele (terreno ou topo de algo em que ele subiu).
 //   step: quanto ele sobe sozinho (degrau); onPush(n) para corrigir a velocidade.
@@ -130,14 +140,16 @@ export function resolve(list, pos, radius, { step = 0.35, skip = null, onPush = 
     const cand = nearby(list, pos.x, pos.z, radius + 1);
     for (const c of cand) {
       if (c === skip || (filter && !filter(c))) continue;
-      const top = topOf(c);
+      const top = c.ramp ? rampTop(c, pos.x, pos.z) : topOf(c);
+      // suspenso (ponte, arco, plataforma): quem cabe embaixo passa
+      if (c.lift > 0.3 && pos.y + 1.75 < topOf(c) - (c.hh ?? c.h)) continue;
       if (pos.y >= top - step) {
         // em cima (ou quase): vira chão se estiver sobre a área dele
         if (pass === 1 && top > floor && inside(c, pos.x, pos.z, radius * 0.5)) floor = top;
         continue;
       }
       const n = pushOut(pos, radius, c);
-      if (n && onPush) onPush(n);
+      if (n && onPush) onPush(n, c);
     }
   }
   return floor;

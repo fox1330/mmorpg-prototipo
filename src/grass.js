@@ -181,7 +181,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         float dist = length(rel);
         float fade = 1.0 - smoothstep(hs * 0.7, hs * 0.98, dist);
         float rnd = hash(aOffset.xy * 1000.0);
-        float hgt = aOffset.w * uHeight * fade * clearMask(wp) * lakeMask(wp);
+        float hgt = aOffset.w * uHeight * fade * clearMask(wp) * lakeMask(wp) * (1.0 - cityK(wp)); // sem grama na cidade
         // queimado: grama baixa e preta; brasas logo depois do fogo
         float sc = 0.0, heat = 0.0;
         for (int i = 0; i < 12; i++) {

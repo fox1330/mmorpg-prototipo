@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { loadServerConfig, isLocal } from './server/admin.js';
 import { createCreatureStore } from './server/creature-store.js';
+import { applyPlayerDef } from './src/playerdef/defaults.js';
 import { createQuestStore } from './server/quest-store.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -41,11 +42,13 @@ console.log(`[mundo] ${layout.colliders.length} colisores montados em ${(perform
 let lobby = null;
 const creatures = createCreatureStore({ root: ROOT,
   allowed: (req) => isLocal(req) || !!lobby?.isAdminToken(req.headers['x-save-token']),
-  onChange: (data, what) => lobby?.creaturesChanged(data, what) });
+  onChange: (data, what) => { if (what === 'player') applyPlayerDef(data.player); lobby?.creaturesChanged(data, what); } });
 // quests (painel → Quests → Editar): assets/quests/quests.json; mudou → todas as salas recebem
 const quests = createQuestStore({ root: ROOT,
   allowed: (req) => isLocal(req) || !!lobby?.canSaveConfig(req.headers['x-save-token']),
   onChange: (data) => lobby?.questsChanged(data) });
+// perfil do jogador (editor → Jogador): golpes e velocidades valem no servidor também
+applyPlayerDef(creatures.data.player);
 lobby = createLobby({ config, creatures: creatures.data, quests });
 
 // Configurações salvas pelo painel dev (botão Salvar): grava src/config.json.

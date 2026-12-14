@@ -14,7 +14,7 @@ import { CLIPS } from './clips.js';
 //
 // Formato dos clips procedurais (clips.js): lista de chaves [u (0..1), pose].
 // pose = { armL:[x,y,z], armR, legL, legR, torso:[x,y,z], lift: deslocamento do tronco (m),
-//          grip:[x,y,z] (giro da mão/arma) }   ângulos em radianos, juntas ausentes não mudam.
+//          grip:[x,y,z] (giro da mão/arma), fall: tomba o corpo inteiro para trás (rad, ex.: derrubado) }   ângulos em radianos, juntas ausentes não mudam.
 // ---------------------------------------------------------------------------
 
 const JOINTS = ['armL', 'armR', 'legL', 'legR', 'torso'];
@@ -39,6 +39,8 @@ export function sampleClip(clip, u) {
   }
   const la = a.lift ?? 0, lb = b.lift ?? la;
   tmpPose.lift = la + (lb - la) * k;
+  const fa = a.fall ?? 0, fb = b.fall ?? 0;
+  tmpPose.fall = fa + (fb - fa) * k;
   return tmpPose;
 }
 
@@ -52,6 +54,8 @@ export function applyPose(model, pose, w) {
     r.x += (p[0] - r.x) * w; r.y += (p[1] - r.y) * w; r.z += (p[2] - r.z) * w;
   }
   if (pose.lift) model.torso.position.y += pose.lift * w;
+  // tombar o corpo todo (pé no chão como eixo). Player.applyAction desfaz no quadro seguinte
+  if (pose.fall && model.root) { model.root.rotation.x = -pose.fall * w; model._tilt = true; }
   if (pose.grip && model.handR) {
     const r = model.handR.rotation, p = pose.grip;
     r.x += (p[0] - r.x) * w; r.y += (p[1] - r.y) * w; r.z += (p[2] - r.z) * w;

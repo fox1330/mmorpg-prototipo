@@ -42,6 +42,56 @@ export function combatSettings() {
     clashStun: 0.35,
     clashWindow: 0.1,
     clashPush: 6,
+    // aparar e contra-atacar (V)
+    parry: true,
+    parryWindow: 0.24,   // janela (s) em que um golpe de frente é aparado
+    parryRecover: 0.3,   // parado depois da janela, se não aparou nada (s)
+    parryCooldown: 0.5,  // espera para aparar de novo (s)
+    parryArc: 140,       // ângulo da frente que apara (°)
+    counterStun: 0.75,   // quem foi aparado fica tonto (s)
+    counterDamage: 1.6,  // dano do contra-ataque (x)
+    counterIframes: 0.2, // invencível no começo do contra-ataque (s)
+    counterHit: 1.35,    // golpe na brecha (pegou o outro começando o golpe): dano (x)
+    counterHitStun: 1.5, //   e atordoamento (x)
+    // escape: esquivar apanhando ou agarrado (C / Alt)
+    hurtDodge: true,
+    escapeCooldown: 4,   // recarga do escape (s)
+    escapeMash: 5,       // agarrado: apertos de escape para soltar
+    escapeMashLift: 8,   //   pelo pescoço
+    escapeMashDecay: 1.5, //  apertos que "esfriam" por segundo
+    // agarrar (G)
+    grab: true,
+    grabTime: 0.5,       // duração da tentativa (s)
+    grabRange: 1.3,      // alcance (m)
+    grabArc: 80,         // ângulo (°)
+    grabLunge: 4,        // avanço da tentativa (m/s)
+    grabCooldown: 0.8,   // espera depois de agarrar (s)
+    grabHoldMax: 4,      // segura no máximo (s), depois solta
+    grabMaxHeight: 2.6,  // não agarra seres maiores que isso (m)
+    liftHeight: 0.95,    // pelo pescoço: altura que levanta (m)
+    chokeDps: 4,
+    liftWalk: true,      // segurando (gola ou pescoço): pode andar (devagar)         // pelo pescoço: dano por segundo
+    slamTime: 0.6, slamAt: 0.5,   // jogar no chão: duração (s) e momento do impacto (fração)
+    slamDamage: 16,
+    liftPunch: true,     // pelo pescoço: clique dá socos
+    liftPunchDamage: 5,  //   dano do soco (reduzido)
+    liftPunchTime: 0.32, //   duração de cada soco (s)
+    liftSlamMul: 1.5,    // jogar no chão depois de levantar pelo pescoço: dano (x)
+    slamStun: 1.3,       // caído no chão (s)
+    throwTime: 0.55, throwAt: 0.5, // arremesso: duração (s) e momento de soltar (fração)
+    throwDamage: 10,     // dano na força base (escala com a força escolhida)
+    throwForceBase: 20,  // força mínima do arremesso (m/s) sem nenhum ponto em Força
+    throwForceMax: 200,  // força máxima possível (com bastante Força)
+    throwForceMinFrac: 0.3, // soltar o botão na hora (sem segurar): fração da força máxima atual
+    throwChargeTime: 1.1, // segundos segurando o botão direito até carregar no máximo
+    throwUp: 6,
+    crash: true,         // arremessado que bate forte (parede/chão): impacto
+    crashSpeed: 12,      //   velocidade mínima (m/s)
+    crashDamage: 0.9,    //   dano por m/s acima do mínimo
+    airSlamSpeed: 45,    // no ar, segurando alguém: mergulho para esmagar (m/s)
+    airSlamMul: 1.8,     //   dano do esmagar mergulhando (x)
+    airSlamMinHeight: 1.5, // altura mínima do chão para mergulhar (m)
+    throwStun: 1,
     // postura de luta
     stanceTime: 4,
     streakTime: 1.6,

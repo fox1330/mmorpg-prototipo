@@ -239,6 +239,22 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     return p;
   }
 
+  // tira um poder (poderes do editor trocados ao vivo). Quem já está no ar termina normalmente.
+  function unregister(id) {
+    const i = registry.findIndex((p) => p.id === id);
+    if (i < 0) return false;
+    hud.remove(registry[i]);
+    registry.splice(i, 1);
+    return true;
+  }
+  // lista de elementos (Q troca): os do código + os do editor + os de algum poder
+  function setElements(ids) {
+    const all = [...new Set([...ids, ...registry.map((p) => p.element)])];
+    elementOrder.splice(0, elementOrder.length, ...all);
+    if (!elementOrder.includes(settings.element)) settings.element = elementOrder[0] || 'fire';
+    hud.restyle();
+  }
+
   function cycleElement(step = 1) {
     if (!elementOrder.length) return;
     const i = elementOrder.indexOf(settings.element);
@@ -373,12 +389,18 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       #powerbar .slot.deny { border-color: #ff4a3a; }
       #powerel { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 5; pointer-events: none; font: 700 12px system-ui, sans-serif; color: #ffe6c8; text-shadow: 0 1px 3px #000; padding: 3px 10px; border-radius: 10px; background: rgba(20,12,8,.5); transition: transform .15s; }
       #powerel.pop { transform: translateX(-50%) scale(1.2); }
-      ${Object.entries(ELEMENTS).filter(([id]) => id !== 'fire').map(([id, e]) => `
-      #powerbar .slot.${id} { border-color: rgba(${e.border},.6); background: rgba(${e.bg},.62); }
-      #powerbar .slot.${id}.ready { border-color: rgba(${e.border},.95); }`).join('')}
       #crosshair { position: fixed; left: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255,230,200,.9); box-shadow: 0 0 0 2px rgba(0,0,0,.35); z-index: 5; pointer-events: none; }
     `;
     document.head.appendChild(css);
+    // cores de cada elemento na barra (refeito quando o editor cria um elemento)
+    const elCss = document.createElement('style');
+    document.head.appendChild(elCss);
+    const restyle = () => {
+      elCss.textContent = Object.entries(ELEMENTS).filter(([id]) => id !== 'fire').map(([id, e]) => `
+      #powerbar .slot.${id} { border-color: rgba(${e.border},.6); background: rgba(${e.bg},.62); }
+      #powerbar .slot.${id}.ready { border-color: rgba(${e.border},.95); }`).join('');
+    };
+    restyle();
     const bar = document.createElement('div');
     bar.id = 'powerbar';
     document.body.appendChild(bar);
@@ -391,6 +413,8 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     document.body.appendChild(elLabel);
     const slots = new Map();
     return {
+      restyle,
+      remove(p) { slots.get(p)?.el.remove(); slots.delete(p); },
       flashElement() { elLabel.classList.add('pop'); setTimeout(() => elLabel.classList.remove('pop'), 180); },
       add(p) {
         const el = document.createElement('div');
@@ -399,8 +423,8 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
         bar.appendChild(el);
         slots.set(p, { el, cd: el.querySelector('.cd'), t: el.querySelector('.t') });
       },
-      flash(p) { const s = slots.get(p); s.el.classList.add('fire'); setTimeout(() => s.el.classList.remove('fire'), 160); },
-      deny(p) { const s = slots.get(p); s.el.classList.add('deny'); setTimeout(() => s.el.classList.remove('deny'), 200); },
+      flash(p) { const s = slots.get(p); if (!s) return; s.el.classList.add('fire'); setTimeout(() => s.el.classList.remove('fire'), 160); },
+      deny(p) { const s = slots.get(p); if (!s) return; s.el.classList.add('deny'); setTimeout(() => s.el.classList.remove('deny'), 200); },
       update() {
         bar.style.display = settings.hud ? 'flex' : 'none';
         const E = elementInfo(settings.element);
@@ -452,5 +476,5 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   function scaleOf(body) { return combineScales(scalers.map((f) => f(body))); }
   function attachPowerUp(pu) { addScale((body) => pu.buffOf(body)); }
 
-  return { settings, fx, explosions, ctx, register, use, castRemote, deliver, recastRemote, release, releaseRemote, activeOf, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
+  return { settings, fx, explosions, ctx, register, unregister, setElements, use, castRemote, deliver, recastRemote, release, releaseRemote, activeOf, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
 }

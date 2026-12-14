@@ -3,7 +3,8 @@ import { el, num, button, isolateKeys } from './form.js';
 import { terrainHeight } from '../terrain.js';
 
 // ---------------------------------------------------------------------------
-// Aba Mapa do editor: pontos fixos onde as criaturas do catálogo nascem (e renascem).
+// Aba Mapa do editor: objetos do cenário (map-builder.js) e pontos fixos onde as criaturas do
+// catálogo nascem (e renascem).
 //   • lista dos pontos (quantidade, raio, tempo de renascer, direção) — muda e salva sozinho;
 //   • "Colocar no mapa": fecha o editor, mostra um fantasma no chão; clique coloca o ponto.
 //     Rodinha gira a direção · botão direito arrastando gira a câmera · WASD anda · Esc termina.
@@ -35,6 +36,8 @@ export function createMapTab(E) {
   const nameOf = (id) => creatures.defs.get(id)?.name || `${id} (não existe mais)`;
   function render() {
     page.innerHTML = '';
+    E.mapBuilder?.renderInto(page); // objetos do mapa (greybox e modelos): map-builder.js
+    page.append(el('div', { style: 'font-weight:700;font-size:14px;margin:4px 0 8px' }, '📍 Pontos das criaturas'));
     working = JSON.parse(JSON.stringify(spawns()));
     const defs = [...creatures.defs.values()];
     const sel = el('select', { style: 'flex:0 0 auto;min-width:200px' }, defs.map((d) => el('option', { value: d.id }, d.name)));

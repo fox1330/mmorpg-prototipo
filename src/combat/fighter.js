@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createHold } from './hold.js';
+import { terrainHeight } from '../terrain.js';
 
 // ---------------------------------------------------------------------------
 // Lutador: a lógica de combate de UM personagem (jogador, boneco de treino, inimigo humano).
@@ -8,6 +10,15 @@ import * as THREE from 'three';
 // pelo modelo 3D não muda nada aqui.
 //
 // Estados: 'free' (livre) | 'attack' (golpeando) | 'dodge' (esquivando) | 'hurt' (apanhando)
+//          'parry' (aparando: V) | 'grab' (agarrando: G; fase em fighter.grab.phase)
+//
+// Troca de socos:
+//   parry()        aparar: um golpe de frente na janela é anulado, quem bateu fica tonto e
+//                  sai um contra-ataque sozinho (golpe 'counter' da arma, dano x counterDamage)
+//   golpe na brecha: acertar alguém no COMEÇO do golpe dele (antes da janela de acerto) = mais dano/atordoa
+//   dodge() apanhando ou agarrado = escape (gasta a recarga escapeCooldown)
+//   grabKey()      agarrar; segurando: G de novo levanta pelo pescoço / põe no chão,
+//                  light() joga no chão, heavy() arremessa, dodge() solta
 //
 // createFighter({ name, character, life, animator, weapons, world })
 //   character  controlador de corpo (Player): position, velocity, facing, action, grounded
@@ -24,6 +35,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
   const S = world.settings;
   const f = {
     name, character, life, animator, weapons, team,
+    cs: S,                   // regras do combate (core.js combatSettings), para a IA
     state: 'free',
     move: null, moveId: null, moveT: 0, moveAct: null,
     buffered: null,          // próximo comando guardado durante o golpe: 'light' | 'heavy'
@@ -32,6 +44,13 @@ export function createFighter({ name, character, life, animator, weapons, world,
     hitStreak: 0, streakT: 0, // acertos seguidos (contador na tela)
     dodgeT: 0, dodgeDur: 0, dodgeCd: 0, iframes: 0,
     stunT: 0,
+    parryT: 0, parryCd: 0,   // aparar: tempo desde que começou / recarga
+    mash: 0,                 // agarrado: apertos de escape acumulados (precisa de vários)
+    throwCharge: null,        // carregando a força do arremesso (segurando o botão direito)
+    escapeCd: 0,             // escape (esquiva apanhando ou agarrado): recarga
+    grab: null,              // agarrando: { phase: 'reach'|'hold'|'lift'|'slam'|'throw', t, dur, hold, life, vf, lifted }
+    grabCd: 0,
+    grabbedBy: null,         // lutador que está me segurando
     target: null,            // entidade travada (life de outro ser)
     combatT: 0,              // tempo desde a última ação de combate (postura de guarda)
     dmgMul: 1,
@@ -45,6 +64,8 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // voando: só golpeia se airAttack (esquiva continua só no chão)
     // socos (punhos) ficam mais fortes com o atributo Força (punchMul, progress.js)
     strikeMul() { return weapons.id === 'fists' ? (this.punchMul || 1) : 1; },
+    // multiplicador do golpe atual (contra-ataque bate mais forte)
+    moveMul() { return this.move && this.move.counter ? S.counterDamage : 1; },
 
     canAct() { return life.alive && S.enabled && !character.heldBy && (!character.flying || S.airAttack); },
 
@@ -54,6 +75,9 @@ export function createFighter({ name, character, life, animator, weapons, world,
     command(type) {
       if (!this.canAct()) return false;
       this.combatT = 0;
+      // segurando alguém: leve = jogar no chão, pesado = arremessar
+      // pelo pescoço: leve = soco (dano reduzido, pode repetir)
+      if (this.state === 'grab') return this.grabAction(type === 'heavy' ? 'throw' : this.grab?.phase === 'lift' ? 'punch' : 'slam');
       if (this.state === 'attack') {
         // guarda para encadear (se ainda não passou do ponto)
         this.buffered = type;
@@ -93,6 +117,28 @@ export function createFighter({ name, character, life, animator, weapons, world,
     },
 
     // para onde o golpe aponta: alvo travado, alvo perto na frente (mira suave) ou para frente
+    // direção da mira (câmera); usada no arremesso para acertar onde o jogador está olhando
+    aimDir() { return character.camYaw != null ? character.camYaw + Math.PI : character.facing; },
+    // força máxima do arremesso agora (cresce com o atributo Força, até o teto)
+    throwMaxForce() { return Math.min(S.throwForceMax, S.throwForceBase * (this.punchMul || 1)); },
+    throwChargeFrac() { return this.throwCharge ? Math.min(1, this.throwCharge.t / S.throwChargeTime) : 0; },
+    // força do arremesso se soltar agora (sobe conforme segura o botão)
+    throwForceNow() {
+      const max = this.throwMaxForce(), min = max * S.throwForceMinFrac;
+      return min + (max - min) * this.throwChargeFrac();
+    },
+    // começa a carregar o arremesso (segurando pela gola ou pelo pescoço); solta com releaseThrowCharge
+    startThrowCharge() {
+      if (this.state !== 'grab' || !this.grab || (this.grab.phase !== 'hold' && this.grab.phase !== 'lift')) return false;
+      if (!this.throwCharge) this.throwCharge = { t: 0 };
+      return true;
+    },
+    releaseThrowCharge() {
+      if (!this.throwCharge) return false;
+      const force = this.throwForceNow();
+      this.throwCharge = null;
+      return this.grabAction('throw', force);
+    },
     aimAngle() {
       const m = this.move;
       if (m && m.spin) {
@@ -145,6 +191,28 @@ export function createFighter({ name, character, life, animator, weapons, world,
 
     // esquiva na direção (mundo); sem direção = para trás
     dodge(dx = 0, dz = 0) {
+      if (!life.alive || !S.enabled) return false;
+      // escape: apanhando ou agarrado por outro lutador (gasta a recarga do escape)
+      if (this.grabbedBy || (this.state === 'hurt' && !character.heldBy)) {
+        if (!S.hurtDodge) return false;
+        if (this.grabbedBy) {
+          // agarrado: precisa apertar várias vezes (pelo pescoço, mais)
+          this.mash++;
+          if (this.mash < this.mashNeed()) return true;
+          this.mash = 0;
+        } else if (this.escapeCd > 0) return false;
+        else this.escapeCd = S.escapeCooldown;
+        if (this.grabbedBy) {
+          const g = this.grabbedBy;
+          if (world.authority === false || !g.endGrab) return true; // o servidor solta e manda o evento
+          g.endGrab('escape');
+        }
+        this.interrupt();
+        this.dodgeCd = 0;
+        world.events?.emit('escape', this);
+      }
+      // segurando alguém: solta e esquiva
+      if (this.state === 'grab') this.endGrab('drop');
       if (!this.canAct() || character.flying || this.dodgeCd > 0) return false;
       // pode cancelar o fim de um golpe (depois do acerto) com esquiva
       if (this.state === 'attack') {
@@ -190,33 +258,52 @@ export function createFighter({ name, character, life, animator, weapons, world,
     receiveHit(att, hit, dirX, dirZ) {
       if (!life.alive) return 'none';
       if (this.iframes > 0) { world.events?.emit('evade', this, att); return 'dodged'; }
+      // aparou: anula o golpe, quem bateu fica tonto e sai o contra-ataque
+      if (this.state === 'parry' && this.parryT <= S.parryWindow && this.facingTo(att, S.parryArc / 2)) {
+        att.stagger(this, S.counterStun);
+        this.counter(att);
+        return 'parry';
+      }
       // choque: os dois golpeando um no outro ao mesmo tempo
       if (S.clash && this.state === 'attack' && this.activeHit(S.clashWindow) && this.facingTo(att, 75)) {
         const mine = this.move.kind, theirs = att.move ? att.move.kind : 'light';
         if (mine === theirs) { this.clash(att); att.clash(this); return 'clash'; }
         if (mine === 'heavy') { att.stagger(this, 0.45); world.events?.emit('clashWin', this, att); return 'clash'; }
       }
-      const dmg = hit.dmg * S.damage * att.dmgMul * att.strikeMul();
+      // golpe na brecha: pegou no começo do golpe dele (antes de sair o acerto)
+      const brecha = this.inStartup();
+      const dmg = hit.dmg * S.damage * att.dmgMul * att.strikeMul() * att.moveMul() * (brecha ? S.counterHit : 1);
       const kx = dirX * hit.knock * S.knock, kz = dirZ * hit.knock * S.knock;
       const r = world.health.damage(life, dmg, { dk: 1, knock: { x: kx, y: hit.up || 0, z: kz } });
       this.combatT = 0;
       if (r.killed) { this.interrupt(); return 'hit'; }
       // golpe pesado em andamento aguenta golpe leve
       if (this.state === 'attack' && this.move.armor && !hit.heavy) return 'armor';
-      this.hurt(hit, kx, kz, att);
-      return 'hit';
+      this.hurt(hit, kx, kz, att, brecha ? S.counterHitStun : 1);
+      return brecha ? 'chit' : 'hit';
     },
 
-    hurt(hit, kx, kz, att) {
+    // no começo de um golpe (antes da primeira janela de acerto)?
+    inStartup() {
+      if (this.state !== 'attack' || !this.move) return false;
+      return this.u < Math.min(...this.move.hits.map((h) => h.at[0]));
+    },
+
+    hurt(hit, kx, kz, att, stunMul = 1) {
       this.interrupt();
       this.state = 'hurt';
-      this.stunT = hit.stun * S.stun;
+      this.stunT = hit.stun * S.stun * stunMul;
       if (hit.up) { character.velocity.y = Math.max(character.velocity.y, hit.up); character.grounded = false; }
       const dur = this.stunT + 0.12;
+      let lastT = 0, slide = 0;
       const face = att ? angTo(character.position, att.character.position) : character.facing;
-      const a = animator.play(hit.heavy ? 'hitHeavy' : 'hitLight', {
+      const a = animator.play(hit.clip || (hit.heavy ? 'hitHeavy' : 'hitLight'), {
         dur, lockMove: true, blendIn: 0.02, face, turn: 25,
-        drive: (t) => { const k = Math.exp(-t * 5); return { x: kx * k, z: kz * k, accel: 50 }; },
+        drive: (t) => {
+          // arremessado: no ar a velocidade se mantém (para bater forte); o atrito só vale no chão
+          if (hit.up && hit.decay) { const dt = Math.max(0, t - lastT); lastT = t; if (character.grounded && t > 0.12) slide += dt; return { x: kx * Math.exp(-slide * hit.decay), z: kz * Math.exp(-slide * hit.decay), accel: 50 }; }
+          const k = Math.exp(-t * (hit.decay || 5)); return { x: kx * k, z: kz * k, accel: 50 };
+        },
       });
       if (a) a.combat = true;
     },
@@ -237,10 +324,270 @@ export function createFighter({ name, character, life, animator, weapons, world,
       if (a) a.combat = true;
     },
     interrupt() {
-      if (this.state === 'attack' || this.state === 'dodge' || this.state === 'hurt') {
+      if (this.state === 'grab') this.releaseHold('interrupt');
+      if (this.state !== 'free') {
         if (character.action && character.action.combat) character.action = null;
       }
-      this.state = 'free'; this.move = null; this.moveId = null; this.buffered = null; this.iframes = 0;
+      this.state = 'free'; this.move = null; this.moveId = null; this.buffered = null; this.iframes = 0; this.grab = null;
+    },
+
+    // ---------- aparar e contra-atacar ----------
+    parry() {
+      if (!this.canAct() || character.flying || !S.parry || this.parryCd > 0 || this.state !== 'free') return false;
+      if (character.action && !character.action.combat) return false;
+      this.state = 'parry'; this.parryT = 0; this.buffered = null; this.combatT = 0;
+      const a = animator.play('parry', { dur: S.parryWindow + S.parryRecover, lockMove: true, blendIn: 0.03, blendOut: 0.08, face: () => this.aimAngle(), turn: 30 });
+      if (a) a.combat = true;
+      this.moveAct = a;
+      world.events?.emit('parry', this);
+      return true;
+    },
+    // contra-ataque depois de aparar (também chamado no navegador quando o servidor avisa)
+    counter(att) {
+      this.interrupt();
+      this.parryCd = 0;
+      if (att) character.facing = angTo(character.position, att.character.position);
+      if (this.weapon.moves.counter) this.startMove('counter');
+      this.iframes = S.counterIframes; // não leva golpe logo no começo do contra-ataque
+    },
+
+    // ---------- agarrar ----------
+    // tecla de agarrar: começa a agarrar, ou (segurando) levanta pelo pescoço / põe de volta
+    mashNeed() {
+      const ph = this.grabbedBy?.grab?.phase;
+      return Math.max(1, Math.round(ph === 'hold' || ph === 'reach' || !ph ? S.escapeMash : S.escapeMashLift));
+    },
+    grabKey() {
+      if (this.state === 'grab' && this.grab) {
+        const ph = this.grab.phase;
+        if (ph === 'hold') return this.grabAction('lift');
+        if (ph === 'lift') return this.grabAction('slam');
+        return false;
+      }
+      return this.startGrab();
+    },
+    startGrab() {
+      if (!this.canAct() || character.flying || !S.grab || this.grabCd > 0 || this.state !== 'free') return false;
+      if (character.action && !character.action.combat) return false;
+      this.state = 'grab'; this.move = null; this.moveId = null; this.buffered = null; this.combatT = 0;
+      const dur = S.grabTime;
+      this.grab = { phase: 'reach', t: 0, dur, hold: null, life: null, vf: null, lifted: false, dmgAcc: 0 };
+      const fwd = character.facing;
+      this.playGrabClip('grabReach', dur, (t) => {
+        const u = t / dur, sp = u < 0.45 ? S.grabLunge * (1 - u / 0.45) : 0;
+        return { x: Math.sin(fwd) * sp, z: Math.cos(fwd) * sp, accel: 30 };
+      });
+      world.events?.emit('grab', { e: 'try', attacker: this });
+      return true;
+    },
+    // segurando: o corpo vira sempre para onde a câmera olha; dá para andar (sem correr) carregando quem está preso
+    playGrabClip(clip, dur, drive = null) {
+      const face = () => {
+        if (this.grab?.phase === 'reach') return this.aimAngle();
+        return character.camYaw != null ? character.camYaw + Math.PI : character.facing;
+      };
+      const walk = (clip === 'neckLift' || clip === 'grabHold' || clip === 'neckPunch') && S.liftWalk && this.grab?.phase !== 'dive';
+      const a = animator.play(clip, { dur, lockMove: !walk, blendIn: 0.06, blendOut: 0.1, face, turn: 20, ...(drive ? { drive } : {}) });
+      if (a) { a.combat = true; if (walk) a.walkOnly = true; }
+      this.moveAct = a;
+    },
+    // segurando: 'lift' (pelo pescoço) | 'lower' (volta a segurar normal) | 'slam' (chão) | 'throw'
+    grabAction(kind, force = null) {
+      const g = this.grab;
+      if (!g || (g.phase !== 'hold' && g.phase !== 'lift')) return false;
+      this.combatT = 0;
+      if (kind === 'lift') { g.phase = 'lift'; g.lifted = true; this.playGrabClip('neckLift', 1e4); }
+      else if (kind === 'lower') { g.phase = 'hold'; this.playGrabClip('grabHold', 1e4); }
+      else if (kind === 'punch') {
+        if (g.phase !== 'lift' || !S.liftPunch) return false;
+        if (g.punch && g.punch.t < S.liftPunchTime * 0.7) return true; // ainda no soco anterior
+        g.punch = { t: 0, done: false };
+        this.playGrabClip('neckPunch', S.liftPunchTime + 0.3);
+        return true;
+      }
+      else if (kind === 'slam' && !character.flying && !character.grounded && character.position.y - terrainHeight(character.position.x, character.position.z) > S.airSlamMinHeight) {
+        // no ar: mergulha com tudo e esmaga no chão ao aterrissar
+        g.lifted = g.lifted || g.phase === 'lift'; g.phase = 'dive'; g.t = 0; g.air = true;
+        if (g.hold) g.hold.follow = 70;
+        character.velocity.y = -S.airSlamSpeed; character.velocity.x = 0; character.velocity.z = 0;
+        this.playGrabClip('neckLift', 1e4);
+      } else if (kind === 'slam' || kind === 'throw') {
+        g.phase = kind; g.t = 0; g.dur = kind === 'slam' ? S.slamTime : S.throwTime; g.done = false;
+        if (kind === 'throw') { g.throwForce = force != null ? force : S.throwForceBase; g.throwDir = this.aimDir(); }
+        if (g.hold) g.hold.follow = 26;
+        this.playGrabClip(kind === 'slam' ? 'grabSlam' : 'grabThrow', g.dur);
+      } else return false;
+      world.events?.emit('grab', { e: kind, attacker: this, target: g.life, fighter: g.vf });
+      return true;
+    },
+    // onde fica o centro de quem está preso (na frente, na altura certa para cada fase)
+    holdPoint(out, L) {
+      const g = this.grab, p = character.position, f = character.facing;
+      const half = (L.height || 1.8) * 0.5, d = (L.radius || 0.4) + 0.42;
+      let up = 0, fw = d;
+      if (g) {
+        const u = g.dur ? g.t / g.dur : 0;
+        if (g.phase === 'lift') up = S.liftHeight;
+        else if (g.phase === 'slam') {
+          const top = (g.lifted ? S.liftHeight : 0.35) + 0.35;
+          up = u < 0.38 ? top * Math.min(1, u / 0.25) : u < S.slamAt ? top * (1 - (u - 0.38) / (S.slamAt - 0.38)) : 0;
+          fw = d + 0.25;
+        } else if (g.phase === 'throw') {
+          up = (g.lifted ? S.liftHeight : 0.2) + 0.2 * Math.sin(Math.PI * Math.min(1, u / S.throwAt));
+          const sw = u < S.throwAt * 0.6 ? -0.9 * (u / (S.throwAt * 0.6)) : -0.9 + 1.4 * Math.min(1, (u - S.throwAt * 0.6) / (S.throwAt * 0.4));
+          return out.set(p.x + Math.sin(f + sw) * d, p.y + half + up, p.z + Math.cos(f + sw) * d);
+        }
+      }
+      return out.set(p.x + Math.sin(f) * fw, p.y + half + up, p.z + Math.cos(f) * fw);
+    },
+    // procura quem agarrar na frente (só quem tem autoridade)
+    tryCatch() {
+      const g = this.grab, p = character.position;
+      let best = null, bd = 1e9;
+      for (const t of world.targets(this)) {
+        const e = t.life;
+        if (!e.alive || e.held || e.body?.heldBy || e.boss || (e.height || 1.8) > S.grabMaxHeight) continue;
+        if (t.fighter && (t.fighter.iframes > 0 || t.fighter.grabbedBy)) continue;
+        const dx = e.pos.x - p.x, dz = e.pos.z - p.z, dist = Math.hypot(dx, dz);
+        if (dist - (e.radius || 0.4) > S.grabRange) continue;
+        if (Math.abs(e.pos.y - p.y) > 1.3) continue;
+        const da = Math.abs(wrap(Math.atan2(dx, dz) - character.facing)) * 180 / Math.PI;
+        if (dist > 0.35 && da > S.grabArc / 2) continue;
+        if (dist < bd) { bd = dist; best = t; }
+      }
+      if (!best) return false;
+      const L = best.life, vf = best.fighter;
+      const hold = createHold({ point: (out) => this.holdPoint(out, L), follow: 30, pose: null });
+      vf?.interrupt();
+      if (!hold.take(L)) return false;
+      g.hold = hold; g.life = L; g.vf = vf || null; g.phase = 'hold'; g.t = 0;
+      if (vf) vf.grabbedBy = this;
+      this.playGrabClip('grabHold', 1e4);
+      world.events?.emit('grab', { e: 'take', attacker: this, target: L, fighter: vf || null });
+      return true;
+    },
+    // navegador (sem autoridade): o servidor confirmou que agarrou L
+    mirrorTake(L, vf = null) {
+      if (this.state !== 'grab' || !this.grab) {
+        this.interrupt();
+        this.state = 'grab';
+        this.grab = { phase: 'hold', t: 0, dur: 0, hold: null, life: L, vf, lifted: false, dmgAcc: 0 };
+      }
+      Object.assign(this.grab, { phase: 'hold', t: 0, life: L, vf });
+      this.playGrabClip('grabHold', 1e4);
+    },
+    // solta quem estiver preso (vel = arremesso). Devolve a vida solta
+    releaseHold(reason = 'drop', vel = null) {
+      const g = this.grab;
+      if (!g || !g.life) return null;
+      const L = g.life, vf = g.vf;
+      g.life = null; g.vf = null;
+      if (g.hold) { g.hold.release(vel); g.hold = null; }
+      if (vf && vf.grabbedBy === this) vf.grabbedBy = null;
+      world.events?.emit('grab', { e: 'end', reason, attacker: this, target: L, fighter: vf, vel });
+      return { life: L, fighter: vf };
+    },
+    endGrab(reason = 'drop') {
+      if (this.state !== 'grab') return;
+      this.releaseHold(reason);
+      if (character.action && character.action.combat) character.action = null;
+      this.state = 'free'; this.grab = null; this.grabCd = S.grabCooldown; this.throwCharge = null;
+    },
+    // impacto do arremesso / pancada no chão (só quem tem autoridade)
+    grabImpact(kind) {
+      const g = this.grab;
+      const lifted = g.lifted, f = character.facing;
+      const force = g.throwForce || S.throwForceBase, forceRatio = force / S.throwForceBase;
+      const dir = kind === 'throw' ? (g.throwDir != null ? g.throwDir : f) : f;
+      const vel = kind === 'throw'
+        ? { x: Math.sin(dir) * force, y: S.throwUp * Math.sqrt(Math.max(0.3, forceRatio)), z: Math.cos(dir) * force }
+        : { x: 0, y: -8, z: 0 };
+      const r = this.releaseHold(kind, vel);
+      if (!r) return;
+      const L = r.life, vf = r.fighter;
+      if (kind === 'throw' && S.crash && L.body && world.authority !== false) {
+        const b = L.body; b.thrown = 4; b.crashMin = S.crashSpeed;
+        b.onCrash = (c) => this.crashImpact(c, L);
+      }
+      const base = kind === 'slam' ? S.slamDamage * (lifted ? S.liftSlamMul : 1) * (g.air ? S.airSlamMul : 1) : S.throwDamage * forceRatio;
+      const dmg = base * S.damage * this.dmgMul * this.strikeMul();
+      world.health.damage(L, dmg, { dk: 1 });
+      if (vf && L.alive) {
+        if (kind === 'slam') vf.hurt({ stun: S.slamStun, heavy: true, clip: 'knockdown' }, 0, 0, this);
+        else vf.hurt({ stun: S.throwStun, heavy: true, clip: 'knockdown', up: vel.y, decay: 2.2 }, vel.x, vel.z, this);
+      }
+      this.hitStreak++; this.streakT = 0;
+      world.events?.emit('grab', { e: kind + 'Hit', attacker: this, target: L, fighter: vf, dmg, lifted, vel, air: !!g.air });
+    },
+    // o arremessado bateu forte (parede/chão): dano + impacto visual (só quem tem autoridade)
+    crashImpact(c, L) {
+      if (world.authority === false || !S.crash || !L.alive) return;
+      const dmg = Math.max(0, c.speed - S.crashSpeed) * S.crashDamage * S.damage * this.dmgMul + 4;
+      world.health.damage(L, dmg, { dk: 1 });
+      this.hitStreak++; this.streakT = 0;
+      world.events?.emit('crash', { destructible: !!c.destructible, attacker: this, target: L, kind: c.kind, speed: c.speed, x: c.x, y: c.y, z: c.z, nx: c.nx, ny: c.ny, nz: c.nz, dmg });
+    },
+    updateGrab(dt) {
+      const g = this.grab;
+      if (!g) { this.state = 'free'; return; }
+      // outro sistema tomou o corpo (poder, morreu...)
+      if (character.action !== this.moveAct) { this.endGrab('interrupt'); return; }
+      g.t += dt;
+      const auth = world.authority !== false;
+      if (g.phase === 'reach') {
+        const u = g.t / g.dur;
+        if (auth && u >= 0.3 && u <= 0.72 && this.tryCatch()) return;
+        if (u >= 1) { this.state = 'free'; this.grab = null; this.grabCd = S.grabCooldown; if (character.action === this.moveAct) character.action = null; }
+        return;
+      }
+      if (g.hold) {
+        g.hold.update(dt);
+        if (!g.hold.life) { g.hold = null; this.endGrab('lost'); return; } // morreu / outro poder pegou
+      }
+      if (g.phase === 'dive') {
+        if (!g.life) { this.endGrab('lost'); return; }
+        character.velocity.y = Math.min(character.velocity.y, -S.airSlamSpeed);
+        if (character.grounded && g.t > 0.05) {
+          if (auth) this.grabImpact('slam'); else { g.life = null; g.vf = null; }
+          this.state = 'free'; this.grab = null; this.grabCd = S.grabCooldown;
+          if (character.action === this.moveAct) character.action = null;
+        } else if (g.t > 4) this.endGrab('timeout');
+        return;
+      }
+      if (g.phase === 'hold' || g.phase === 'lift') {
+        if (!g.life) { this.endGrab('lost'); return; } // soltou (escapou, morreu...)
+        // cansa de segurar
+        if (g.t > S.grabHoldMax) { this.endGrab('timeout'); return; }
+        // soco segurando pelo pescoço
+        const pu = g.punch;
+        if (pu) {
+          pu.t += dt;
+          if (!pu.done && pu.t >= S.liftPunchTime * 0.45) {
+            pu.done = true;
+            if (auth && g.life && g.life.alive) {
+              const dmg = S.liftPunchDamage * S.damage * this.dmgMul * this.strikeMul();
+              world.health.damage(g.life, dmg, { dk: 1 });
+              this.hitStreak++; this.streakT = 0;
+              world.events?.emit('grab', { e: 'punchHit', attacker: this, target: g.life, fighter: g.vf, dmg });
+            }
+          }
+          if (pu.t >= S.liftPunchTime) { g.punch = null; if (g.phase === 'lift') this.playGrabClip('neckLift', 1e4); }
+        }
+        // pelo pescoço: sufoca aos poucos
+        if (g.phase === 'lift' && auth && g.life && S.chokeDps > 0) {
+          g.dmgAcc += S.chokeDps * dt;
+          if (g.dmgAcc >= 2) { world.health.damage(g.life, g.dmgAcc, { dk: 1 }); g.dmgAcc = 0; }
+        }
+        return;
+      }
+      // pancada no chão / arremesso
+      const u = g.t / g.dur;
+      if (!g.done && u >= (g.phase === 'slam' ? S.slamAt : S.throwAt)) {
+        g.done = true;
+        if (auth) this.grabImpact(g.phase);
+        else { g.life = null; g.vf = null; }
+      }
+      if (u >= 1) { this.state = 'free'; this.grab = null; this.grabCd = S.grabCooldown * 0.5; if (character.action === this.moveAct) character.action = null; }
     },
 
     // janela de acerto ativa agora?
@@ -258,6 +605,15 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // ---------- quadro ----------
     update(dt) {
       this.dodgeCd = Math.max(0, this.dodgeCd - dt);
+      this.parryCd = Math.max(0, this.parryCd - dt);
+      this.escapeCd = Math.max(0, this.escapeCd - dt);
+      this.mash = this.grabbedBy ? Math.max(0, this.mash - S.escapeMashDecay * dt) : 0;
+      if (this.throwCharge) {
+        if (this.state !== 'grab' || !this.grab || (this.grab.phase !== 'hold' && this.grab.phase !== 'lift')) this.throwCharge = null;
+        else this.throwCharge.t += dt;
+      }
+      this.grabCd = Math.max(0, this.grabCd - dt);
+      if (this.state !== 'dodge' && this.iframes > 0) this.iframes = Math.max(0, this.iframes - dt);
       this._softT = (this._softT ?? 0) - dt;
       this.combatT += dt;
       this.streakT += dt;
@@ -276,6 +632,28 @@ export function createFighter({ name, character, life, animator, weapons, world,
       } else if (this.state === 'hurt') {
         this.stunT -= dt;
         if (this.stunT <= 0 || character.action?.combat !== true) { this.state = 'free'; this.buffered = null; }
+      } else if (this.state === 'parry') {
+        this.parryT += dt;
+        if (this.parryT >= S.parryWindow + S.parryRecover || character.action !== this.moveAct) {
+          if (character.action === this.moveAct) character.action = null;
+          this.state = 'free'; this.parryCd = S.parryCooldown;
+          if (this.buffered) { const b = this.buffered; this.buffered = null; this.command(b); }
+        }
+      } else if (this.state === 'grab') this.updateGrab(dt);
+
+      // agarrado por outro lutador: pose de preso (repete em laço; muda quando é levantado)
+      if (this.grabbedBy) {
+        if (!character.heldBy) this.grabbedBy = null;
+        else {
+          const ph = this.grabbedBy.grab?.phase;
+          const want = ph === 'lift' || ph === 'slam' || ph === 'throw' || ph === 'dive' ? 'chokeHeld' : 'grabbed';
+          const a = character.action;
+          if (!a || a.clip !== want || a.t >= a.dur - 0.02) {
+            const first = !a || a.clip !== want;
+            const na = animator.play(want, { dur: 0.8, lockMove: true, blendIn: first ? 0.1 : 0.001, blendOut: 0.001 });
+            if (na) na.held = true;
+          }
+        }
       }
 
       // postura de luta (guarda / espada empunhada) quando livre
@@ -299,7 +677,8 @@ export function createFighter({ name, character, life, animator, weapons, world,
       this.moveT += dt / S.speed;
       const u = this.u;
       // acertos
-      m.hits.forEach((h, i) => { if (u >= h.at[0] && u <= h.at[1]) this.sweep(h, this.hitDone[i]); });
+      m.hits.forEach((h, i) => { if (this.state === 'attack' && u >= h.at[0] && u <= h.at[1]) this.sweep(h, this.hitDone[i]); });
+      if (this.state !== 'attack' || this.move !== m) return; // foi aparado / choque no meio do golpe
       // impacto no chão (o efeito fica com quem ouve o evento: combat/view.js)
       if (m.slam && !this.slamDone && u >= m.slam.at) {
         this.slamDone = true;
@@ -323,6 +702,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
       if (world.authority === false) return;
       const p = character.position;
       const face = character.facing;
+      const moveId = this.moveId, weaponId = weapons.id; // guarda: aparar/choque interrompem o golpe no meio
       for (const t of world.targets(this)) {
         const e = t.life;
         if (!e.alive || done.has(e)) continue;
@@ -340,12 +720,13 @@ export function createFighter({ name, character, life, animator, weapons, world,
         let res;
         if (t.fighter) res = t.fighter.receiveHit(this, h, nx, nz);
         else {
-          world.health.damage(e, h.dmg * S.damage * this.dmgMul * this.strikeMul(), { dk: 1 });
+          world.health.damage(e, h.dmg * S.damage * this.dmgMul * this.strikeMul() * this.moveMul(), { dk: 1 });
           e.knock?.(nx * h.knock * S.knock, (h.up || 0) + (h.heavy ? 2 : 0.5), nz * h.knock * S.knock);
           res = 'hit';
         }
-        if (res === 'hit' || res === 'armor') { this.hitStreak++; this.streakT = 0; }
-        world.events?.emit('hit', { attacker: this, target: t.life, fighter: t.fighter, hit: h, res, nx, nz });
+        if (res === 'hit' || res === 'armor' || res === 'chit') { this.hitStreak++; this.streakT = 0; }
+        world.events?.emit('hit', { attacker: this, target: t.life, fighter: t.fighter, hit: h, res, nx, nz, moveId, weaponId });
+        if (this.state !== 'attack') return;
       }
     },
   };

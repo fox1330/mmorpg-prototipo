@@ -24,7 +24,7 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const smooth = THREE.MathUtils.smoothstep;
 
 
-const COLORS = {
+export const COLORS = { // cores do Power Up por elemento (elementos do editor entram aqui: custom/index.js)
   fire: { beam: new THREE.Color(2.6, 1.05, 0.25), core: new THREE.Color(3.2, 2.2, 1.1), flare: new THREE.Color(3.0, 1.5, 0.5), light: 0xff8a3a },
   lightning: { beam: new THREE.Color(0.8, 1.35, 3.4), core: new THREE.Color(2.4, 2.8, 4.0), flare: new THREE.Color(1.9, 2.5, 4.2), light: 0x8ab8ff },
   wind: { beam: new THREE.Color(1.1, 2.3, 1.9), core: new THREE.Color(2.6, 3.2, 3.0), flare: new THREE.Color(2.0, 2.9, 2.6), light: 0xb8ffe8 },

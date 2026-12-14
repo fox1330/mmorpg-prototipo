@@ -80,7 +80,12 @@ export function openLobby() {
     const remember = () => localStorage.setItem('mmorpg.lobby', JSON.stringify({ name: name(), url: $('lb-url').value.trim() }));
     let net = null, me = null;
 
-    const finish = (choice) => { remember(); root.remove(); resolve(choice); };
+    const finish = (choice) => {
+      remember(); root.remove();
+      // trava o mouse já ao entrar (o clique no botão conta como gesto do usuário)
+      if (!document.body.classList.contains('touch')) { try { document.querySelector('canvas')?.requestPointerLock?.()?.catch?.(() => {}); } catch {} }
+      resolve(choice);
+    };
     $('lb-solo').onclick = () => { net?.close(); finish({ mode: 'solo' }); };
 
     function renderRooms(list) {

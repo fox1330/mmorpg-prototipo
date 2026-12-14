@@ -26,6 +26,7 @@ import { createDestruction } from './destruction.js';
 import { loadModel, enableDropImport, pickFiles } from './models.js';
 import { createPowerSystem } from './powers/index.js';
 import { registerAllPowers } from './powers/all.js';
+import { applyCustomPowers } from './powers/custom/index.js';
 import { createPowerUp, createPowerUpHud } from './powers/powerup.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress, unpackProgress } from './progress.js';
 import { createProgressUI } from './ui/progress-ui.js';
@@ -52,6 +53,9 @@ import { dummySettings } from './combat/dummy.js';
 import { openLobby } from './ui/lobby.js';
 import { createMultiplayer } from './net/mp-game.js';
 import { createQuestGame } from './quests/game.js';
+import { createPlayerLooks } from './playerdef/index.js';
+import { PLAYER_TUNE } from './playerdef/tune.js';
+import { createMapObjects } from './map/index.js';
 
 // ---------- Tela inicial: sozinho ou multiplayer ----------
 const session = await openLobby();
@@ -69,6 +73,11 @@ renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
+// trava o mouse ao entrar (o clique do lobby ainda vale como gesto); se o navegador recusar, o clique no jogo trava (controls.js)
+if (!matchMedia('(pointer: coarse)').matches) {
+  const lock = () => { try { if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch {} };
+  lock();
+}
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xa8cdf0, 90, 520);
@@ -124,7 +133,7 @@ const lakes = createLakes({ scene, renderer, sky, hideInReflection: [grass.mesh,
 // ---------- Jogador ----------
 // Lista única de colisores do mundo (NPCs e modelos importados entram aqui também)
 const colliders = layout.colliders;
-const player = new Player(colliders);
+const player = new Player(colliders, { tune: PLAYER_TUNE });
 scene.add(player.object);
 
 // ---------- Lobisomem ----------
@@ -261,6 +270,8 @@ const powers = createPowerSystem({
   },
 });
 registerAllPowers(powers);
+// poderes e elementos do Criador de poder (editor); no multiplayer vêm do servidor
+if (!MP) fetch('assets/powers/powers.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && applyCustomPowers(powers, d));
 
 health.setDeathFX(createDeathFX({ fx: powers.fx, health }));
 
@@ -275,6 +286,8 @@ const combat = createCombat({
   isBusy: () => !!npcs.talking || keyguide.open || progressUI.open,
   authority: !MP, // multiplayer: o servidor decide acertos e dano
 });
+// arremessado bateu numa casa: ela sofre dano (e pode quebrar)
+if (!MP) combat.on('crash', (c) => { if (c.destructible) destruction.damageAt(c.x, c.z, 3, c.speed / 70); });
 const playerFighter = combat.addFighter({ name: 'Você', character: player, life: me, team: 'player' });
 if (!MP) combat.setPlayer(playerFighter); // no multiplayer o módulo de rede liga (manda os comandos)
 // boneco de treino perto do início
@@ -296,6 +309,14 @@ const bosses = createBossSystem({ scene, colliders, health, view: bossView, remo
 // ---------- Criaturas do catálogo (editor do admin, src/creatures/): mesmo esquema dos bosses ----------
 // os modelos ficam no servidor do jogo (no multiplayer a página pode estar em outro site, ex.: GitHub)
 const assetBase = MP ? httpBaseOf(session.net.url) + '/' : '';
+// ---------- Perfil do jogador (editor → Jogador, src/playerdef/): modelo, animações, golpes ----------
+const playerLooks = createPlayerLooks({ base: () => assetBase });
+// ---------- Objetos do mapa (editor → Mapa → Editar no mundo, src/map/): greybox e modelos ----------
+const mapObjects = createMapObjects({ scene, colliders, base: () => assetBase });
+if (!MP) fetch('assets/map/map.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && mapObjects.set(d));
+playerLooks.attach(player, { isDead: () => !me.alive });
+// solo: lê da pasta do jogo (multiplayer: vem do servidor ao entrar)
+if (!MP) fetch('assets/creatures/player.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => playerLooks.set(d));
 const creatureView = createCreatureViewKit({ scene, fx: powers.fx, shake, base: () => assetBase, debug: () => creatures.settings.debug,
   onBossTitle: (name, c) => bossHud.title(name.toUpperCase(), c.def.boss.title ? c.def.name : 'boss', 3.5) });
 const creatures = createCreatureSystem({ colliders, health, view: creatureView, remote: MP,
@@ -390,7 +411,18 @@ const keyguide = createKeyGuide({
     title: `Sequências — ${w.icon || ''} ${w.name}`,
     html: comboList(w.id, 4).slice(0, 9).map((c) => `<div class="combo">${c.seq.map((k) => SEQ[k]).join(' ')} <span class="n">${c.names.join(' → ')}</span></div>`).join('')
       + '<div class="combo n" style="opacity:.55">Esq = botão esquerdo, Dir = botão direito. Aperte no ritmo do golpe.</div>',
-  })),
+  })).concat([{
+    title: 'Luta: aparar, agarrar, escapar',
+    html: [
+      ['<kbd>V</kbd>', 'Aparar: na hora em que o golpe chega, ele é anulado, o outro fica tonto e você contra-ataca sozinho'],
+      ['<kbd class="l">Esq</kbd>', 'Na brecha: acertar quem está começando um golpe dá mais dano e atordoa mais'],
+      ['<kbd>G</kbd>', 'Agarrar quem está na sua frente (vence quem está aparando)'],
+      ['<kbd>G</kbd> <kbd>G</kbd>', 'Segurando: levantar pelo pescoço (sufoca) · G de novo esmaga no chão · clique dá socos'],
+      ['<kbd>G</kbd> <kbd class="l">Esq</kbd>', 'Segurando pela gola: jogar no chão · pelo pescoço: soco (pode repetir)'],
+      ['<kbd>G</kbd> <kbd class="h">Dir</kbd>', 'Segurando: segure para mirar e carregar a força, solte para arremessar na direção que olha'],
+      ['<kbd>C</kbd>', 'Apanhando: escapar (recarga) · agarrado: aperte várias vezes para escapar'],
+    ].map(([k, t]) => `<div class="combo">${k} <span class="n">${t}</span></div>`).join(''),
+  }]),
 });
 const hud = createHUD({ health, camera, me });
 
@@ -463,14 +495,14 @@ if (MP) {
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
 }
 
 // ---------- Modo editor (F4, só administrador): criaturas do catálogo e pontos no mapa ----------
-const editor = createEditor({ MP, session, assetBase, creatures, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
+const editor = createEditor({ MP, session, assetBase, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
 
 // ---------- Desempenho (F3): medidas e qualidade gráfica deste computador ----------
 const perf = createPerfPanel({ renderer, gfx, keybinds, presets: PRESETS.filter((p) => p !== 'Personalizado'), getNet: () => mp?.netStats || null, mobile: MOBILE ? 'Equilibrado' : null });
@@ -540,6 +572,7 @@ function frame() {
   powerUp.update(dt);
   if (!MP && !me.alive && player.form) forms.set(player, null); // morreu: volta ao normal
   forms.update(dt);
+  playerLooks.update(dt); // modelo importado dos jogadores (depois do corpo e da forma)
   drawDist.update(dt);
   houseProxies.update();
   puHud.update();
@@ -587,4 +620,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { perf, player, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

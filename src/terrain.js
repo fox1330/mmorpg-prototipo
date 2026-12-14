@@ -6,6 +6,15 @@ import * as THREE from 'three';
 const VX = 0, VZ = 78; // centro do vilarejo (mesmo de village.js)
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+// Cidade (greybox no editor de mapa): dentro deste retângulo o chão é plano na altura h,
+// sem grama nem árvores soltas; fora dele volta ao relevo normal numa faixa de 'edge' metros.
+export const CITY = { x0: -150, x1: 128, z0: 210, z1: 462, h: 0.5, edge: 25 };
+// 1 dentro da cidade, 0 longe dela
+export function cityK(x, z) {
+  const dx = Math.max(CITY.x0 - x, 0, x - CITY.x1), dz = Math.max(CITY.z0 - z, 0, z - CITY.z1);
+  return 1 - smooth(0, CITY.edge, Math.hypot(dx, dz));
+}
+
 function naturalHeight(x, z) {
   const base = Math.sin(x * 0.021) * Math.cos(z * 0.017) * 1.6 + Math.sin(x * 0.063 + z * 0.047) * 0.35;
   // morrinhos arredondados espalhados
@@ -46,11 +55,17 @@ export function terrainHeight(x, z) {
     const target = q < 1 ? l.level - l.depth * (1 - q * q) : l.level + (q - 1) * l.r * 0.12;
     h += (target - h) * (1 - smooth(1.1, 1.8, q));
   }
-  return h;
+  const k = cityK(x, z);
+  return k > 0 ? h + (CITY.h - h) * k : h;
 }
 
 const f = (v) => v.toFixed(3);
 export const TERRAIN_GLSL = /* glsl */ `
+// cidade: 1 dentro, 0 longe (igual a cityK do JS)
+float cityK(vec2 p) {
+  vec2 d = max(max(vec2(${f(CITY.x0)}, ${f(CITY.z0)}) - p, vec2(0.0)), p - vec2(${f(CITY.x1)}, ${f(CITY.z1)}));
+  return 1.0 - smoothstep(0.0, ${f(CITY.edge)}, length(d));
+}
 float terrainHeight(vec2 p) {
   float base = sin(p.x * 0.021) * cos(p.y * 0.017) * 1.6 + sin(p.x * 0.063 + p.y * 0.047) * 0.35;
   float m = max(0.0, sin(p.x * 0.031 + 0.4) * sin(p.y * 0.027 + 2.0));
@@ -66,6 +81,7 @@ ${LAKES.map((l) => `  q = length(p - vec2(${f(l.x)}, ${f(l.z)})) / ${f(l.r)};
     tgt = q < 1.0 ? ${f(l.level)} - ${f(l.depth)} * (1.0 - q * q) : ${f(l.level)} + (q - 1.0) * ${f(l.r * 0.12)};
     h += (tgt - h) * (1.0 - smoothstep(1.1, 1.8, q));
   }`).join('\n')}
+  h += (${f(CITY.h)} - h) * cityK(p);
   return h;
 }
 // 0 dentro da água dos lagos, 1 fora (a grama some debaixo da água)

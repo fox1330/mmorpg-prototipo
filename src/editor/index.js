@@ -1,13 +1,18 @@
 import { el, isolateKeys } from './form.js';
 import { createCreatureTab } from './creature-tab.js';
 import { createMapTab } from './map-tab.js';
+import { createPlayerTab } from './player-tab.js';
+import { createMapBuilder } from './map-builder.js';
+import { createPowerTab } from './power-tab.js';
 
 // ---------------------------------------------------------------------------
 // Modo editor (F4): só para o administrador do jogo.
 //   • no computador do próprio servidor (localhost) libera sem senha;
 //   • pela internet, só quem entrou com a senha de admin;
 //   • no GitHub Pages sem servidor não aparece (não tem onde salvar).
-// Abas: Criaturas (catálogo: modelo, animações, ataques, hitboxes, atributos) e Mapa (pontos fixos).
+// Abas: Criaturas (catálogo: modelo, animações, ataques, hitboxes, atributos), Jogador (modelo,
+// animações, golpes e velocidades de todos os jogadores), Mapa (objetos do cenário e pontos fixos) e
+// Criador de poder (poderes e elementos novos: atributos, partículas e shader).
 // Salva em assets/creatures/ no servidor (vai junto quando publicar).
 //   const editor = createEditor({ MP, session, assetBase, creatures, player, tpc, camera, scene, renderer, keybinds, getMp })
 // ---------------------------------------------------------------------------
@@ -85,6 +90,9 @@ export function createEditor(ctx) {
     upload: (file, name) => call('file?name=' + encodeURIComponent(name || file.name), { method: 'POST', body: file, type: 'application/octet-stream' }),
     saveCatalog: (catalog) => call('catalog', { method: 'POST', body: JSON.stringify(catalog) }).then((j) => j.catalog),
     saveSpawns: (spawns) => call('spawns', { method: 'POST', body: JSON.stringify(spawns) }).then((j) => j.spawns),
+    saveMap: (data) => call('map', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.map),
+    savePowers: (data) => call('powers', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.powers),
+    savePlayer: (def) => call('player', { method: 'POST', body: JSON.stringify(def) }).then((j) => j.player),
   };
 
   // ---------- tela ----------
@@ -110,9 +118,12 @@ export function createEditor(ctx) {
 
   const shell = { ...ctx, api, say, root, open: () => open(), close: () => close(), hide: () => { root.classList.remove('on'); }, show: () => { root.classList.add('on'); },
     get isOpen() { return state.open; }, select: (id) => select(id) };
+  shell.mapBuilder = createMapBuilder(shell); // Mapa → "Editar no mundo" (objetos do mapa)
   const pages = [
     ['creatures', '🐉 Criaturas', createCreatureTab(shell)],
+    ['player', '🧍 Jogador', createPlayerTab(shell)],
     ['map', '🗺️ Mapa', createMapTab(shell)],
+    ['powers', '✨ Criador de poder', createPowerTab(shell)],
   ];
   shell.tabs = Object.fromEntries(pages.map(([id, , t]) => [id, t]));
   let cur = null;
@@ -166,5 +177,5 @@ export function createEditor(ctx) {
     fetch(url('access'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j?.allowed) allow(); }).catch(() => {});
   }
 
-  return { get allowed() { return state.allowed; }, get isOpen() { return state.open; }, open, close, toggle, api, tabs: shell.tabs };
+  return { get allowed() { return state.allowed; }, get isOpen() { return state.open; }, open, close, toggle, api, tabs: shell.tabs, mapBuilder: shell.mapBuilder };
 }

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // Controles de combate do jogador: teclas → comandos do lutador, e alvo travado pela câmera.
 //   createCombatControls({ core, fighter, keybinds, tpc, camera, health, getMoveInput, isBusy, ready, send })
 // send(cmd): opcional. No multiplayer cada comando também vai para o servidor
-//   cmd = { t: 'light' | 'heavy' | 'weapon' } | { t: 'dodge', x, z } | { t: 'lock', id }
+//   cmd = { t: 'light' | 'heavy' | 'weapon' | 'parry' | 'grab' } | { t: 'dodge', x, z } | { t: 'lock', id }
 // ---------------------------------------------------------------------------
 const camFwd = new THREE.Vector3();
 
@@ -61,13 +61,30 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
   keybinds.define('combat.lock', { keys: ['Mouse1', 'Tab'], label: 'Travar / soltar alvo', group: 'Combate' });
   keybinds.define('combat.next', { keys: ['KeyR'], label: 'Trocar de alvo (travado)', group: 'Combate' });
   keybinds.define('combat.weapon', { keys: ['KeyX'], label: 'Sacar / guardar espada', group: 'Combate' });
+  keybinds.define('combat.parry', { keys: ['KeyV'], label: 'Aparar e contra-atacar', group: 'Combate', hint: 'na hora do golpe: o outro fica tonto e você revida' });
+  keybinds.define('combat.grab', { keys: ['KeyG'], label: 'Agarrar / levantar pelo pescoço', group: 'Combate', hint: 'segurando: clique joga no chão (pelo pescoço: soca), botão direito arremessa, C solta' });
+  keybinds.doc?.('Combate', 'Apanhando ou agarrado: escapar (gasta a recarga)', ['KeyC', 'AltLeft']);
 
   const mouseOk = (e) => !settings.requirePointerLock || !e || !(e instanceof MouseEvent) || document.pointerLockElement === keybinds.canvas;
   const ready = () => settings.enabled && !isBusy();
   const act = (cmd, run) => { if (run()) send?.(cmd); };
 
   keybinds.on('combat.light', (e) => { if (ready() && mouseOk(e)) act({ t: 'light' }, () => player.command('light') || true); });
-  keybinds.on('combat.heavy', (e) => { if (ready() && mouseOk(e)) act({ t: 'heavy' }, () => player.command('heavy') || true); });
+  keybinds.on('combat.heavy', (e) => {
+    if (!ready() || !mouseOk(e)) return;
+    // segurando pela gola ou pelo pescoço: segurar o botão direito carrega a força do arremesso
+    const g = player.grab;
+    if (player.state === 'grab' && g && (g.phase === 'hold' || g.phase === 'lift')) {
+      act({ t: 'heavyDown' }, () => player.startThrowCharge());
+      return;
+    }
+    act({ t: 'heavy' }, () => player.command('heavy') || true);
+  });
+  keybinds.onUp('combat.heavy', (e) => {
+    if (!player.throwCharge) return;
+    const force = player.throwForceNow();
+    act({ t: 'heavyUp', force }, () => player.releaseThrowCharge());
+  });
   keybinds.on('combat.dodge', () => {
     if (!ready() || player.character.flying) return;
     const mi = getMoveInput();
@@ -79,6 +96,8 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
   keybinds.on('combat.lock', () => { if (ready()) toggleLock(); });
   keybinds.on('combat.next', () => { if (ready() && player.target) nextTarget(1); });
   keybinds.on('combat.weapon', () => { if (ready()) act({ t: 'weapon' }, () => player.toggleWeapon()); });
+  keybinds.on('combat.parry', () => { if (ready()) act({ t: 'parry' }, () => player.parry()); });
+  keybinds.on('combat.grab', () => { if (ready()) act({ t: 'grab' }, () => player.grabKey()); });
 
   return {
     lockSettings, setLock, toggleLock, nextTarget,

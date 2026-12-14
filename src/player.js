@@ -11,6 +11,8 @@ const GRAVITY = 28;
 const JUMP_VEL = 9.5;
 const TURN_SPEED = 12;
 const RADIUS = 0.4;
+export { PLAYER_TUNE } from './playerdef/tune.js'; // velocidades dos jogadores (editor)
+const BASE_TUNE = { walk: WALK_SPEED, run: RUN_SPEED, jump: JUMP_VEL };
 
 // Boneco básico (jogador e NPCs). As cores podem ser trocadas para variar os aldeões.
 export function buildModel({ skinColor = 0xf0c9a0, clothColor = 0x2f5fa8, pantsColor = 0x4a3b2a } = {}) {
@@ -64,6 +66,7 @@ export class Player {
   constructor(colliders = [], opts = {}) {
     this.colliders = colliders;
     this.speedScale = 1;      // multiplicador de velocidade de caminhada/corrida
+    this.tune = opts.tune || BASE_TUNE; // { walk, run, jump } (jogadores: PLAYER_TUNE)
     this.model = buildModel(opts.model);
     // colisor próprio (outros esbarram nele; ele mesmo ignora o seu)
     this.selfCollider = opts.collider === false ? null : { x: 0, z: 0, r: RADIUS + 0.05, h: 1.8, dyn: true };
@@ -91,17 +94,38 @@ export class Player {
     // { dur, pose(model, t, w), lockMove, face (ângulo ou função), drive(t) -> velocidade {x,z} no mundo,
     //   blendIn, blendOut (s) }
     this.action = null;
+    this.thrown = 0;      // segundos em que um arremesso ainda conta como "projétil" (bater forte = impacto)
+    this.crashMin = 12;   // velocidade mínima (m/s) para o impacto
+    this.onCrash = null;
     // ao bater em algo, tira a parte da velocidade que entra no obstáculo
-    this._onPush = (n) => {
+    this._onPush = (n, c) => {
       const vn = this.velocity.x * n.nx + this.velocity.z * n.nz;
-      if (vn < 0) { this.velocity.x -= vn * n.nx; this.velocity.z -= vn * n.nz; }
+      if (vn < 0) {
+        // arremessado e bateu forte numa parede: avisa (fighter.js faz o impacto)
+        if (this.thrown > 0 && -vn >= this.crashMin) {
+          this.thrown = 0;
+          const destructible = !!(c && c.house && c.house.health > 0.15); // casa: não para (ela quebra)
+          this.onCrash?.({ kind: 'wall', speed: -vn, nx: n.nx, ny: 0, nz: n.nz, x: this.position.x - n.nx * RADIUS, y: this.position.y + 1, z: this.position.z - n.nz * RADIUS, destructible });
+          if (!destructible) { this.stopDead(); return; }
+        }
+        this.velocity.x -= vn * n.nx; this.velocity.z -= vn * n.nz;
+      }
     };
+  }
+
+  // para de vez (bateu forte): zera a velocidade e o empurrão da ação em andamento
+  stopDead() {
+    this.velocity.set(0, 0, 0);
+    if (this.action && this.action.drive) this.action.drive = () => ({ x: 0, z: 0, accel: 60 });
   }
 
   playAction(a) { this.action = { t: 0, ...a }; }
 
   // Posição da mão no mundo (side: 'L' ou 'R')
   handPos(side = 'R', out = new THREE.Vector3()) {
+    // modelo importado (playerdef/skin.js): o osso da mão marcado no editor
+    const sk = this.model.skinHand?.[side];
+    if (sk) return sk.getWorldPosition(out);
     const arm = side === 'L' ? this.model.armL : this.model.armR;
     arm.updateWorldMatrix(true, false);
     return arm.localToWorld(out.set(0, -0.68, 0));
@@ -112,6 +136,8 @@ export class Player {
     const tr = this.model.torso.rotation, kd = 1 - Math.exp(-10 * dt);
     tr.y -= tr.y * kd; tr.z -= tr.z * kd;
     const a = this.action;
+    // pose que tomba o corpo (combat/anim: fall) volta ao normal; a pose reaplica se ainda estiver tocando
+    if (this.model._tilt) { this.model._tilt = false; this.object.rotation.x = 0; }
     if (!a) return;
     a.t += dt;
     const face = typeof a.face === 'function' ? a.face() : a.face;
@@ -135,7 +161,9 @@ export class Player {
       this.applyAction(dt);
       return;
     }
+    this.camYaw = camYaw; // direção da câmera (ex.: segurando alguém, o corpo olha para onde a câmera olha)
     if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: false };
+    else if (this.action && this.action.walkOnly) input = { ...input, run: false, jump: false }; // anda devagar (ex.: segurando pelo pescoço)
     if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.z = this.position.z; }
     this._update(dt, input, camYaw);
     this.applyAction(dt);
@@ -157,7 +185,7 @@ export class Player {
     if (len > 1e-4) { mx /= len; mz /= len; }
 
     // atributo Velocidade (progress.js) só muda a corrida
-    const speed = (input.run ? RUN_SPEED * (this.runMul || 1) : WALK_SPEED) * this.speedScale;
+    const speed = (input.run ? this.tune.run * (this.runMul || 1) : this.tune.walk) * this.speedScale;
     let tx = len > 1e-4 ? mx * speed : 0;
     let tz = len > 1e-4 ? mz * speed : 0;
     // ação que move o corpo (avanço de golpe, esquiva, recuo ao apanhar)
@@ -185,7 +213,7 @@ export class Player {
     this.jumpBuffer = input.jump ? 0.12 : Math.max(0, this.jumpBuffer - dt);
     this.coyote = this.grounded ? 0.1 : Math.max(0, this.coyote - dt);
     if (this.jumpBuffer > 0 && this.coyote > 0) {
-      this.velocity.y = JUMP_VEL;
+      this.velocity.y = this.tune.jump;
       this.grounded = false;
       this.jumpBuffer = 0;
       this.coyote = 0;
@@ -207,6 +235,8 @@ export class Player {
     if (this.diving && !(dv && dv.enabled)) this.diving = false;
     const fallSpeed = -this.velocity.y;
     this.position.addScaledVector(this.velocity, dt);
+    if (this.thrown > 0) this.thrown = Math.max(0, this.thrown - dt);
+    const wasAir = !this.grounded;
 
     // Colisão com o mundo (pedras, árvores, casas, cercas, NPCs) levando a altura em conta:
     // pulando por cima de algo baixo ele passa, e pode ficar em pé em cima.
@@ -224,6 +254,11 @@ export class Player {
       if (this.position.y < groundY) this.position.y = groundY;
     } else if (this.position.y <= groundY || snap) {
       this.position.y = groundY;
+      if (this.thrown > 0 && wasAir) {
+        const sp = Math.hypot(this.velocity.x, this.velocity.z, Math.min(0, this.velocity.y));
+        this.thrown = 0;
+        if (sp >= this.crashMin) { this.onCrash?.({ kind: 'ground', speed: sp, nx: 0, ny: 1, nz: 0, x: this.position.x, y: groundY, z: this.position.z }); this.stopDead(); }
+      }
       this.velocity.y = 0;
       this.grounded = true;
       if (this.diving) { this.diving = false; this.onDiveLand?.(this, fallSpeed); }

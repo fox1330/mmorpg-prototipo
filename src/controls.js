@@ -93,6 +93,8 @@ export class ThirdPersonCamera {
   zoom(d) { this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + d, 2.5, 16); }
 
   update(dt, playerPos) {
+    // câmera livre (editor de mapa): quem manda é ela; ao sair, volta a seguir o jogador
+    if (this.freeCam) { this.freeCam.update(dt); return; }
     const desired = new THREE.Vector3(playerPos.x, playerPos.y + 1.55, playerPos.z);
     if (!this.initialized) { this.target.copy(desired); this.initialized = true; this._lookSm = null; }
     // Segue rápido na horizontal, um pouco mais suave na vertical (suaviza pulos)

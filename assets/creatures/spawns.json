@@ -1,4 +1,25 @@
 {
   "version": 1,
-  "spawns": []
+  "spawns": [
+    {
+      "id": "s1",
+      "creature": "criatura-nova",
+      "x": -26.59,
+      "z": 69.73,
+      "facing": -48.156,
+      "count": 1,
+      "radius": 3,
+      "respawn": 1
+    },
+    {
+      "id": "s2",
+      "creature": "criatura-nova",
+      "x": -49.25,
+      "z": 30.57,
+      "facing": -49.016,
+      "count": 1,
+      "radius": 3,
+      "respawn": -1
+    }
+  ]
 }

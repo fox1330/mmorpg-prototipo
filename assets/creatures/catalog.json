@@ -7,11 +7,11 @@
       "model": "Untitled.fbx",
       "animFiles": [],
       "look": {
-        "height": 2.5,
+        "height": 2.6,
         "yaw": 0,
-        "offsetY": 0,
+        "offsetY": 0.2,
         "inPlace": true,
-        "tint": ""
+        "tint": "#e60000"
       },
       "anims": {
         "idle": "",
@@ -31,7 +31,7 @@
       },
       "stats": {
         "hp": 200,
-        "behavior": "neutral",
+        "behavior": "aggressive",
         "walkSpeed": 2.2,
         "runSpeed": 5,
         "turnRate": 4,
@@ -109,6 +109,7 @@
           "color": "#ff7a30"
         }
       ],
+      "loops": {},
       "clips": {
         "Armature|soco": 0.458,
         "Armature|andar": 2
