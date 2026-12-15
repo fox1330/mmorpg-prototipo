@@ -60,6 +60,7 @@ export function kheigarSettings() {
     upperPower: 32,      // força para cima (m/s; altura = v² / 56)
     airGrab: true,       // alvo no ar: salta até ele e agarra
     airKick: true,       // alvo no ar: salta até ele e dá um chute voador
+    upperChase: 0.9,     // depois do soco ascendente: chance de saltar atrás do jogador (chute ou agarrão)
     airCd: 5,            // recarga do salto até o alvo no ar (s)
     airMin: 2.2,         // altura mínima do alvo (m do chão)
     airMax: 45,          // altura máxima do alvo (m do chão)
@@ -268,7 +269,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       }
       if (f.state === 'launch') {
         if (P.t >= P.hold) f.releaseLaunch();
-      } else if (f.state !== 'attack') { k.plan = null; k.cds.upper = S.upperCd * rnd(0.8, 1.2); }
+      } else if (f.state !== 'attack') { k.plan = null; k.cds.upper = S.upperCd * rnd(0.8, 1.2); k.cds.air = 0; k.chaseT = Math.random() < S.upperChase ? 3 : 0; }
       return { input, camYaw };
     }
     if (P.type === 'air') return runAirChase(k, dt, tg, input, camYaw);
@@ -358,6 +359,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     const NO = { forward: 0, right: 0, run: false, jump: false, flyToggle: false, up: 0, down: 0 };
     if (k.dead) { ch.update(dt, NO, ch.facing + Math.PI); return; }
     for (const c in k.cds) k.cds[c] = Math.max(0, k.cds[c] - dt);
+    k.chaseT = Math.max(0, (k.chaseT || 0) - dt);
     L.essence = L.maxEssence;
     // postura volta depois de um tempo sem apanhar
     k.lastHurt += dt;
@@ -367,6 +369,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     k.ai.aggression = S.aggression; k.ai.parryChance = S.parry; k.ai.dodgeChance = S.dodge; k.ai.grabChance = S.grab;
     f.reachMul = S.reach;
     f.launchUp = S.upperPower;
+    f.launchFwd = 0; // só joga para cima
     ch.sizeMul = S.size;
     ch.runMul = S.speed * (k.enraged ? S.enrageSpeed : 1);
     ch.speedScale = k.enraged ? S.enrageSpeed : 1;
@@ -404,7 +407,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       const d = Math.hypot(tp.x - ch.position.x, tp.z - ch.position.z);
       const r = Math.random();
       const busyTarget = tg.fighter?.state === 'hurt';
-      if ((S.airGrab || S.airKick) && k.cds.air <= 0 && d <= S.airRange && airborne(tg) && r < dt * 5) {
+      if ((S.airGrab || S.airKick) && k.cds.air <= 0 && d <= S.airRange && airborne(tg) && (k.chaseT > 0 || r < dt * 5)) {
         // alvo no ar (pulou, voando ou lançado pelo soco ascendente): vai buscar
         startPlan(k, 'air', { mode: S.airGrab && (!S.airKick || Math.random() < 0.5) ? 'grab' : 'kick' });
       } else if (S.upper && k.cds.upper <= 0 && d < 1.8 * S.reach && tg.character.grounded && r < dt * 2.5) startPlan(k, 'upper', { hold: rnd(0.4, 0.75) });

@@ -44,6 +44,8 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   grow(fl.add(s, 'launchUpMin', 4, 40, 0.5).name('Sem carga: força p/ cima (m/s)'));
   grow(fl.add(s, 'launchUpMax', 4, 60, 0.5).name('Carga total: força p/ cima (m/s)'));
   grow(fl.add(s, 'launchUpCap', 10, 90, 1).name('Teto com muita Força (m/s)'));
+  grow(fl.add(s, 'launchFwdMin', 0, 30, 0.5).name('Sem carga: impulso p/ frente (m/s)'));
+  grow(fl.add(s, 'launchFwdMax', 0, 40, 0.5).name('Carga total: impulso p/ frente (m/s)'));
   grow(fl.add(s, 'launchDmgMax', 1, 8, 0.1).name('Carga total: dano (x)'));
   fl.add(s, 'launchStun', 0, 1.2, 0.01).name('Sem reagir (fração do tempo no ar)');
   fl.add(s, 'launchFollow').name('Segurar Espaço: sobe junto');

@@ -38,6 +38,8 @@ export function combatSettings() {
     launchUpMin: 10,     // velocidade para cima sem carga (m/s; altura = v² / 56)
     launchUpMax: 18,     // velocidade para cima com carga completa (m/s)
     launchUpCap: 40,     // teto com bastante Força (m/s)
+    launchFwdMin: 3,     // impulso para frente sem carga (m/s)
+    launchFwdMax: 10,    // impulso para frente com carga completa (m/s)
     launchDmgMax: 2.6,   // dano com carga completa (x)
     launchStun: 0.85,    // quem foi lançado fica sem reagir por esta fração do tempo no ar
     launchFollow: true,  // Espaço ainda segurado quando o soco acerta: sobe junto (combo aéreo)
