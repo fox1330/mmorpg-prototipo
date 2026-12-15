@@ -36,7 +36,8 @@ export function createForms({ fx = null, shake = null, headless = false } = {}) 
     if (!s) { s = { id: null, cur: 1, pop: 0, built: {}, baseR: body.selfCollider?.r, baseH: body.selfCollider?.h }; bodies.set(body, s); }
     return s;
   };
-  const scaleOf = (id) => (id ? Math.max(0.3, settings[id].scale) : 1);
+  // body.sizeMul: corpo maior que o normal na forma (ex.: boss Kheigar)
+  const scaleOf = (id, body = null) => (id ? Math.max(0.3, settings[id].scale) : 1) * (body?.sizeMul || 1);
 
   function pick(progressState) {
     if (!settings.enabled) return null;
@@ -64,7 +65,7 @@ export function createForms({ fx = null, shake = null, headless = false } = {}) 
         else if (o.userData.form) o.visible = o.userData.form === id;
       });
     }
-    if (headless || quiet || !fx) { s.cur = scaleOf(id); s.pop = 0; applyScale(body, s, s.cur); }
+    if (headless || quiet || !fx) { s.cur = scaleOf(id, body); s.pop = 0; applyScale(body, s, s.cur); }
     else { s.pop = 1; burst(body, id); if (id) roarPose(body); }
     for (const f of hooks.onChange) f(body, id, prev);
     return true;
@@ -124,7 +125,7 @@ export function createForms({ fx = null, shake = null, headless = false } = {}) 
   function update(dt) {
     for (const [body, s] of bodies) {
       // cresce/encolhe suave, com um "pulo" de tamanho na hora da troca
-      const want = scaleOf(s.id);
+      const want = scaleOf(s.id, body);
       s.cur += (want - s.cur) * (1 - Math.exp(-5 * dt));
       s.pop = Math.max(0, s.pop - dt / 0.5);
       const k = s.cur * (1 + Math.sin(s.pop * Math.PI) * 0.1 * (s.id ? 1 : -0.5));

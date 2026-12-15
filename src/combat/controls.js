@@ -20,9 +20,10 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
       if (e === player.life || !e.alive || !e.active()) continue;
       const dx = e.pos.x - p.x, dz = e.pos.z - p.z, d = Math.hypot(dx, dz);
       if (d > lockSettings.range) continue;
-      // prefere quem está no meio da tela e perto
+      // prioridade: quem está sob a mira (centro da tela, para onde a câmera olha), não para onde o corpo está virado;
+      // a distância só desempata
       const ang = Math.acos(THREE.MathUtils.clamp((dx * camFwd.x + dz * camFwd.z) / (d * Math.hypot(camFwd.x, camFwd.z) || 1), -1, 1));
-      out.push({ e, score: ang * 2.2 + d / lockSettings.range, ang: Math.atan2(dx, dz) });
+      out.push({ e, score: ang * 10 + d / lockSettings.range * 0.4, ang: Math.atan2(dx, dz) });
     }
     return out.sort((a, b) => a.score - b.score);
   }
@@ -62,7 +63,7 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
   keybinds.define('combat.next', { keys: ['KeyR'], label: 'Trocar de alvo (travado)', group: 'Combate' });
   keybinds.define('combat.weapon', { keys: ['KeyX'], label: 'Sacar / guardar espada', group: 'Combate' });
   keybinds.define('combat.parry', { keys: ['KeyV'], label: 'Aparar e contra-atacar', group: 'Combate', hint: 'na hora do golpe: o outro fica tonto e você revida' });
-  keybinds.define('combat.grab', { keys: ['KeyG'], label: 'Agarrar / levantar pelo pescoço', group: 'Combate', hint: 'segurando: clique joga no chão (pelo pescoço: soca), botão direito arremessa, C solta' });
+  keybinds.define('combat.grab', { keys: ['KeyG'], label: 'Agarrar / levantar pelo pescoço', group: 'Combate', hint: 'Shift + G = avanço rápido que agarra. Segurando: clique joga no chão (pelo pescoço: soca), botão direito arremessa, C solta' });
   keybinds.doc?.('Combate', 'Apanhando ou agarrado: escapar (gasta a recarga)', ['KeyC', 'AltLeft']);
 
   const mouseOk = (e) => !settings.requirePointerLock || !e || !(e instanceof MouseEvent) || document.pointerLockElement === keybinds.canvas;

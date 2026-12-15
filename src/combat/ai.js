@@ -49,7 +49,7 @@ export function createFighterBrain(fighter, settings, getEnemy) {
   };
   const input = { forward: 0, right: 0, run: false, jump: false, flyToggle: false, up: 0, down: 0 };
 
-  function reachOf() { return fighter.weapon.moves[fighter.weapon.start.light].hits[0].range; }
+  function reachOf() { return fighter.weapon.moves[fighter.weapon.start.light].hits[0].range * (fighter.reachMul || 1); }
 
   function update(dt) {
     input.forward = 0; input.right = 0; input.run = false;
@@ -84,7 +84,7 @@ export function createFighterBrain(fighter, settings, getEnemy) {
     if (!stuck) st.wasHurt = false;
 
     // ---------- defesa: reage aos golpes do inimigo ----------
-    const moveKey = enemy.state === 'attack' && enemy.move ? enemy.moveId + ':' + enemy.combo : null;
+    const moveKey = enemy.state === 'attack' && enemy.move?.hits.length ? enemy.moveId + ':' + enemy.combo : null;
     if (moveKey && moveKey !== st.seenMove) {
       st.seenMove = moveKey;
       const firstHit = enemy.move.hits[0];
@@ -164,7 +164,7 @@ export function createFighterBrain(fighter, settings, getEnemy) {
           st.think = rnd(0.1, 0.5) * (1.4 - settings.aggression);
           if (Math.random() < 0.35 + settings.aggression * 0.6) {
             st.comboLeft = Math.floor(rnd(0, Math.max(1, settings.comboMax)));
-            if (Math.random() < settings.grabChance && d - 0.4 < S.grabRange) fighter.startGrab();
+            if (Math.random() < settings.grabChance && d - 0.4 < S.grabRange * (fighter.reachMul || 1)) fighter.startGrab();
             else fighter.command(Math.random() < settings.heavyChance ? 'heavy' : 'light');
             // depois do combo, recua um pouco (duelo) ou só respira (agressivo)
             st.rest = mode === 'duelo' ? rnd(0.6, 1.6) : rnd(0.1, 0.5) * (1.2 - settings.aggression);

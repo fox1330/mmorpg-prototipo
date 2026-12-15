@@ -8,6 +8,7 @@
 //   mente       → (sem função por enquanto)
 //   técnica     → poderes mais fortes e maiores
 //   velocidade  → velocidade de CORRIDA (andar não muda)
+//   agilidade   → super pulo (Shift + pular) mais alto
 //
 //   const st = newProgress()                     estado de um personagem
 //   addXp(st, xp, settings) → levels ganhos      spend(st, 'str', settings) → true/false
@@ -22,6 +23,7 @@ export const ATTRS = [
   { id: 'mind', name: 'Mente', icon: '🧠', desc: 'Ainda sem efeito' },
   { id: 'tech', name: 'Técnica', icon: '✴', desc: 'Força e tamanho dos poderes' },
   { id: 'spd', name: 'Velocidade', icon: '💨', desc: 'Velocidade de corrida' },
+  { id: 'agi', name: 'Agilidade', icon: '🦘', desc: 'Super pulo (Shift + pular) mais alto e rápido' },
 ];
 const IDS = ATTRS.map((a) => a.id);
 
@@ -38,6 +40,8 @@ export const PROGRESS_DEFAULTS = {
   techPower: 0.02,     // +2% de dano dos poderes por ponto de técnica
   techSize: 0.01,      // +1% de tamanho dos poderes por ponto
   spdRun: 0.02,        // +2% de velocidade de corrida por ponto
+  agiJump: 0.02,       // +2% de altura do super pulo por ponto de agilidade
+  agiJumpMax: 2.5,     // no máximo 2,5x
 };
 
 export function newProgress() {
@@ -85,7 +89,7 @@ export function refund(st) {
 
 export function effects(st, s = PROGRESS_DEFAULTS) {
   const a = st?.attrs || {};
-  if (!s.enabled || !st) return { punch: 1, essence: 0, resist: 0, power: 1, size: 1, run: 1 };
+  if (!s.enabled || !st) return { punch: 1, essence: 0, resist: 0, power: 1, size: 1, run: 1, jump: 1 };
   return {
     punch: 1 + (a.str || 0) * s.strPunch,
     essence: (a.ess || 0) * s.essPerPoint,
@@ -93,6 +97,7 @@ export function effects(st, s = PROGRESS_DEFAULTS) {
     power: 1 + (a.tech || 0) * s.techPower,
     size: 1 + (a.tech || 0) * s.techSize,
     run: 1 + (a.spd || 0) * s.spdRun,
+    jump: Math.min(s.agiJumpMax, 1 + (a.agi || 0) * s.agiJump),
   };
 }
 
@@ -109,6 +114,7 @@ export function applyEffects(st, s, { life = null, fighter = null, character = n
   if (fighter) fighter.punchMul = e.punch;
   if (character) {
     character.runMul = e.run;
+    character.jumpMul = e.jump;
     // poderes (powers/index.js lê body.powerScale)
     character.powerScale = e.power !== 1 || e.size !== 1 ? { dmg: e.power, size: e.size } : null;
   }

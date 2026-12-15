@@ -476,6 +476,15 @@ export function createNPCs({ scene, village, colliders }) {
     const o = n.object, m = n.model;
     o.position.copy(n.pos);
     o.rotation.y = n.facing;
+    if (n.state === 'air' && n.life?.held) {
+      // agarrado: corpo solto e pendurado (sem se debater como se flutuasse)
+      const kk = 1 - Math.exp(-9 * dt), t = performance.now() * 0.001 + n.phase;
+      m.armL.rotation.x += (0.1 - m.armL.rotation.x) * kk; m.armR.rotation.x += (0.1 - m.armR.rotation.x) * kk;
+      m.armL.rotation.z += (-0.12 - m.armL.rotation.z) * kk; m.armR.rotation.z += (0.12 - m.armR.rotation.z) * kk;
+      m.legL.rotation.x += (0.08 - m.legL.rotation.x) * kk; m.legR.rotation.x += (-0.04 - m.legR.rotation.x) * kk;
+      m.torso.rotation.x += (0.05 + Math.sin(t * 1.6) * 0.02 - m.torso.rotation.x) * kk;
+      return;
+    }
     if (n.state === 'air' || n.state === 'down' || n.state === 'getup') {
       const t = performance.now() * 0.001 + n.phase;
       if (n.state === 'air') {
@@ -534,8 +543,8 @@ export function createNPCs({ scene, village, colliders }) {
       if (n.life?.held) {
         if (n.state !== 'air') launch(n, settings.windLift);
         n.air.vy = 0; n.vel.set(0, 0, 0);
-        n.object.rotation.x += n.air.spin.x * dt * 0.3;
-        n.object.rotation.z += n.air.spin.z * dt * 0.3;
+        const kr = 1 - Math.exp(-10 * dt); // agarrado: o corpo endireita (sem giro de vento)
+        n.object.rotation.x -= n.object.rotation.x * kr; n.object.rotation.z -= n.object.rotation.z * kr;
         n.collider.x = 1e6;
         render(n, dt);
         continue;

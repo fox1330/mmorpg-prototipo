@@ -13,6 +13,7 @@ import { linkCreaturePowers } from '../src/creatures/powers.js';
 import { applyCustomPowers } from '../src/powers/custom/index.js';
 import { createForms } from '../src/forms/index.js';
 import { createDive } from '../src/moves/dive.js';
+import { createKheigars } from '../src/bosses/kheigar.js';
 import { createSettingsSync, createSettingsStore } from '../src/net/settings-sync.js';
 import { packCharacter, unpackInput, TICK_HZ } from '../src/net/protocol.js';
 import { ECONOMY, addMoney } from '../src/economy/index.js';
@@ -79,6 +80,22 @@ export class RoomSim {
     // queda rápida (no ar, segurando Ctrl): o impacto de verdade é calculado aqui
     this.dive = createDive({ powers: this.powers.powers, headless: true });
 
+    // boss Kheigar (src/bosses/kheigar.js): simulado aqui; os navegadores o desenham como um personagem (k: 'k')
+    const khPseudo = (k) => ({ id: k.netId, character: k.character, life: k.life, fighter: k.fighter });
+    this.kheigars = createKheigars({
+      scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core, forms: this.forms, dive: this.dive, stepFighter: true,
+      targets: () => [...this.players.values()].map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })),
+      castPower: (k, id, aim, dir) => this.powers.cast(khPseudo(k), { id, aim, dir }),
+      powerUp: (k, on) => this.powers.powerUp(khPseudo(k), on, 'fire'),
+      scaleOf: (b) => this.powers.powers.scaleOf(b),
+      onDive: (k, sp, mul) => { this.dive.impact(k.character, sp, { life: k.life, mul, visual: false }); this.emit({ k: 'dive', a: k.netId, s: +sp.toFixed(1) }); },
+      emit: (ev) => {
+        this.emit(ev);
+        // derrota: XP para quem estava perto
+        if (ev.e === 'die') for (const id of ev.to || []) { const p = this.players.get(id); if (p) { addXp(p.progress, ev.xp, this.progressSettings); this.emitProgress(p); } }
+      },
+    });
+
     // configurações que o servidor usa de verdade; o resto só é guardado e repassado
     this.sync = createSettingsSync();
     this.sync.register('combat', this.core.settings);
@@ -94,6 +111,7 @@ export class RoomSim {
     this.sync.register('forms', this.forms.settings);
     this.sync.register('economy', ECONOMY);
     this.sync.register('dive', this.dive.settings);
+    this.sync.register('kheigar', this.kheigars.settings);
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
     this.sync.register('progress', this.progressSettings);
@@ -159,8 +177,9 @@ export class RoomSim {
     life.netId = id;
     const fighter = this.core.addFighter({ name, character: ch, life, team: 'player' });
     fighter.netId = id;
-    this.dive.attach(ch, { life, onImpact: (b, sp) => {
-      this.dive.impact(b, sp, { life, mul: fighter.punchMul || 1, visual: false });
+    const spare = (e) => e === fighter.grab?.life; // quem está sendo segurado não leva o impacto
+    this.dive.attach(ch, { life, spare, onImpact: (b, sp) => {
+      this.dive.impact(b, sp, { life, mul: fighter.punchMul || 1, visual: false, spare });
       this.emit({ k: 'dive', a: id, s: +sp.toFixed(1) });
     } });
     const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time, progress: newProgress(),
@@ -237,6 +256,7 @@ export class RoomSim {
 
   lifeById(id) {
     if (id === 'dummy') return this.dummy.life;
+    if (typeof id === 'string' && id[0] === 'K') return this.kheigars.byNetId(id)?.life || null;
     return this.players.get(id)?.life || this.world.lifeById(id);
   }
 
@@ -263,6 +283,7 @@ export class RoomSim {
     // boneco e o resto do mundo
     this.dummy.update(dt);
     this.dummy.fighter.update(dt);
+    this.kheigars.update(dt);
     this.world.update(dt, { day: this.day });
     this.powers.update(dt);
     this.quests.update(dt);
@@ -300,6 +321,7 @@ export class RoomSim {
     for (const p of this.players.values()) e.push(packCharacter(p.id, 'p', p.name, p.character, p.fighter, p.life));
     const d = this.dummy;
     e.push(packCharacter('dummy', 'd', d.life.name, d.character, d.fighter, d.life));
+    for (const k of this.kheigars.list) e.push({ ...packCharacter(k.netId, 'k', k.life.name, k.character, k.fighter, k.life), ...(k.enraged ? { rg: 1 } : {}) });
     useRoomGlobals(this.globals);
     const w = this.world.snapshot();
     return { e, ...w, env: { day: +this.day.time.toFixed(4), wt: w.ws.w, wo: w.ws.o, wb: w.ws.b } };
@@ -365,6 +387,14 @@ export class RoomSim {
     if (p && String(msg.a).startsWith('form:')) { this.setForm(p, String(msg.a).slice(5) || null); return; } // painel: testar forma
     if (p && String(msg.a).startsWith('q:')) { this.questAdmin(p, String(msg.a).slice(2)); return; } // painel: quests
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }
+    // Kheigar (painel → Bosses → Kheigar)
+    if (msg.a === 'khSpawn' && p) {
+      const f = p.character.facing, d = 22;
+      this.kheigars.spawn({ x: p.character.position.x + Math.sin(f) * d, z: p.character.position.z + Math.cos(f) * d }, f + Math.PI);
+      return;
+    }
+    if (msg.a === 'khClear') { this.kheigars.clear(); return; }
+    if (msg.a === 'khHurt') { for (const k of this.kheigars.list) if (k.life.alive) this.health.damage(k.life, k.life.maxHp * Math.max(0, Math.min(1, +msg.n || 0.2))); return; }
     if (msg.a === 'bringDummy' && p) {
       this.dummy.bringTo(p.character.position, p.character.facing, +msg.dist || 4);
     } else this.world.admin(String(msg.a), p);

@@ -586,6 +586,29 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
         }
       }
     }
+    // Kheigar (src/bosses/kheigar.js): lutador tigre de fogo
+    if (bosses.kheigar) {
+      const K = bosses.kheigar.settings;
+      const ka = new Proxy({}, { get: (_, k) => (...a) => bosses.kheigar.actions[k](...a) }); // multiplayer troca as ações
+      const fk = fb.addFolder('Kheigar (tigre de fogo)');
+      fk.add({ s: () => ka.spawn() }, 's').name('Invocar na frente');
+      fk.add({ h: () => ka.hurt(0.2) }, 'h').name('Tirar 20% da vida (teste)');
+      fk.add({ h: () => ka.hurt(1) }, 'h').name('Matar (teste)');
+      fk.add({ c: () => ka.clear() }, 'c').name('Remover');
+      const KS = {
+        hp: ['Vida', 100, 100000, 100], damage: ['Dano dos golpes (x)', 0, 6, 0.05], size: ['Tamanho (x)', 0.5, 3, 0.05], reach: ['Alcance dos golpes (x)', 0.5, 3, 0.05],
+        speed: ['Velocidade (x)', 0.3, 3, 0.05], knockResist: ['Resiste a empurrão', 0, 1, 0.01], poise: ['Postura (dano que aguenta sem ser interrompido)', 0, 500, 5],
+        poiseRegen: ['Postura volta em (s)', 0.5, 20, 0.5], fireResist: ['Resistência a fogo', 0, 0.95, 0.01], aggression: ['Agressividade', 0, 1, 0.01],
+        dodge: ['Chance de esquivar', 0, 1, 0.01], parry: ['Chance de aparar', 0, 1, 0.01], grab: ['Chance de agarrar', 0, 1, 0.01], burn: ['Golpes queimam por (s)', 0, 10, 0.1],
+        powerCd: ['Recarga dos poderes (s)', 0.5, 30, 0.5], leapCd: ['Recarga do Salto Meteoro (s)', 1, 60, 0.5], jumpMin: ['Pulo de peito aberto: alvo além de (m)', 10, 100, 1], jumpCd: ['Recarga do pulo (s)', 1, 60, 0.5], powerUpAt: ['Desperta (Power Up) com (fração da vida)', 0, 1, 0.01],
+        enrageAt: ['Fúria com (fração da vida)', 0, 1, 0.01], enrageSpeed: ['Fúria: velocidade (x)', 1, 3, 0.05], enrageDamage: ['Fúria: dano (x)', 1, 3, 0.05],
+        aggroRange: ['Vê jogadores até (m)', 10, 300, 1], xp: ['Recompensa (XP)', 0, 1000000, 100], xpRange: ['Ganha XP quem está até (m)', 10, 1000, 5],
+        corpseTime: ['Corpo fica (s)', 1, 120, 1], cameraPull: ['Câmera se afasta (m)', 0, 20, 0.5],
+      };
+      for (const [k, v] of Object.entries(KS)) if (k in K) expandable(fk.add(K, k, v[1], v[2], v[3]).name(v[0]));
+      const fu = fk.addFolder('Ataques que usa');
+      for (const [k, n] of [['fireball', 'Bola de Fogo'], ['firepalm', 'Palma de Fogo'], ['fireaura', 'Aura de Fogo'], ['leap', 'Salto Meteoro'], ['jump', 'Pulo de peito aberto'], ['powerUp', 'Power Up'], ['sword', 'Espada na fúria']]) fu.add(K, k).name(n);
+    }
   }
 
   // ----- Controles de toque (celular; no computador abra com ?touch=1 no endereço) -----
@@ -656,6 +679,8 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     expandable(fe.add(ps, 'techPower', 0, 0.2, 0.001).name('Técnica: força dos poderes'));
     expandable(fe.add(ps, 'techSize', 0, 0.2, 0.001).name('Técnica: tamanho dos poderes'));
     expandable(fe.add(ps, 'spdRun', 0, 0.2, 0.001).name('Velocidade: corrida (+x)'));
+    expandable(fe.add(ps, 'agiJump', 0, 0.2, 0.001).name('Agilidade: super pulo (+x)'));
+    fe.add(ps, 'agiJumpMax', 1, 5, 0.05).name('Agilidade: super pulo máx. (x)');
   }
 
   // ----- Poderes (cada poder registrado ganha sua pasta automaticamente) -----

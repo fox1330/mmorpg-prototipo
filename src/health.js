@@ -78,6 +78,8 @@ export function createHealth() {
     if (!settings.enabled || !e.alive || amount <= 0) return { killed: false };
     if (e.kind === 'player' && settings.godMode) amount = 0;
     if (e.resist > 0) amount *= 1 - Math.min(0.95, e.resist); // atributo Resistência (progress.js)
+    const er = e.elementResist?.[element || status]; // resistência a um elemento (ex.: Kheigar e o fogo)
+    if (er > 0) amount *= 1 - Math.min(0.95, er);
     // imortal (boneco de treino): mostra o dano inteiro, mas a vida não passa de 1
     if (e.immortal && e.immortal() && e.hp - amount < 1) {
       e.lastHit = clock;

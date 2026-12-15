@@ -12,6 +12,11 @@ const JUMP_VEL = 9.5;
 const TURN_SPEED = 12;
 const RADIUS = 0.4;
 export { PLAYER_TUNE } from './playerdef/tune.js'; // velocidades dos jogadores (editor)
+// super pulo: segurando Shift (correr) o pulo sai mais alto; jumpMul vem do atributo Agilidade (progress.js)
+// carga: segurando Shift + Espaço no chão o jogador se agacha e o pulo vai ficando mais forte; ao soltar, pula.
+// Quanto mais carregado, mais alto e maior o impacto ao cair (impactMin..impactMax = velocidade usada no impacto da queda rápida)
+export const HIGH_JUMP = { enabled: true, mul: 1.6, charge: true, chargeTime: 1.2, chargeMul: 2.4, impactMin: 16, impactMax: 52, impactFrom: 0.15, takeoff: 0.5, slow: 0.15, holdDelay: 0.2 };
+// takeoff: força do impacto na saída do chão (x da força da queda); slow: velocidade enquanto carrega (x)
 const BASE_TUNE = { walk: WALK_SPEED, run: RUN_SPEED, jump: JUMP_VEL };
 
 // Boneco básico (jogador e NPCs). As cores podem ser trocadas para variar os aldeões.
@@ -161,9 +166,10 @@ export class Player {
       this.applyAction(dt);
       return;
     }
+    this.lastInput = input; // o combate lê (Shift + pesado = investida)
     this.camYaw = camYaw; // direção da câmera (ex.: segurando alguém, o corpo olha para onde a câmera olha)
     if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: false };
-    else if (this.action && this.action.walkOnly) input = { ...input, run: false, jump: false }; // anda devagar (ex.: segurando pelo pescoço)
+    else if (this.action && this.action.walkOnly) input = { ...input, walkOnly: true }; // anda devagar (ex.: segurando alguém), mas pode pular (inclusive o pulo forte)
     if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.z = this.position.z; }
     this._update(dt, input, camYaw);
     this.applyAction(dt);
@@ -185,7 +191,7 @@ export class Player {
     if (len > 1e-4) { mx /= len; mz /= len; }
 
     // atributo Velocidade (progress.js) só muda a corrida
-    const speed = (input.run ? this.tune.run * (this.runMul || 1) : this.tune.walk) * this.speedScale;
+    const speed = (input.run && !input.walkOnly ? this.tune.run * (this.runMul || 1) : this.tune.walk) * this.speedScale * (this.jumpCharge > 0 && this.grounded ? HIGH_JUMP.slow : 1);
     let tx = len > 1e-4 ? mx * speed : 0;
     let tz = len > 1e-4 ? mz * speed : 0;
     // ação que move o corpo (avanço de golpe, esquiva, recuo ao apanhar)
@@ -210,10 +216,37 @@ export class Player {
     }
 
     // Pulo (com buffer e coyote time para não "perder" o pulo)
-    this.jumpBuffer = input.jump ? 0.12 : Math.max(0, this.jumpBuffer - dt);
+    // carregando o super pulo (Shift + Espaço no chão): agacha; soltar = pula com a força acumulada
+    const canCharge = HIGH_JUMP.enabled && HIGH_JUMP.charge && !this.flying && this.grounded && !(this.action && this.action.lockMove);
+    let release = false, strong = false;
+    const held = input.jumpHeld ?? input.jump; // segurando Espaço / botão (o 'jump' normal é só o aperto)
+    const permit = input.chargeJump ?? input.run; // Shift no teclado; no celular segurar o botão basta
+    if (canCharge && permit && ((input.jump && held) || (held && this.jumpHold > 0))) {
+      // segurando: só depois de holdDelay vira carga (um toque rápido é pulo normal)
+      this.jumpHold = (this.jumpHold || 0) + dt;
+      const over = this.jumpHold - HIGH_JUMP.holdDelay;
+      this.jumpCharge = over > 0 ? Math.min(1, Math.max(0.001, over / Math.max(0.1, HIGH_JUMP.chargeTime))) : 0;
+      input = { ...input, jump: false, run: false }; // agachado: quase parado (velocidade reduzida abaixo)
+    } else if (this.jumpHold > 0) {
+      if (canCharge) { release = true; strong = this.jumpCharge > 0; } else this.jumpCharge = 0;
+      this.jumpHold = 0;
+    }
+    if (!canCharge && !held) this.jumpHold = 0;
+    this.jumpBuffer = input.jump || release ? 0.12 : Math.max(0, this.jumpBuffer - dt);
     this.coyote = this.grounded ? 0.1 : Math.max(0, this.coyote - dt);
     if (this.jumpBuffer > 0 && this.coyote > 0) {
-      this.velocity.y = this.tune.jump;
+      const ch = release && strong ? this.jumpCharge : 0;
+      // toque rápido = pulo normal; segurar além de holdDelay = pulo forte; Shift sem segurar (sem carga) = pulo forte básico
+      let hj = HIGH_JUMP.enabled && !this.flying && (strong || (!release && input.run && !HIGH_JUMP.charge)) ? HIGH_JUMP.mul * Math.sqrt(this.jumpMul || 1) : 1; // raiz: jumpMul multiplica a ALTURA
+      if (release && strong) hj *= 1 + (HIGH_JUMP.chargeMul / HIGH_JUMP.mul - 1) * ch;
+      this.velocity.y = this.tune.jump * hj;
+      this.highJumped = hj > 1;
+      this.jumpSlam = ch; this.slamAir = 0; this.jumpCharge = 0;
+      // impacto também na saída do chão (metade da força da queda)
+      if (release && strong && ch >= HIGH_JUMP.impactFrom) {
+        const full = HIGH_JUMP.impactMin + (HIGH_JUMP.impactMax - HIGH_JUMP.impactMin) * ch, base = 14;
+        this.onDiveLand?.(this, base + (full - base) * HIGH_JUMP.takeoff);
+      }
       this.grounded = false;
       this.jumpBuffer = 0;
       this.coyote = 0;
@@ -261,7 +294,12 @@ export class Player {
       }
       this.velocity.y = 0;
       this.grounded = true;
-      if (this.diving) { this.diving = false; this.onDiveLand?.(this, fallSpeed); }
+      if (this.diving) { this.diving = false; this.jumpSlam = 0; this.onDiveLand?.(this, fallSpeed); }
+      else if (this.jumpSlam > 0 && this.slamAir > 0.15) {
+        // pulo carregado: ao cair, impacto proporcional à carga (mesmo código da queda rápida)
+        const c = this.jumpSlam; this.jumpSlam = 0;
+        if (c >= HIGH_JUMP.impactFrom) this.onDiveLand?.(this, HIGH_JUMP.impactMin + (HIGH_JUMP.impactMax - HIGH_JUMP.impactMin) * c);
+      }
     } else {
       this.grounded = false;
     }
@@ -332,6 +370,7 @@ export class Player {
   }
 
   animate(dt) {
+    if (this.jumpSlam > 0 && !this.grounded) this.slamAir = (this.slamAir || 0) + dt;
     const m = this.model;
     const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const amt = Math.min(hSpeed / RUN_SPEED, 1);
@@ -362,6 +401,14 @@ export class Player {
         m.armR.rotation.x += (-2.6 - m.armR.rotation.x) * k;
         m.torso.rotation.x += (0.35 - m.torso.rotation.x) * k;
       }
+    }
+    // setup do super pulo: agachado, braços para trás, cada vez mais tenso
+    if (this.jumpCharge > 0 && this.grounded) {
+      const c = this.jumpCharge, k2 = 1 - Math.exp(-14 * dt);
+      m.legL.rotation.x += (-0.9 * c - m.legL.rotation.x) * k2; m.legR.rotation.x += (-0.9 * c - m.legR.rotation.x) * k2;
+      m.armL.rotation.x += (0.9 * c - m.armL.rotation.x) * k2; m.armR.rotation.x += (0.9 * c - m.armR.rotation.x) * k2;
+      m.torso.rotation.x += (0.55 * c - m.torso.rotation.x) * k2;
+      m.torso.position.y = 0.82 - 0.3 * c + Math.sin(performance.now() * 0.05) * 0.012 * c; // treme de tensão
     }
     m.armL.rotation.z = -0.08;
     m.armR.rotation.z = 0.08;

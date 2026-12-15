@@ -1,5 +1,6 @@
 import { ANIMAL_NAMES } from '../animals.js';
 import { BOSS_TYPES } from '../bosses/index.js';
+import { KHEIGAR } from '../bosses/kheigar.js';
 import { TARGET_GROUPS, KIND_GROUP } from './core.js';
 
 // ---------------------------------------------------------------------------
@@ -18,6 +19,7 @@ export function listTargets({ npcs = null, creatures = null } = {}) {
     { group: 'Grupos', items: Object.entries(TARGET_GROUPS).map(([id, name]) => ({ id, name: name[0].toUpperCase() + name.slice(1) })) },
     { group: 'Bosses', items: [
       ...BOSS_TYPES.map((b) => ({ id: 'boss:' + b.id, name: b.name })),
+      { id: 'boss:' + KHEIGAR.id, name: KHEIGAR.name },
       ...cat.filter((d) => d.boss?.enabled).map((d) => ({ id: 'creature:' + d.id, name: d.name, note: 'catálogo' })),
     ] },
     { group: 'Criaturas do catálogo', items: cat.filter((d) => !d.boss?.enabled).map((d) => ({ id: 'creature:' + d.id, name: d.name })) },

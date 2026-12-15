@@ -68,13 +68,13 @@ export function packCharacter(id, kind, name, ch, fighter, life) {
 // input vazio
 export const NO_INPUT = { forward: 0, right: 0, run: false, jump: false, flyToggle: false, up: 0, down: 0 };
 export function packInput(s, dt, input, yaw) {
-  return { t: 'in', s, dt: r3(dt), f: input.forward, r: input.right, run: input.run ? 1 : 0, jump: input.jump ? 1 : 0,
+  return { t: 'in', s, dt: r3(dt), f: input.forward, r: input.right, run: input.run ? 1 : 0, jump: input.jump ? 1 : 0, jh: input.jumpHeld ? 1 : 0, jc: input.chargeJump ? 1 : 0,
     fly: input.flyToggle ? 1 : 0, up: input.up || 0, down: input.down || 0, yaw: r3(yaw) };
 }
 export function unpackInput(m) {
   const c = (v) => Math.max(-1, Math.min(1, +v || 0));
   return {
-    input: { forward: c(m.f), right: c(m.r), run: !!m.run, jump: !!m.jump, flyToggle: !!m.fly, up: c(m.up), down: c(m.down) },
+    input: { forward: c(m.f), right: c(m.r), run: !!m.run, jump: !!m.jump, jumpHeld: !!m.jh, chargeJump: !!m.jc, flyToggle: !!m.fly, up: c(m.up), down: c(m.down) },
     yaw: +m.yaw || 0,
     dt: Math.max(0, Math.min(MAX_INPUT_DT, +m.dt || 0)),
     s: m.s | 0,

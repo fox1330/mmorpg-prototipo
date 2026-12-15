@@ -34,12 +34,13 @@ export const DIVE_DEFAULTS = {
 
 export function createDive({ powers, shake = null, dust = null, headless = false }) {
   const settings = { ...DIVE_DEFAULTS };
-  const hooks = { onImpact: [] }; // (corpo, velocidade, força 0..1)
+  const hooks = { onImpact: [] };
+  // (spare: função (vida) → true para poupar do dano; o jogador não machuca quem está segurando) // (corpo, velocidade, força 0..1)
 
   // força do impacto (0..1) pela velocidade com que chegou no chão
   const strength = (speed) => THREE.MathUtils.clamp((speed - settings.minImpact) / Math.max(1, settings.maxSpeed - settings.minImpact), 0, 1);
 
-  function impact(body, speed, { life = null, mul = 1, apply = true, visual = !headless } = {}) {
+  function impact(body, speed, { life = null, mul = 1, apply = true, visual = !headless, spare = null } = {}) {
     if (!settings.enabled) return;
     const k = strength(speed);
     const p = body.position;
@@ -51,7 +52,7 @@ export function createDive({ powers, shake = null, dust = null, headless = false
       ctx.hit({
         center: new THREE.Vector3(p.x, p.y + 0.5, p.z), radius: R, force: settings.force * (0.5 + 0.5 * k),
         power: THREE.MathUtils.lerp(settings.damage, settings.damageMax, k) * mul, damage: settings.houseDamage * (0.4 + 0.6 * k),
-        status: null, burn: false, vTol: 2.5, exclude: life,
+        status: null, burn: false, vTol: 2.5, exclude: life, spare, // spare: quem não leva (ex.: o agarrado)
       });
     }
     if (visual) visuals(p, R, k);
@@ -83,12 +84,12 @@ export function createDive({ powers, shake = null, dust = null, headless = false
   }
 
   // liga a queda rápida num corpo (Player): física + impacto ao chegar no chão
-  function attach(body, { life = null, mul = () => 1, onImpact = null } = {}) {
+  function attach(body, { life = null, mul = () => 1, onImpact = null, spare = null } = {}) {
     body.dive = settings;
     body.onDiveLand = (b, speed) => {
       if (speed < settings.minImpact || (life && !life.alive)) return;
       if (onImpact) onImpact(b, speed);
-      else impact(b, speed, { life, mul: mul() });
+      else impact(b, speed, { life, mul: mul(), spare });
     };
   }
 

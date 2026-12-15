@@ -1,5 +1,6 @@
 import { BRAIN_MODES } from './ai.js';
 import { WEAPONS } from './weapons.js';
+import { HIGH_JUMP } from '../player.js';
 
 // Aba "Combate" do painel dev. ctx: { combat, tpc, dummy, keyguide, player }
 // grow: deixa o limite do slider crescer (mesmo helper do painel)
@@ -16,6 +17,22 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   grow(fg.add(s, 'lunge', 0, 3, 0.05).name('Avanço dos golpes (x)'));
   grow(fg.add(s, 'softAim', 0, 10, 0.1).name('Mira automática (m)'));
   grow(fg.add(s, 'dashSpeed', 0, 15, 0.1).name('Velocidade p/ golpe correndo'));
+  fg.add(s, 'dashHeavy').name('Shift + pesado: investida no alvo');
+  fg.add(s, 'airCombo').name('Combo aéreo (pular + leve)');
+  fg.add(s, 'airHang', 0, 12, 0.1).name('Combo aéreo: flutuada');
+  fg.add(s, 'airDive').name('No ar + pesado: queda no alvo');
+  fg.add(s, 'airDiveSpeed', 10, 80, 1).name('Queda no alvo: velocidade');
+  fg.add(s, 'airDiveImpact', 14, 55, 1).name('Queda no alvo: força do impacto');
+  fg.add(HIGH_JUMP, 'enabled').name('Super pulo (Shift + pular)');
+  fg.add(HIGH_JUMP, 'mul', 1, 4, 0.05).name('Super pulo: força base (x)');
+  fg.add(HIGH_JUMP, 'charge').name('Super pulo: carregar (segurar Shift+Espaço)');
+  fg.add(HIGH_JUMP, 'holdDelay', 0, 1, 0.01).name('Segurar pulo: atraso p/ virar carga (s)');
+  fg.add(HIGH_JUMP, 'chargeTime', 0.2, 4, 0.05).name('Carga completa em (s)');
+  fg.add(HIGH_JUMP, 'chargeMul', 1, 5, 0.05).name('Pulo com carga total (x)');
+  fg.add(HIGH_JUMP, 'takeoff', 0, 1, 0.05).name('Impacto ao sair do chão (x da queda)');
+  fg.add(HIGH_JUMP, 'slow', 0, 1, 0.01).name('Velocidade ao carregar (x)');
+  fg.add(HIGH_JUMP, 'impactMin', 14, 55, 1).name('Impacto da queda: carga mínima');
+  fg.add(HIGH_JUMP, 'impactMax', 14, 55, 1).name('Impacto da queda: carga total');
   fg.add(s, 'stanceTime', 0, 15, 0.5).name('Guarda depois de lutar (s)');
   fg.add(s, 'requirePointerLock').name('Só ataca com mouse travado');
   fg.add({ f: () => keyguide.toggle(true) }, 'f').name('⌨ Abrir guia de teclas');
@@ -66,6 +83,15 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   grow(fgr.add(s, 'grabLunge', 0, 12, 0.1).name('Avanço da tentativa (m/s)'));
   fgr.add(s, 'grabCooldown', 0, 5, 0.05).name('Espera depois (s)');
   grow(fgr.add(s, 'grabHoldMax', 0.5, 15, 0.1).name('Segura no máximo (s)'));
+  // Shift + G: avanço rápido que agarra
+  fgr.add(s, 'grabDash').name('Dash (Shift + G) ligado');
+  grow(fgr.add(s, 'grabDashSpeed', 8, 80, 1).name('Dash: velocidade (m/s)'));
+  fgr.add(s, 'grabDashTime', 0.15, 1.5, 0.01).name('Dash: duração (s)');
+  fgr.add(s, 'grabDashFrom', 0, 0.6, 0.01).name('Dash: começa a agarrar em (fração)');
+  fgr.add(s, 'grabDashTo', 0.3, 1, 0.01).name('Dash: para de agarrar em (fração)');
+  grow(fgr.add(s, 'grabDashRange', 0.3, 5, 0.05).name('Dash: alcance de pegar (m)'));
+  fgr.add(s, 'grabDashArc', 20, 360, 5).name('Dash: ângulo (°)');
+  fgr.add(s, 'grabDashCooldown', 0, 5, 0.05).name('Dash: espera se errar (s)');
   grow(fgr.add(s, 'grabMaxHeight', 1, 6, 0.1).name('Altura máx. de quem agarra (m)'));
   grow(fgr.add(s, 'liftHeight', 0, 2.5, 0.05).name('Pelo pescoço: altura (m)'));
   fgr.add(s, 'liftWalk').name('Segurando: pode andar');
@@ -118,6 +144,7 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
       f.add(m, 'dur', 0.1, 3, 0.01).name('Duração (s)');
       f.add(m, 'cancel', 0, 1, 0.01).name('Encadeia a partir de (fração)');
       const h = m.hits[0];
+      if (!h) { f.close(); continue; } // queda no alvo: o dano vem do impacto
       grow(f.add(h, 'dmg', 0, 200, 0.5).name('Dano'));
       grow(f.add(h, 'range', 0.3, 8, 0.05).name('Alcance (m)'));
       f.add(h, 'arc', 10, 360, 1).name('Ângulo (°)');

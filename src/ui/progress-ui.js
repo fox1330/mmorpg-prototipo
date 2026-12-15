@@ -30,13 +30,14 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
     #attrs h2 small { font: 600 12px system-ui, sans-serif; color: #cfd8c8; }
     #attrs .sub { font-size: 12px; opacity: .8; margin-bottom: 12px; }
     #attrs .sub b { color: #ffd36a; }
-    #attrs .a { display: grid; grid-template-columns: 28px 1fr auto 36px; gap: 8px; align-items: center; padding: 8px 4px; border-top: 1px solid rgba(255,255,255,.07); }
+    #attrs .a { display: grid; grid-template-columns: 28px 1fr auto 34px 40px; gap: 8px; align-items: center; padding: 8px 4px; border-top: 1px solid rgba(255,255,255,.07); }
     #attrs .a .ic { font-size: 18px; text-align: center; }
     #attrs .a .nm { font-weight: 700; font-size: 14px; }
     #attrs .a .ds { font-size: 11px; opacity: .7; }
     #attrs .a .ef { font-size: 11px; color: #a8e4a0; }
     #attrs .a .v { font: 800 16px system-ui, sans-serif; min-width: 30px; text-align: right; }
     #attrs .a button { width: 34px; height: 34px; border-radius: 9px; border: 1px solid rgba(255,220,140,.5); background: rgba(255,210,90,.18); color: #ffe2a0; font: 800 18px system-ui; cursor: pointer; }
+    #attrs .a button.b5 { width: 40px; font-size: 13px; }
     #attrs .a button:disabled { opacity: .25; cursor: default; }
     #attrs .close { margin-top: 12px; width: 100%; padding: 9px; border-radius: 9px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: #eef3ea; font: 700 13px system-ui; cursor: pointer; }
   `;
@@ -66,10 +67,12 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
   for (const a of ATTRS) {
     const el = document.createElement('div');
     el.className = 'a';
-    el.innerHTML = `<div class="ic">${a.icon}</div><div><div class="nm">${a.name}</div><div class="ds">${a.desc}</div><div class="ef"></div></div><div class="v"></div><button title="Colocar 1 ponto">+</button>`;
-    el.querySelector('button').onclick = () => actions.spend(a.id);
+    el.innerHTML = `<div class="ic">${a.icon}</div><div><div class="nm">${a.name}</div><div class="ds">${a.desc}</div><div class="ef"></div></div><div class="v"></div><button class="b1" title="Colocar 1 ponto">+</button><button class="b5" title="Colocar 5 pontos">+5</button>`;
+    el.querySelector('.b1').onclick = () => actions.spend(a.id);
+    // +5: gasta até 5 pontos (ou o que restar)
+    el.querySelector('.b5').onclick = () => { const n = Math.min(5, getState()?.points || 0); for (let i = 0; i < n; i++) actions.spend(a.id); };
     list.appendChild(el);
-    rows.set(a.id, { v: el.querySelector('.v'), ef: el.querySelector('.ef'), btn: el.querySelector('button') });
+    rows.set(a.id, { v: el.querySelector('.v'), ef: el.querySelector('.ef'), btn: el.querySelector('.b1'), btn5: el.querySelector('.b5') });
   }
   const pct = (x) => `${x >= 0 ? '+' : ''}${Math.round(x * 1000) / 10}%`;
   function effectText(id, e) {
@@ -79,6 +82,7 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
       case 'res': return `dano sofrido ${pct(-e.resist)}`;
       case 'tech': return `poderes: força ${pct(e.power - 1)}, tamanho ${pct(e.size - 1)}`;
       case 'spd': return `corrida ${pct(e.run - 1)}`;
+      case 'agi': return `super pulo ${pct(e.jump - 1)}`;
       default: return '';
     }
   }
@@ -125,6 +129,7 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
       r.v.textContent = st.attrs[a.id] || 0;
       r.ef.textContent = effectText(a.id, e);
       r.btn.disabled = st.points <= 0;
+      r.btn5.disabled = st.points < 5;
     }
   }
   function levelUp() { bar.classList.remove('up'); void bar.offsetWidth; bar.classList.add('up'); }

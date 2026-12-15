@@ -27,6 +27,8 @@ export class Keyboard {
       right: (this.has('KeyD', 'ArrowRight') ? 1 : 0) - (this.has('KeyA', 'ArrowLeft') ? 1 : 0),
       run: this.has('ShiftLeft', 'ShiftRight'),
       jump: this.jumpPressed,
+      jumpHeld: this.has('Space'), // segurando (carregar o super pulo)
+      chargeJump: this.has('ShiftLeft', 'ShiftRight') || document.body.classList.contains('touch'), // celular: sem Shift, segurar o botão já carrega
       flyToggle: this.flyPressed,
       up: this.has('Space') ? 1 : 0,
       down: this.has('KeyC', 'ControlLeft', 'ControlRight') ? 1 : 0,

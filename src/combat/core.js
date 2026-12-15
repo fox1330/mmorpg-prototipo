@@ -25,6 +25,12 @@ export function combatSettings() {
     lunge: 1,            // avanço dos golpes (x)
     softAim: 3.5,        // mira automática no inimigo mais perto na frente (m)
     dashSpeed: 6.5,      // correndo acima disso o ataque leve vira o golpe de corrida
+    dashHeavy: true,     // Shift + pesado com alvo travado: investida que atordoa
+    airCombo: true,      // pular + leve: combo aéreo
+    airHang: 3.5,        // combo aéreo: flutuada a cada golpe (m/s para cima)
+    airDive: true,       // no ar + alvo travado + pesado: cai com impacto no alvo
+    airDiveSpeed: 120,    // velocidade da queda no alvo (m/s)
+    airDiveImpact: 42,   // força do impacto (velocidade usada na onda da queda rápida)
     // parada de impacto (o jogo congela um instante no acerto; só no modo solo)
     hitstop: 0.06,
     hitstopHeavy: 0.11,
@@ -64,6 +70,14 @@ export function combatSettings() {
     grabTime: 0.5,       // duração da tentativa (s)
     grabRange: 1.3,      // alcance (m)
     grabArc: 80,         // ângulo (°)
+    grabDash: true,      // Shift + G: avanço rápido que agarra
+    grabDashTime: 0.4,   // duração do avanço (s)
+    grabDashSpeed: 30,   // velocidade do avanço (m/s)
+    grabDashFrom: 0.08,  // começa a tentar pegar nesta fração do avanço
+    grabDashTo: 0.95,    // para de tentar nesta fração
+    grabDashRange: 1.3,  // alcance para pegar durante o avanço (m)
+    grabDashArc: 80,     // ângulo para pegar durante o avanço (°)
+    grabDashCooldown: 0.8, // espera se o avanço errar (s)
     grabLunge: 4,        // avanço da tentativa (m/s)
     grabCooldown: 0.8,   // espera depois de agarrar (s)
     grabHoldMax: 4,      // segura no máximo (s), depois solta

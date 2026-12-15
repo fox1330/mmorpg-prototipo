@@ -35,6 +35,8 @@ import { createBossSystem } from './bosses/index.js';
 import { createForms } from './forms/index.js';
 import { createDive } from './moves/dive.js';
 import { createBossHud } from './bosses/hud.js';
+import { createKheigars, kheigarSettings, KHEIGAR } from './bosses/kheigar.js';
+import { createKheigarView } from './bosses/kheigar-view.js';
 import { createCreatureSystem } from './creatures/index.js';
 import { createCreatureViewKit } from './creatures/view.js';
 import { createEditor } from './editor/index.js';
@@ -196,6 +198,14 @@ async function importModels(files) {
 enableDropImport(importModels);
 
 const keyboard = new Keyboard();
+// Ctrl+W (W = andar) fecha a aba. O navegador não deixa bloquear de vez: pede confirmação antes de fechar,
+// e em tela cheia (F11 / clicar no jogo com a API de teclado) o Ctrl+W passa a ser bloqueado de verdade.
+addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; });
+addEventListener('keydown', (e) => { if (e.ctrlKey && e.code === 'KeyW') e.preventDefault(); });
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyT', 'KeyN']).catch(() => {});
+  else navigator.keyboard?.unlock?.();
+});
 const tpc = new ThirdPersonCamera(camera, renderer.domElement);
 // ---------- Teclas (registro central: o guia de teclas lê daqui) ----------
 keybinds.attach(renderer.domElement);
@@ -351,7 +361,10 @@ const crBossWrap = new WeakMap();
 const bossSource = {
   get settings() { return bosses.settings; },
   nearest(pos, range) {
-    const b = bosses.nearest(pos, range), c = creatures.nearestBoss(pos, range);
+    let b = bosses.nearest(pos, range);
+    const kh = khNearest(pos, range);
+    if (kh && (!b || Math.hypot(kh.st.pos.x - pos.x, kh.st.pos.z - pos.z) < Math.hypot(b.st.pos.x - pos.x, b.st.pos.z - pos.z))) b = kh;
+    const c = creatures.nearestBoss(pos, range);
     if (!c) return b;
     const dist = (p) => Math.hypot(p.x - pos.x, p.z - pos.z);
     if (b && dist(b.st.pos) <= dist(c.st.pos)) return b;
@@ -385,7 +398,7 @@ forms.hooks.onChange.push((body, id) => { if (body === player && id) bossHud.tit
 // ---------- Queda rápida (src/moves/dive.js): no ar, segurar Ctrl/C → impacto no chão ----------
 // solo: o impacto acontece aqui. Multiplayer: o servidor calcula o dano; aqui só o desenho na hora.
 const dive = createDive({ powers, shake, dust });
-dive.attach(player, { life: me, mul: () => playerFighter.punchMul || 1,
+dive.attach(player, { life: me, mul: () => playerFighter.punchMul || 1, spare: (e) => e === playerFighter.grab?.life,
   onImpact: MP ? (b, sp) => dive.impact(b, sp, { apply: false }) : null });
 keybinds.doc('Movimento', 'No ar: queda rápida com impacto (segurar)', ['ControlLeft', 'KeyC']);
 
@@ -412,6 +425,50 @@ keybinds.on('powers.powerup', (e) => {
   powerUp.start(player, { element: powers.settings.element });
 });
 keybinds.onUp('powers.powerup', () => { if (powerUp.chargeOf(player)) powerUp.release(player); });
+
+// ---------- Boss Kheigar (src/bosses/kheigar.js): lutador tigre de fogo. Solo simula aqui; no multiplayer o servidor ----------
+const khSettings = { ...kheigarSettings(), cameraPull: 3 };
+const khView = createKheigarView({ powers, shake: (a, p) => powers.ctx.shake(a, p), hud: bossHud });
+const khEvent = (ev, body) => {
+  khView.event(ev, body);
+  if (!MP && ev.e === 'die' && ev.to?.includes('me')) progress.actions.xp(ev.xp);
+};
+const kheigars = MP ? null : createKheigars({
+  scene, colliders, health, combat, forms, dive, settings: khSettings, view: khView,
+  targets: () => [{ id: 'me', life: me, fighter: playerFighter, character: player }],
+  castPower: (k, id, aim, dir) => !!powers.castRemote(id, { caster: k.character, casterLife: k.life, aim, dir, scale: powers.scaleOf(k.character) }),
+  powerUp: (k, on) => { if (on) powerUp.start(k.character, { element: 'fire' }); else if (powerUp.chargeOf(k.character)) powerUp.release(k.character); },
+  scaleOf: (b) => powers.scaleOf(b),
+  emit: (ev) => khEvent(ev, kheigars?.byNetId(ev.a)?.character),
+});
+dive.hooks.onImpact.push((body) => { if (khView.bodies.has(body)) khView.landFire(body); });
+// barra de vida: o Kheigar vivo mais perto (solo e multiplayer: os corpos vestidos pelo visual)
+const khWrap = new WeakMap();
+function khNearest(pos, range) {
+  let best = null, bd = range;
+  for (const [ch, b] of khView.bodies) {
+    if (!b.life.alive) continue;
+    const d = Math.hypot(ch.position.x - pos.x, ch.position.z - pos.z);
+    if (d < bd) { bd = d; best = ch; }
+  }
+  if (!best) return null;
+  let w = khWrap.get(best);
+  if (!w) {
+    const b = khView.bodies.get(best);
+    w = { def: { name: KHEIGAR.name }, life: b.life, st: { pos: best.position, get enraged() { return b.enraged(); } }, settings: { get enrageAt() { return khSettings.enrageAt; } }, kheigar: true };
+    khWrap.set(best, w);
+  }
+  return w;
+}
+// botões do painel (multiplayer: mp-game troca por pedidos ao servidor)
+bosses.kheigar = {
+  settings: khSettings,
+  actions: {
+    spawn() { const f = player.facing, d = 22; kheigars.spawn({ x: player.position.x + Math.sin(f) * d, z: player.position.z + Math.cos(f) * d }, f + Math.PI); },
+    clear: () => kheigars.clear(),
+    hurt: (frac) => { for (const k of kheigars.list) if (k.life.alive) health.damage(k.life, k.life.maxHp * frac); },
+  },
+};
 keybinds.doc('Mundo', 'Conversar com aldeão / próxima fala', ['KeyE']);
 keybinds.doc('Interface', 'Painel de desenvolvimento', ['Backquote']);
 // guia de teclas (H): mostra também as sequências de cada arma
@@ -490,6 +547,7 @@ if (MP) {
     ['economy', ECONOMY],
     ['quests', quests.settings],
     ['bosses', bosses.settings],
+    ['kheigar', khSettings],
     ...Object.entries(bosses.types).map(([id, T]) => ['boss_' + id, { s: T.settings, a: T.attacks }]),
     ['health', health.settings, Object.keys(health.settings).filter((k) => k !== 'alive' && k !== 'dead')],
     ['weapons', WEAPONS],
@@ -509,7 +567,7 @@ if (MP) {
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
     game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
-      world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures }, shake,
+      world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures, kheigar: { view: khView, settings: khSettings } }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
 }
@@ -540,6 +598,7 @@ function frame() {
   dummy.update(dt);
   combat.update(dt);
   bosses.update(dt);
+  if (kheigars) kheigars.update(dt); else khView.update(dt);
   creatures.update(dt);
   wind.update(dt);
   if (!MP) werewolf.update(dt, player.position, me.alive); // multiplayer: mp.endFrame desenha o do servidor
@@ -554,7 +613,7 @@ function frame() {
   // perto de um boss a câmera se afasta (a luta cabe na tela)
   {
     const nb = bossSource.nearest(player.position, 80);
-    const pull = !nb ? 0 : nb.creature ? nb.creature.def.boss.cameraPull : bosses.settings.cameraPull;
+    const pull = !nb ? 0 : nb.creature ? nb.creature.def.boss.cameraPull : nb.kheigar ? khSettings.cameraPull : bosses.settings.cameraPull;
     tpc.extraDistance = (tpc.extraDistance || 0) + (pull - (tpc.extraDistance || 0)) * (1 - Math.exp(-2 * dt));
   }
   tpc.update(dt, player.object.position);
@@ -633,4 +692,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

@@ -1,3 +1,4 @@
+import { deathAction as khDeath, jumpAction as khJump, landAction as khLand } from '../bosses/kheigar.js';
 import * as THREE from 'three';
 import { applyCustomPowers } from '../powers/custom/index.js';
 import { Player } from '../player.js';
@@ -109,6 +110,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       clear: () => net.send({ t: 'admin', a: 'bossClear' }),
       hurt: (k) => net.send({ t: 'admin', a: 'bossHurt:' + k }),
     };
+    // Kheigar: o servidor simula; o painel manda pedidos
+    if (world.bosses?.kheigar) world.bosses.kheigar.actions = {
+      spawn: () => net.send({ t: 'admin', a: 'khSpawn' }),
+      clear: () => net.send({ t: 'admin', a: 'khClear' }),
+      hurt: (n) => net.send({ t: 'admin', a: 'khHurt', n }),
+    };
     // criaturas do editor: catálogo vem na entrada e a cada vez que o admin salva
     if (world.creatures) {
       if (joined.creatures) { world.creatures.setCatalog(joined.creatures.catalog); world.creatures.setSpawns(joined.creatures.spawns); }
@@ -193,6 +200,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
 
   function makeRemote(s) {
     const isDummy = s.k === 'd';
+    if (s.k === 'k') return makeKheigar(s);
     const ch = new Player(colliders, {
       position: { x: s.x, z: s.z }, tune: isDummy ? undefined : PLAYER_TUNE,
       model: isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
@@ -236,9 +244,45 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (!isDummy) playerLooks?.attach(ch, { keepCloth: true, isDead: () => !r.life.alive });
     return r;
   }
+  // boss Kheigar: personagem do servidor na forma de tigre de fogo (visual: bosses/kheigar-view.js)
+  const KH = world?.kheigar;
+  const khPending = new Map(); // eventos que chegaram antes da foto que cria o corpo
+  function makeKheigar(s) {
+    const ch = new Player(colliders, { position: { x: s.x, z: s.z }, model: { skinColor: 0x9e2a12, clothColor: 0x140c0a, pantsColor: 0x140c0a } });
+    ch.position.set(s.x, s.y, s.z);
+    ch.facing = s.f || 0;
+    scene.add(ch.object);
+    ch.sizeMul = KH?.settings.size || 1.35;
+    forms?.set(ch, 'tiger', { quiet: true });
+    const weapons = createWeaponHolder(ch.model, { start: s.w || 'fists' });
+    const r = { id: s.id, kind: 'k', name: s.n, ch, weapons, buf: [], stanceW: 0, tag: null };
+    r.fighter = {
+      netId: s.id, character: ch, weapons, state: 'free', move: null, moveId: null, moveT: 0, target: null, hitStreak: 0,
+      get u() { return this.move ? this.moveT / this.move.dur : 0; },
+      get weapon() { return weapons.def; },
+      get alive() { return r.life.alive; },
+    };
+    r.life = health.register({
+      kind: 'boss', typeId: 'boss:kheigar', name: s.n, boss: true, noRespawn: true, noDeathFx: true, maxHp: s.mh, pos: ch.position,
+      get height() { return 1.8 * (ch.model.root.scale.y || 1); }, get radius() { return 0.45 * (ch.model.root.scale.x || 1); },
+      getRoot: () => ch.object, ownFall: true, knock() {},
+      onDeath() { ch.playAction(khDeath()); },
+    });
+    r.life.netId = s.id;
+    r.life.hp = s.hp;
+    r.life.enraged = !!s.rg;
+    if (!s.al) { r.life.alive = false; r.life.hp = 0; }
+    remotes.set(s.id, r);
+    KH?.view.dress({ character: ch, life: r.life });
+    for (const ev of khPending.get(s.id) || []) KH?.view.event(ev, ch);
+    khPending.delete(s.id);
+    return r;
+  }
+
   function dropRemote(id) {
     const r = remotes.get(id);
     if (!r) return;
+    if (r.kind === 'k') KH?.view.undress(r.ch);
     scene.remove(r.ch.object);
     health.unregister(r.life);
     const i = colliders.indexOf(r.ch.selfCollider);
@@ -276,6 +320,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       if (r.life.alive) health.setHp(r.life, s.hp, s.mh); else r.life.maxHp = s.mh;
       if (s.al && !r.life.alive) health.revive(r.life);
       r.name = s.n;
+      if (r.kind === 'k') { r.life.enraged = !!s.rg; if (KH) r.ch.sizeMul = KH.settings.size; }
     }
     for (const id of [...remotes.keys()]) if (!seen.has(id)) dropRemote(id);
     // mundo: criaturas (interpoladas no quadro), casas e vida
@@ -384,6 +429,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         if (!att || !tl || !h) return;
         const tf = fighterOf(ev.t);
         combat.view.hit({ attacker: att, target: tl, fighter: tf, hit: h, res: ev.r, nx: ev.nx, nz: ev.nz });
+        if ((ev.r === 'hit' || ev.r === 'chit') && remotes.get(ev.a)?.kind === 'k') KH?.view.hit(tl); // golpe do Kheigar: chamas
         // o meu corpo reage igual ao do servidor (a correção cuida do resto)
         const CS = combat.settings;
         if (ev.t === myId && me.alive) {
@@ -491,6 +537,15 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         if (!body) break;
         if (ev.s === 1) { if (body !== player) powerUp.start(body, { element: ev.e }); }
         else if (powerUp.chargeOf(body)) powerUp.release(body, { level: +ev.lv || 0, explode: ev.s === 2 });
+        break;
+      }
+      case 'kh': {
+        // Kheigar: títulos e efeitos (entrada, despertar, fúria, postura quebrada, salto, derrota)
+        const r = remotes.get(ev.a);
+        if (r && ev.e === 'jump') r.ch.playAction(khJump(+ev.d || 1.6));
+        if (r && ev.e === 'land') r.ch.playAction(khLand(+ev.d || 0.9));
+        if (r) KH?.view.event(ev, r.ch);
+        else if (ev.e === 'spawn') khPending.set(ev.a, [ev]);
         break;
       }
       case 'deny': {

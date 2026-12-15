@@ -25,7 +25,7 @@ import * as THREE from 'three';
 
 const FISTS = {
   id: 'fists', name: 'Punhos', stance: 'stance.fists', icon: '👊',
-  start: { light: 'jab', heavy: 'heavyPunch', dashLight: 'dashPunch' },
+  start: { light: 'jab', heavy: 'heavyPunch', dashLight: 'dashPunch', dashHeavy: 'dashStrike', airLight: 'airJab', airHeavy: 'airDive' },
   moves: {
     jab: { name: 'Jab', clip: 'jab', kind: 'light', dur: 0.36, cancel: 0.42,
       hits: [{ at: [0.22, 0.5], range: 1.7, arc: 80, dmg: 6, knock: 2, stun: 0.3, fx: 'punch' }],
@@ -54,12 +54,29 @@ const FISTS = {
     counter: { name: 'Contra-ataque', clip: 'counterPunch', kind: 'light', counter: true, dur: 0.46, cancel: 0.62,
       hits: [{ at: [0.24, 0.52], range: 2.0, arc: 90, dmg: 10, knock: 8, stun: 0.6, heavy: true, fx: 'punch' }],
       lunge: { speed: 6, at: [0.02, 0.3] }, next: { light: 'hook', heavy: 'roundhouse' } },
+    // Shift + pesado com alvo travado: dash até o alvo e atordoa
+    dashStrike: { name: 'Investida', clip: 'dashPunch', kind: 'heavy', armor: true, dur: 0.7, cancel: 0.85,
+      hits: [{ at: [0.4, 0.68], range: 2.0, arc: 80, dmg: 14, knock: 5, stun: 1.6, heavy: true, fx: 'punch' }],
+      lunge: { speed: 26, at: [0, 0.62] }, next: { light: 'jab', heavy: 'heavyPunch' } },
+    // combo aéreo (pular + leve): flutua um pouco a cada golpe e segura o alvo no ar
+    airJab: { name: 'Soco aéreo', clip: 'jab', kind: 'light', air: true, dur: 0.34, cancel: 0.42,
+      hits: [{ at: [0.2, 0.5], range: 1.9, arc: 90, dmg: 6, knock: 1, up: 5, stun: 0.5, fx: 'punch' }],
+      lunge: { speed: 4, at: [0.05, 0.35] }, next: { light: 'airCross', heavy: 'airDive' } },
+    airCross: { name: 'Direto aéreo', clip: 'cross', kind: 'light', air: true, dur: 0.38, cancel: 0.46,
+      hits: [{ at: [0.22, 0.52], range: 1.9, arc: 90, dmg: 7, knock: 1, up: 5, stun: 0.5, fx: 'punch' }],
+      lunge: { speed: 4, at: [0.05, 0.35] }, next: { light: 'airSpike', heavy: 'airDive' } },
+    airSpike: { name: 'Chute aéreo', clip: 'roundhouse', kind: 'heavy', air: true, dur: 0.6, cancel: 0.9, finisher: true,
+      hits: [{ at: [0.35, 0.62], range: 2.2, arc: 160, dmg: 14, knock: 9, up: -6, stun: 0.9, heavy: true, clip: 'knockdown', fx: 'kick' }],
+      lunge: { speed: 3, at: [0.1, 0.4] }, next: {} },
+    // no ar + alvo travado + pesado: cai com impacto na direção do alvo (direção fixa)
+    airDive: { name: 'Queda no alvo', clip: 'heavyPunch', kind: 'heavy', armor: true, dive: true, dur: 0.85, cancel: 0.95, finisher: true,
+      hits: [], next: {} },
   },
 };
 
 const SWORD = {
   id: 'sword', name: 'Espada longa', stance: 'stance.sword', icon: '🗡',
-  start: { light: 'slash1', heavy: 'heavySlam', dashLight: 'thrust' },
+  start: { light: 'slash1', heavy: 'heavySlam', dashLight: 'thrust', dashHeavy: 'dashStrike', airLight: 'airSlash1', airHeavy: 'airDive' },
   moves: {
     slash1: { name: 'Corte diagonal', clip: 'slash1', kind: 'light', dur: 0.5, cancel: 0.55, trail: [0.25, 0.7],
       hits: [{ at: [0.36, 0.6], range: 2.6, arc: 150, dmg: 12, knock: 3, stun: 0.35, fx: 'slash' }],
@@ -84,6 +101,20 @@ const SWORD = {
     counter: { name: 'Contra-corte', clip: 'counterSlash', kind: 'light', counter: true, dur: 0.5, cancel: 0.62, trail: [0.18, 0.6],
       hits: [{ at: [0.24, 0.52], range: 2.7, arc: 140, dmg: 14, knock: 6, stun: 0.6, heavy: true, fx: 'slash' }],
       lunge: { speed: 5, at: [0.02, 0.3] }, next: { light: 'slash3', heavy: 'spinSlash' } },
+    dashStrike: { name: 'Investida', clip: 'thrust', kind: 'heavy', armor: true, dur: 0.75, cancel: 0.85, trail: [0.35, 0.7],
+      hits: [{ at: [0.42, 0.7], range: 3.0, arc: 50, dmg: 18, knock: 5, stun: 1.6, heavy: true, fx: 'slash' }],
+      lunge: { speed: 26, at: [0, 0.62] }, next: { light: 'slash1', heavy: 'heavySlam' } },
+    airSlash1: { name: 'Corte aéreo', clip: 'slash1', kind: 'light', air: true, dur: 0.45, cancel: 0.55, trail: [0.25, 0.7],
+      hits: [{ at: [0.34, 0.6], range: 2.6, arc: 150, dmg: 11, knock: 1, up: 5, stun: 0.5, fx: 'slash' }],
+      lunge: { speed: 4, at: [0.1, 0.4] }, next: { light: 'airSlash2', heavy: 'airDive' } },
+    airSlash2: { name: 'Corte aéreo de volta', clip: 'slash2', kind: 'light', air: true, dur: 0.45, cancel: 0.55, trail: [0.25, 0.7],
+      hits: [{ at: [0.34, 0.6], range: 2.6, arc: 150, dmg: 11, knock: 1, up: 5, stun: 0.5, fx: 'slash' }],
+      lunge: { speed: 4, at: [0.1, 0.4] }, next: { light: 'airSlash3', heavy: 'airDive' } },
+    airSlash3: { name: 'Corte aéreo para baixo', clip: 'slash3', kind: 'heavy', air: true, dur: 0.6, cancel: 0.9, finisher: true, trail: [0.3, 0.72],
+      hits: [{ at: [0.4, 0.62], range: 2.7, arc: 90, dmg: 16, knock: 8, up: -6, stun: 0.9, heavy: true, clip: 'knockdown', fx: 'slash' }],
+      lunge: { speed: 3, at: [0.1, 0.4] }, next: {} },
+    airDive: { name: 'Queda no alvo', clip: 'heavySlam', kind: 'heavy', armor: true, dive: true, dur: 1.0, cancel: 0.95, finisher: true, trail: [0.3, 0.7],
+      hits: [], next: {} },
   },
   // modelo: lâmina ao longo de +Z da mão (cabo na origem)
   build() {
