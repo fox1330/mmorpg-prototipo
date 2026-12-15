@@ -59,6 +59,8 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     kind: 'creature', typeId: 'creature:' + def.id, name: def.name, maxHp: S.hp, pos: st.pos, height: BD.height, radius: BD.radius,
     getMaxHp: () => S.hp, getRoot: () => null, active: () => !st.gone,
     noRespawn: true, noDeathFx: true, boss: !!B.enabled,
+    // arremessada por um lutador: voa em arco até cair (sem atrito do empurrão comum)
+    fling: (vx, vy, vz) => { st.flingV = { x: vx, z: vz }; st.vy = vy; st.pos.y = Math.max(st.pos.y, terrainHeight(st.pos.x, st.pos.z)) + 0.1; st.flingT = 0; st.attack = null; },
     knock: (vx, vy, vz) => { const k = 1 - Math.min(1, S.knockResist); st.knock.x += vx * k; st.knock.z += vz * k; if (st.pos.y > terrainHeight(st.pos.x, st.pos.z) + 0.05) st.vy = vy * k; },
     onDeath() { die(); },
     onRevive() { st.mode = 'idle'; st.deadT = 0; st.gone = false; },
@@ -371,8 +373,8 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       st.vel.z += (Math.cos(fa) * want - st.vel.z) * k;
     }
     const ox = st.pos.x, oz = st.pos.z;
-    st.pos.x += (st.vel.x + st.knock.x) * dt;
-    st.pos.z += (st.vel.z + st.knock.z) * dt;
+    st.pos.x += (st.vel.x + st.knock.x + (st.flingV ? st.flingV.x : 0)) * dt;
+    st.pos.z += (st.vel.z + st.knock.z + (st.flingV ? st.flingV.z : 0)) * dt;
     st.knock.multiplyScalar(Math.exp(-4 * dt));
     // não entra dentro dos jogadores (empurra a si mesma para fora)
     for (const t of targets()) {
@@ -391,7 +393,8 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     // no chão; solta no ar (ex.: presa e arremessada): cai
     const gy = terrainHeight(st.pos.x, st.pos.z);
     if (st.pos.y > gy + 0.02) { st.vy = (st.vy || 0) - 25 * dt; st.pos.y = Math.max(gy, st.pos.y + st.vy * dt); }
-    else { st.pos.y = gy; st.vy = 0; }
+    else { st.pos.y = gy; st.vy = 0; st.flingV = null; }
+    if (st.flingV) st.flingT = (st.flingT || 0) + dt;
     const moved = Math.hypot(st.pos.x - ox, st.pos.z - oz) / Math.max(dt, 1e-4);
     st.speed = moved;
     st.stuckT = want > 0.5 && moved < want * 0.2 ? (st.stuckT || 0) + dt : 0;

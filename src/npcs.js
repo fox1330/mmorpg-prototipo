@@ -117,6 +117,12 @@ export function createNPCs({ scene, village, colliders }) {
     n.life = health.register({
       kind: 'npc', typeId: 'npc:' + (n.def?.id || n.name), name: n.name, maxHp: health.baseHp('npc'), pos: n.pos, height: 1.8 * n.scale, radius: 0.35,
       getRoot: () => n.object, active: () => !n.hidden, ownFall: true,
+      // arremessado por um lutador: voa em arco como o boneco de treino (sem o vento segurar)
+      fling(vx, vy, vz) {
+        launch(n, settings.windLift + 1);
+        n.vel.set(vx, 0, vz);
+        n.air.vy = vy; n.air.fling = true;
+      },
       knock(vx, vy, vz) {
         launch(n, settings.windLift + 1);
         n.vel.set(vx, 0, vz);
@@ -407,13 +413,16 @@ export function createNPCs({ scene, village, colliders }) {
     const ground = groundAt(n.pos.x, n.pos.z);
     const t = performance.now() * 0.001 + n.phase;
     if (n.state === 'air') {
+      const fl = n.air.fling;
       const k = 1 - Math.exp(-1.3 * dt);
-      n.vel.x += (wv.x * settings.windForce * 1.2 - n.vel.x) * k;
-      n.vel.z += (wv.z * settings.windForce * 1.2 - n.vel.z) * k;
+      if (!fl) {
+        n.vel.x += (wv.x * settings.windForce * 1.2 - n.vel.x) * k;
+        n.vel.z += (wv.z * settings.windForce * 1.2 - n.vel.z) * k;
+      }
       const h = n.pos.y - ground;
       const excess = eff - settings.windLift * n.resist * 0.8;
-      n.air.vy += (excess > 0 ? excess * 11 * settings.windForce * (1 - Math.min(h / 22, 1)) : 0) * dt - 9.8 * dt;
-      n.air.vy += Math.sin(t * 3.1) * 4 * dt; // turbulência
+      n.air.vy += (!fl && excess > 0 ? excess * 11 * settings.windForce * (1 - Math.min(h / 22, 1)) : 0) * dt - 9.8 * dt;
+      if (!fl) n.air.vy += Math.sin(t * 3.1) * 4 * dt; // turbulência
       n.pos.x += n.vel.x * dt;
       n.pos.z += n.vel.z * dt;
       n.pos.y += n.air.vy * dt;

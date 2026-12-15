@@ -176,7 +176,9 @@ export function createFighter({ name, character, life, animator, weapons, world,
       return this.startMove('launcher');
     },
     // o soco acertou e o Espaço continua segurado: sobe junto com o alvo (mesma velocidade = ficam na mesma altura)
-    followLaunch(up, vx = 0, vz = 0) {
+    followLaunch(up, vx = 0, vz = 0, target = null) {
+      // quem pular logo depois vai até o alvo: guarda de onde ele saiu e com que força
+      this.lastLaunch = { up, vx, vz, at: this._clock || 0, life: target, y0: target ? target.pos.y : character.position.y };
       if (!S.launchFollow || !character.grounded || !(this.launchPow?.follow || character.lastInput?.jumpHeld)) return;
       character.velocity.y = up * 0.97;
       character.velocity.x = vx; character.velocity.z = vz; this.followV = { x: vx, z: vz }; // acompanha o impulso para frente do alvo
@@ -186,6 +188,8 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // para onde o golpe aponta: alvo travado, alvo perto na frente (mira suave) ou para frente
     // direção da mira (câmera); usada no arremesso para acertar onde o jogador está olhando
     aimDir() { return character.camYaw != null ? character.camYaw + Math.PI : character.facing; },
+    // elevação da mira (rad, + = para cima): para onde a câmera/mira olha na vertical
+    aimPitch() { return Math.max(-1.5, Math.min(1.5, character.lastInput?.aim || 0)); },
     // força máxima do arremesso agora (cresce com o atributo Força, até o teto)
     throwMaxForce() { return Math.min(S.throwForceMax, S.throwForceBase * (this.punchMul || 1)); },
     throwChargeFrac() { return this.throwCharge ? Math.min(1, this.throwCharge.t / S.throwChargeTime) : 0; },
@@ -510,7 +514,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         this.playGrabClip('neckLift', 1e4);
       } else if (kind === 'slam' || kind === 'throw') {
         g.phase = kind; g.t = 0; g.dur = kind === 'slam' ? S.slamTime : S.throwTime; g.done = false;
-        if (kind === 'throw') { g.throwForce = force != null ? force : S.throwForceBase; g.throwDir = this.aimDir(); }
+        if (kind === 'throw') { g.throwForce = force != null ? force : S.throwForceBase; g.throwDir = this.aimDir(); g.throwPitch = this.aimPitch(); }
         if (g.hold) g.hold.follow = 26;
         this.playGrabClip(kind === 'slam' ? 'grabSlam' : 'grabThrow', g.dur);
       } else return false;
@@ -598,7 +602,11 @@ export function createFighter({ name, character, life, animator, weapons, world,
       const force = g.throwForce || S.throwForceBase, forceRatio = force / S.throwForceBase;
       const dir = kind === 'throw' ? (g.throwDir != null ? g.throwDir : f) : f;
       const vel = kind === 'throw'
-        ? { x: Math.sin(dir) * force, y: S.throwUp * Math.sqrt(Math.max(0.3, forceRatio)), z: Math.cos(dir) * force }
+        ? (() => {
+          // exatamente para onde a mira aponta (céu = sobe); um leve impulso extra só quando a mira é rasa
+          const e = g.throwPitch || 0, ce = Math.cos(e);
+          return { x: Math.sin(dir) * ce * force, y: Math.sin(e) * force + S.throwUp * Math.sqrt(Math.max(0.3, forceRatio)) * ce * ce, z: Math.cos(dir) * ce * force };
+        })()
         : { x: 0, y: -8, z: 0 };
       const r = this.releaseHold(kind, vel);
       if (!r) return;
@@ -705,6 +713,24 @@ export function createFighter({ name, character, life, animator, weapons, world,
 
     // ---------- quadro ----------
     update(dt) {
+      this._clock = (this._clock || 0) + dt;
+      // pulo atrás do alvo lançado: segue a posição dele até chegar
+      const cj = this.chaseJump;
+      if (cj) {
+        const Lf = cj.life, rem = cj.until - this._clock;
+        const tvy = (Lf.pos.y - (cj.py ?? Lf.pos.y)) / Math.max(dt, 1e-4); cj.py = Lf.pos.y;
+        if (rem <= 0 && !cj.arrived && Lf.alive && !character.grounded) { cj.arrived = true; character.velocity.y = tvy; } // chegou: pára de subir, fica na altura dele
+        if (!Lf.alive || rem < -0.15 || character.grounded || (this.state !== 'free' && this.state !== 'attack')) this.chaseJump = null;
+        else {
+          const p = character.position, tvx = (Lf.pos.x - cj.px) / Math.max(dt, 1e-4), tvz = (Lf.pos.z - cj.pz) / Math.max(dt, 1e-4);
+          cj.px = Lf.pos.x; cj.pz = Lf.pos.z;
+          const r = Math.max(0.08, rem);
+          let hx = (Lf.pos.x - p.x) / r + tvx * 0.5, hz = (Lf.pos.z - p.z) / r + tvz * 0.5; // o que falta + acompanha a velocidade dele
+          const hs = Math.hypot(hx, hz); if (hs > 70) { hx *= 70 / hs; hz *= 70 / hs; }
+          if (Math.hypot(Lf.pos.x - p.x, Lf.pos.z - p.z) > 1.1) { character.velocity.x = hx; character.velocity.z = hz; } // perto o bastante: só acompanha
+          else { character.velocity.x = tvx; character.velocity.z = tvz; }
+        }
+      }
       this.dodgeCd = Math.max(0, this.dodgeCd - dt);
       this.parryCd = Math.max(0, this.parryCd - dt);
       this.escapeCd = Math.max(0, this.escapeCd - dt);
@@ -812,6 +838,39 @@ export function createFighter({ name, character, life, animator, weapons, world,
       if (m.air && !character.grounded && !character.flying) character.velocity.y = Math.max(character.velocity.y, -1.5);
       this.moveT += dt / S.speed;
       const u = this.u;
+      // soco ascendente: dá para pular logo em seguida (sobe atrás do alvo e continua o combo no ar)
+      if (m.hits[0]?.launch && character.action) {
+        if (u >= m.hits[0].at[0]) character.action.allowJump = true;
+        if (u >= m.hits[0].at[0] && character.lastInput?.jump) this.jumpedOut = true; // apertou pular
+        if (this.jumpedOut && !character.grounded && character.velocity.y > 0) {
+          // saiu do chão: o golpe acaba aqui (livre para bater no ar)
+          this.jumpedOut = false;
+          // pulou atrás do alvo lançado: sobe na velocidade dele (menos o que já perdeu subindo), para alcançá-lo
+          const L = this.lastLaunch, age = L ? (this._clock - L.at) : 9;
+          if (L && age < 1.2) {
+            // pula exatamente até o alvo levantado: a velocidade é calculada para chegar na altura dele
+            // (no ponto mais alto do voo dele; se já passou, onde ele está agora) com a mesma gravidade
+            const g = character.gravity || 28, apexT = L.up / g, apexY = L.y0 + L.up * L.up / (2 * g);
+            const live = L.life && L.life.alive ? L.life.pos : null;
+            let T = apexT - age, destY = apexY;
+            if (T < 0.15) { T = 0.2; destY = live ? live.y : apexY; }
+            const py = character.position.y;
+            const vy = (destY - py) / T + 0.5 * g * T;
+            character.velocity.y = THREE.MathUtils.clamp(vy, 4, 80);
+            // na horizontal: até onde o alvo vai estar (ele ainda desliza com o impulso)
+            character.velocity.x = L.vx; character.velocity.z = L.vz; this.followV = { x: L.vx, z: L.vz };
+            // até chegar, a horizontal também vai atrás dele (ele desliza com o impulso e desacelera)
+            if (L.life) this.chaseJump = { life: L.life, until: this._clock + T, px: L.life.pos.x, pz: L.life.pos.z };
+            this.launchJumpArrive = T; // (para depuração/testes)
+          }
+          // pesado guardado vira mergulho no chão (impacto) logo depois de pular: descarta; só o leve continua o combo
+          const b = this.buffered === 'light' ? 'light' : null; this.buffered = null;
+          if (character.action === this.moveAct) character.action = null;
+          this.state = 'free'; this.move = null; this.moveId = null; this.launchPow = null;
+          if (b) this.command(b);
+          return;
+        }
+      } else this.jumpedOut = false;
       // acertos
       m.hits.forEach((h, i) => { if (this.state === 'attack' && u >= h.at[0] && u <= h.at[1]) this.sweep(h, this.hitDone[i]); });
       if (this.state !== 'attack' || this.move !== m) return; // foi aparado / choque no meio do golpe
@@ -869,7 +928,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         }
         if (res === 'hit' || res === 'armor' || res === 'chit') { this.hitStreak++; this.streakT = 0; }
         if (res === 'hit' || res === 'chit') {
-          if (h.launch && e.alive) this.followLaunch(h.up, nx * h.knock * S.knock * 0.95, nz * h.knock * S.knock * 0.95);
+          if (h.launch && e.alive) this.followLaunch(h.up, nx * h.knock * S.knock * 0.95, nz * h.knock * S.knock * 0.95, e);
           // arremessado: se bater forte na parede ou no chão, sofre o impacto
           const b = t.fighter?.character || e.body;
           if (h.crash && S.crash && b && e.alive) { b.thrown = 3; b.crashMin = S.crashSpeed; b.onCrash = (c) => this.crashImpact(c, e); }

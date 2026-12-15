@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeight } from './terrain.js';
+import { terrainHeight, WORLD_HALF } from './terrain.js';
 import { VILLAGE } from './village.js';
 
 // ---------------------------------------------------------------------------
@@ -200,6 +200,8 @@ export function createAnimals({ scene, colliders }) {
         kind: 'animal', typeId: 'animal:' + a.kind, name: NAMES[a.kind] || a.kind, hpScale: HP_SCALE[a.kind] || 1,
         maxHp: health.baseHp('animal', HP_SCALE[a.kind] || 1), pos: a.pos, height: 1.4 * a.body.size, radius: a.body.radius,
         getRoot: () => a.body.root, active: () => settings.visible,
+        // arremessado por um lutador: voa em arco até cair
+        fling(vx, vy, vz) { a.fly = { vx, vy, vz }; a.state = 'run'; a.panic = true; a.timer = 2 + a.rng() * 2; },
         knock(vx, vy, vz) {
           a.vel.x += vx * 0.6; a.vel.z += vz * 0.6;
           a.hopV = Math.min(14, vy * 0.6);
@@ -232,6 +234,19 @@ export function createAnimals({ scene, colliders }) {
         a.vel.set(0, 0, 0);
         a.collider.x = 1e6;
         a.state = 'run'; a.panic = true;
+        render(a, dt, time);
+        continue;
+      }
+      if (a.fly) {
+        const f = a.fly;
+        f.vy -= 20 * dt;
+        a.pos.x += f.vx * dt; a.pos.z += f.vz * dt;
+        a.pos.x = THREE.MathUtils.clamp(a.pos.x, -WORLD_HALF, WORLD_HALF); a.pos.z = THREE.MathUtils.clamp(a.pos.z, -WORLD_HALF, WORLD_HALF);
+        a.hopY += f.vy * dt;
+        a.facing = Math.atan2(f.vx, f.vz);
+        a.pos.y = terrainHeight(a.pos.x, a.pos.z);
+        if (a.hopY <= 0 && f.vy < 0) { a.hopY = 0; a.hopV = 0; a.fly = null; a.vel.set(0, 0, 0); a.collider.x = a.pos.x; a.collider.z = a.pos.z; }
+        a.collider.x = 1e6;
         render(a, dt, time);
         continue;
       }

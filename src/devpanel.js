@@ -685,6 +685,8 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
     expandable(fe.add(ps, 'spdRun', 0, 0.2, 0.001).name('Velocidade: corrida (+x)'));
     expandable(fe.add(ps, 'agiJump', 0, 0.2, 0.001).name('Agilidade: super pulo (+x)'));
     fe.add(ps, 'agiJumpMax', 1, 5, 0.05).name('Agilidade: super pulo máx. (x)');
+    expandable(fe.add(ps, 'agiDash', 0, 0.2, 0.001).name('Agilidade: dash no ar (+x)'));
+    fe.add(ps, 'agiDashMax', 1, 6, 0.05).name('Agilidade: dash no ar máx. (x)');
   }
 
   // ----- Poderes (cada poder registrado ganha sua pasta automaticamente) -----

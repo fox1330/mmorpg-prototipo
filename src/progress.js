@@ -23,7 +23,7 @@ export const ATTRS = [
   { id: 'mind', name: 'Mente', icon: '🧠', desc: 'Ainda sem efeito' },
   { id: 'tech', name: 'Técnica', icon: '✴', desc: 'Força e tamanho dos poderes' },
   { id: 'spd', name: 'Velocidade', icon: '💨', desc: 'Velocidade de corrida' },
-  { id: 'agi', name: 'Agilidade', icon: '🦘', desc: 'Super pulo (Shift + pular) mais alto e rápido' },
+  { id: 'agi', name: 'Agilidade', icon: '🦘', desc: 'Super pulo (Shift + pular) mais alto e dash no ar (Shift) mais forte' },
 ];
 const IDS = ATTRS.map((a) => a.id);
 
@@ -42,6 +42,8 @@ export const PROGRESS_DEFAULTS = {
   spdRun: 0.02,        // +2% de velocidade de corrida por ponto
   agiJump: 0.02,       // +2% de altura do super pulo por ponto de agilidade
   agiJumpMax: 2.5,     // no máximo 2,5x
+  agiDash: 0.03,       // +3% de força do dash no ar por ponto de agilidade
+  agiDashMax: 3,       // no máximo 3x
 };
 
 export function newProgress() {
@@ -89,7 +91,7 @@ export function refund(st) {
 
 export function effects(st, s = PROGRESS_DEFAULTS) {
   const a = st?.attrs || {};
-  if (!s.enabled || !st) return { punch: 1, essence: 0, resist: 0, power: 1, size: 1, run: 1, jump: 1 };
+  if (!s.enabled || !st) return { punch: 1, essence: 0, resist: 0, power: 1, size: 1, run: 1, jump: 1, dash: 1 };
   return {
     punch: 1 + (a.str || 0) * s.strPunch,
     essence: (a.ess || 0) * s.essPerPoint,
@@ -98,6 +100,7 @@ export function effects(st, s = PROGRESS_DEFAULTS) {
     size: 1 + (a.tech || 0) * s.techSize,
     run: 1 + (a.spd || 0) * s.spdRun,
     jump: Math.min(s.agiJumpMax, 1 + (a.agi || 0) * s.agiJump),
+    dash: Math.min(s.agiDashMax, 1 + (a.agi || 0) * s.agiDash),
   };
 }
 
@@ -115,6 +118,7 @@ export function applyEffects(st, s, { life = null, fighter = null, character = n
   if (character) {
     character.runMul = e.run;
     character.jumpMul = e.jump;
+    character.dashMul = e.dash;
     // poderes (powers/index.js lê body.powerScale)
     character.powerScale = e.power !== 1 || e.size !== 1 ? { dmg: e.power, size: e.size } : null;
   }

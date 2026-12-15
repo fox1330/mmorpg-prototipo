@@ -66,7 +66,7 @@ export function createHold({ point, follow = 9, pose = undefined, onTake = null,
         L.setHeld?.(false);
         const g = terrainHeight(L.pos.x, L.pos.z);
         if (L.pos.y < g) L.pos.y = g;
-        if (vel && L.alive) L.knock(vel.x, vel.y, vel.z);
+        if (vel && L.alive) (L.fling || L.knock)(vel.x, vel.y, vel.z); // fling: voo balístico (npcs, animais, criaturas)
       }
       onRelease?.(L, vel);
       return L;

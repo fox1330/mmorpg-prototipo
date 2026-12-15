@@ -15,6 +15,9 @@ export { PLAYER_TUNE } from './playerdef/tune.js'; // velocidades dos jogadores 
 // super pulo: segurando Shift (correr) o pulo sai mais alto; jumpMul vem do atributo Agilidade (progress.js)
 // carga: segurando Shift + Espaço no chão o jogador se agacha e o pulo vai ficando mais forte; ao soltar, pula.
 // Quanto mais carregado, mais alto e maior o impacto ao cair (impactMin..impactMax = velocidade usada no impacto da queda rápida)
+// dash no ar: apertar Shift no ar SOMA um impulso à velocidade atual (dashMul vem da Agilidade).
+// time: por esse tempo o controle do ar não freia o impulso (depois a velocidade volta ao normal aos poucos)
+export const AIR_DASH = { enabled: true, speed: 24, time: 0.22, count: 1, impact: true, shake: 0.35, fx: 1 }; // impact: efeito do impacto ao dar o dash (tremor leve + onda de ar + faíscas)
 export const HIGH_JUMP = { enabled: true, mul: 1.6, charge: true, chargeTime: 1.2, chargeMul: 2.4, impactMin: 16, impactMax: 52, impactFrom: 0.15, takeoff: 0.5, slow: 0.15, holdDelay: 0.2 };
 // takeoff: força do impacto na saída do chão (x da força da queda); slow: velocidade enquanto carrega (x)
 const BASE_TUNE = { walk: WALK_SPEED, run: RUN_SPEED, jump: JUMP_VEL };
@@ -71,6 +74,7 @@ export class Player {
   constructor(colliders = [], opts = {}) {
     this.colliders = colliders;
     this.speedScale = 1;      // multiplicador de velocidade de caminhada/corrida
+    this.gravity = GRAVITY;
     this.tune = opts.tune || BASE_TUNE; // { walk, run, jump } (jogadores: PLAYER_TUNE)
     this.model = buildModel(opts.model);
     // colisor próprio (outros esbarram nele; ele mesmo ignora o seu)
@@ -170,7 +174,7 @@ export class Player {
     }
     this.lastInput = input; // o combate lê (Shift + pesado = investida)
     this.camYaw = camYaw; // direção da câmera (ex.: segurando alguém, o corpo olha para onde a câmera olha)
-    if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: false };
+    if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: this.action.allowJump ? input.jump : false, jumpHeld: this.action.allowJump ? input.jumpHeld : false };
     else if (this.action && this.action.walkOnly) input = { ...input, walkOnly: true }; // anda devagar (ex.: segurando alguém), mas pode pular (inclusive o pulo forte)
     if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.y = this.position.y; this.selfCollider.z = this.position.z; }
     this._update(dt, input, camYaw);
@@ -192,6 +196,19 @@ export class Player {
     const len = Math.hypot(mx, mz);
     if (len > 1e-4) { mx /= len; mz /= len; }
 
+    // dash no ar: Shift apertado (não segurado) com o corpo solto no ar
+    if (this.grounded) this.airDashes = 0;
+    if (this.dashT > 0) this.dashT -= dt;
+    if (AIR_DASH.enabled && !this.grounded && input.run && !this._runPrev && !input.walkOnly && (this.airDashes || 0) < AIR_DASH.count && !(this.action && this.action.lockMove) && !(this.jumpCharge > 0)) {
+      const dx = len > 1e-4 ? mx : fx, dz = len > 1e-4 ? mz : fz, dl = Math.hypot(dx, dz) || 1;
+      const sp = AIR_DASH.speed * (this.dashMul || 1);
+      this.velocity.x += dx / dl * sp; this.velocity.z += dz / dl * sp; // soma; a vertical não muda
+      this.dashT = AIR_DASH.time; this.airDashes = (this.airDashes || 0) + 1;
+      this.facing = Math.atan2(dx, dz);
+      this.onAirDash?.(this, { x: dx / dl, z: dz / dl, speed: sp });
+    }
+    this._runPrev = !!input.run;
+
     // atributo Velocidade (progress.js) só muda a corrida
     const speed = (input.run && !input.walkOnly ? this.tune.run * (this.runMul || 1) : this.tune.walk) * this.speedScale * (this.jumpCharge > 0 && this.grounded ? HIGH_JUMP.slow : 1);
     let tx = len > 1e-4 ? mx * speed : 0;
@@ -200,9 +217,10 @@ export class Player {
     const drv = this.action && this.action.drive ? this.action.drive(this.action.t) : null;
     let acc = ACCEL;
     if (drv) { tx = drv.x; tz = drv.z; acc = drv.accel || 40; }
+    const dashing = this.dashT > 0 && !this.grounded;
 
     // Aproximação exponencial (independente de framerate)
-    const k = 1 - Math.exp(-acc * (this.grounded || drv ? 1 : AIR_CONTROL) * dt);
+    const k = dashing ? 0 : 1 - Math.exp(-acc * (this.grounded || drv ? 1 : AIR_CONTROL) * dt); // dash: o impulso não é freado
     this.velocity.x += (tx - this.velocity.x) * k;
     this.velocity.z += (tz - this.velocity.z) * k;
 

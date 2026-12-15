@@ -62,6 +62,12 @@ export class ThirdPersonCamera {
     this.lock = null;
     // focus 1 = alvo no centro da tela; smooth = rapidez com que o olhar acompanha o alvo (menor = mais suave)
     this.lockSettings = { shoulder: 1.4, pitch: 0.2, focus: 1, turn: 7, distance: 6, mouse: 0.35, smooth: 7, maxTurn: 8, frame: 0.75 };
+    // limite da suavização: a câmera nunca fica mais longe que isso do ponto que segue (m)
+    //   lagH: horizontal (andar para trás não aproxima a câmera); lagV: vertical (pular não inclina a visão para baixo)
+    //   lagLook: o olhar; distScale: o limite vertical diminui quando a câmera está perto (o ângulo aumentaria)
+    this.followSettings = { lagH: 0.3, lagV: 0.35, lagLook: 0.35, distScale: 7, fovBoost: 12, fovIn: 14, fovOut: 6 };
+    this.fovBoost = 0; // 0..1: quanto do aumento de campo de visão aplicar (dash)
+    this.baseFov = camera.fov; this._fovExtra = 0;
     this._focusPt = null; // ponto olhado no alvo (segue o alvo suavemente, inclusive ao trocar de alvo)
     this._lockBlend = 0;  // 0..1: entra e sai do foco aos poucos
     this._shoulder = 0;  // deslocamento atual (suave ao entrar/sair)
@@ -113,6 +119,16 @@ export class ThirdPersonCamera {
     this.target.x += (desired.x - this.target.x) * kh;
     this.target.z += (desired.z - this.target.z) * kh;
     this.target.y += (desired.y - this.target.y) * kv;
+    // limite da suavização (ver followSettings)
+    const FS = this.followSettings;
+    if (FS.lagH > 0) {
+      const lx = this.target.x - desired.x, lz = this.target.z - desired.z, lh = Math.hypot(lx, lz);
+      if (lh > FS.lagH) { this.target.x = desired.x + lx / lh * FS.lagH; this.target.z = desired.z + lz / lh * FS.lagH; }
+    }
+    if (FS.lagV > 0) {
+      const mv = FS.lagV * Math.min(1, this.distance / Math.max(1, FS.distScale));
+      this.target.y = THREE.MathUtils.clamp(this.target.y, desired.y - mv, desired.y + mv);
+    }
 
     const L = this.lockSettings;
     // extraDistance: afasta a câmera (ex.: luta contra boss gigante)
@@ -162,6 +178,15 @@ export class ThirdPersonCamera {
     if (this._focusPt) look.lerp(this._focusPt, L.focus * this._lockBlend);
     this._lookSm = this._lookSm || look.clone();
     this._lookSm.lerp(look, 1 - Math.exp(-14 * dt));
+    if (FS.lagLook > 0) {
+      const ml = FS.lagLook * Math.min(1, this.distance / Math.max(1, FS.distScale)), d = this._lookSm.distanceTo(look);
+      if (d > ml) this._lookSm.lerp(look, 1 - ml / d);
+    }
+    // campo de visão maior durante o dash (entra rápido, sai devagar)
+    const wantF = FS.fovBoost * THREE.MathUtils.clamp(this.fovBoost, 0, 1);
+    this._fovExtra += (wantF - this._fovExtra) * (1 - Math.exp(-(wantF > this._fovExtra ? FS.fovIn : FS.fovOut) * dt));
+    const fov = this.baseFov + this._fovExtra;
+    if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     // travado: o giro tem velocidade máxima (passar por cima do alvo não vira a tela de uma vez)
     const q = this._prevQ || (this._prevQ = this.camera.quaternion.clone());
     let at = this._lookSm;

@@ -431,7 +431,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         const tf = fighterOf(ev.t);
         combat.view.hit({ attacker: att, target: tl, fighter: tf, hit: h, res: ev.r, nx: ev.nx, nz: ev.nz });
         if ((ev.r === 'hit' || ev.r === 'chit') && remotes.get(ev.a)?.kind === 'k') KH?.view.hit(tl); // golpe do Kheigar: chamas
-        if (h.launch && ev.a === myId && (ev.r === 'hit' || ev.r === 'chit')) playerFighter.followLaunch(h.up, ev.nx * h.knock * combat.settings.knock * 0.95, ev.nz * h.knock * combat.settings.knock * 0.95); // subo junto
+        if (h.launch && ev.a === myId && (ev.r === 'hit' || ev.r === 'chit')) playerFighter.followLaunch(h.up, ev.nx * h.knock * combat.settings.knock * 0.95, ev.nz * h.knock * combat.settings.knock * 0.95, tl); // subo junto
         // o meu corpo reage igual ao do servidor (a correção cuida do resto)
         const CS = combat.settings;
         if (ev.t === myId && me.alive) {

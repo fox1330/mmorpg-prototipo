@@ -1,6 +1,6 @@
 import { BRAIN_MODES } from './ai.js';
 import { WEAPONS } from './weapons.js';
-import { HIGH_JUMP } from '../player.js';
+import { HIGH_JUMP, AIR_DASH } from '../player.js';
 
 // Aba "Combate" do painel dev. ctx: { combat, tpc, dummy, keyguide, player }
 // grow: deixa o limite do slider crescer (mesmo helper do painel)
@@ -23,6 +23,13 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   fg.add(s, 'airDive').name('No ar + pesado: queda no alvo');
   fg.add(s, 'airDiveSpeed', 10, 80, 1).name('Queda no alvo: velocidade');
   fg.add(s, 'airDiveImpact', 14, 55, 1).name('Queda no alvo: força do impacto');
+  fg.add(AIR_DASH, 'enabled').name('Dash no ar (Shift no ar)');
+  fg.add(AIR_DASH, 'impact').name('Dash no ar: impacto (efeito e tremor)');
+  fg.add(AIR_DASH, 'shake', 0, 2, 0.05).name('Dash no ar: tremor da câmera');
+  fg.add(AIR_DASH, 'fx', 0, 3, 0.05).name('Dash no ar: tamanho do efeito (0 = só tremor)');
+  fg.add(AIR_DASH, 'speed', 5, 80, 1).name('Dash no ar: velocidade (m/s)');
+  fg.add(AIR_DASH, 'time', 0.05, 0.8, 0.01).name('Dash no ar: tempo sem frear o impulso (s)');
+  fg.add(AIR_DASH, 'count', 1, 5, 1).name('Dash no ar: vezes por salto');
   fg.add(HIGH_JUMP, 'enabled').name('Super pulo (Shift + pular)');
   fg.add(HIGH_JUMP, 'mul', 1, 4, 0.05).name('Super pulo: força base (x)');
   fg.add(HIGH_JUMP, 'charge').name('Super pulo: carregar (segurar Shift+Espaço)');
@@ -149,6 +156,15 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   grow(fc.add(L, 'smooth', 0.5, 30, 0.1).name('Suavidade ao seguir (menor = mais suave)'));
   grow(fc.add(L, 'turn', 0.5, 30, 0.1).name('Rapidez para virar'));
   grow(fc.add(L, 'distance', 2, 16, 0.1).name('Distância mínima'));
+  const FS = tpc.followSettings;
+  const ff = gui.addFolder('Câmera: limite da suavização');
+  grow(ff.add(FS, 'lagH', 0, 2, 0.01).name('Atraso horizontal máx. (m, 0 = sem limite)'));
+  grow(ff.add(FS, 'lagV', 0, 2, 0.01).name('Atraso vertical máx. (m, 0 = sem limite)'));
+  grow(ff.add(FS, 'lagLook', 0, 2, 0.01).name('Atraso do olhar máx. (m)'));
+  grow(ff.add(FS, 'distScale', 1, 16, 0.5).name('Limite vertical encolhe abaixo de (m de distância)'));
+  grow(ff.add(FS, 'fovBoost', 0, 60, 1).name('Dash: campo de visão a mais (graus)'));
+  grow(ff.add(FS, 'fovIn', 1, 40, 0.5).name('Dash: rapidez para abrir'));
+  grow(ff.add(FS, 'fovOut', 1, 40, 0.5).name('Dash: rapidez para fechar'));
   grow(fc.add(L, 'maxTurn', 0, 30, 0.5).name('Giro máximo (rad/s, 0 = sem limite)'));
   fc.add(L, 'frame', 0, 1, 0.01).name('Manter você na tela (0 = desliga, menor = mais no centro)');
   fc.add(L, 'mouse', 0, 1, 0.01).name('Mouse ainda mexe (x)');

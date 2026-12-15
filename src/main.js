@@ -5,7 +5,7 @@ import { createLakes } from './lakes.js';
 import { createDust } from './dust.js';
 import { createAnimals, PENS } from './animals.js';
 import { createGrass } from './grass.js';
-import { Player } from './player.js';
+import { Player, AIR_DASH } from './player.js';
 import { Keyboard, ThirdPersonCamera } from './controls.js';
 import { isTouchDevice, createTouchControls, TOUCH_DEFAULTS } from './input/touch.js';
 import { createTrees } from './trees.js';
@@ -306,6 +306,22 @@ const combat = createCombat({
 });
 // arremessado bateu numa casa: ela sofre dano (e pode quebrar)
 if (!MP) combat.on('crash', (c) => { if (c.destructible) destruction.damageAt(c.x, c.z, 3, c.speed / 70); });
+// dash no ar: pequeno impacto (onda de ar atrás, faíscas e um tremor leve)
+let _dashFx = 0;
+player.onAirDash = (b, d) => {
+  if (!AIR_DASH.impact) return;
+  const now = performance.now();
+  if (now - _dashFx < 250) return; // a rede pode refazer o quadro: um efeito só
+  _dashFx = now;
+  const fx = powers.fx, p = b.position, k = AIR_DASH.fx;
+  shake.impulse(AIR_DASH.shake);
+  if (k <= 0) return;
+  const c = new THREE.Vector3(p.x, p.y + 0.9, p.z);
+  fx.ring(new THREE.Vector3(p.x, p.y + 0.9, p.z), 1.8 * k, 0.3, new THREE.Color(1.5, 1.6, 1.8));
+  fx.flash(c, 0.9 * k, new THREE.Color(2.5, 3, 4), 0.1);
+  const back = c.clone().addScaledVector(new THREE.Vector3(d.x, 0, d.z), -0.6);
+  fx.sparkBurst(back, Math.round(14 * k), 8, 0.35);
+};
 const playerFighter = combat.addFighter({ name: 'Você', character: player, life: me, team: 'player' });
 if (!MP) combat.setPlayer(playerFighter); // no multiplayer o módulo de rede liga (manda os comandos)
 // boneco de treino perto do início
@@ -583,6 +599,7 @@ Promise.resolve(panel.ready).then(() => perf.applySaved());
 // ---------- Loop ----------
 const clock = new THREE.Clock();
 let time = 0;
+const _aimV = new THREE.Vector3();
 
 function frame() {
   perf.frame();
@@ -591,6 +608,7 @@ function frame() {
   let dt = dtReal * combat.step(dtReal);             // parada de impacto dos golpes
   // multiplayer: o input vira mensagem para o servidor (e o corpo é previsto com os mesmos valores)
   let input = keyboard.read(), yaw = tpc.yaw;
+  input.aim = Math.asin(Math.max(-1, Math.min(1, camera.getWorldDirection(_aimV).y))); // elevação da mira (arremesso)
   if (mp) ({ dt, input, yaw } = mp.beginFrame(dt, input, yaw));
   time += dt;
 
@@ -616,6 +634,7 @@ function frame() {
     const pull = !nb ? 0 : nb.creature ? nb.creature.def.boss.cameraPull : nb.kheigar ? khSettings.cameraPull : bosses.settings.cameraPull;
     tpc.extraDistance = (tpc.extraDistance || 0) + (pull - (tpc.extraDistance || 0)) * (1 - Math.exp(-2 * dt));
   }
+  tpc.fovBoost = player.dashT > 0 && !player.grounded ? 1 : 0; // dash no ar: campo de visão maior
   tpc.update(dt, player.object.position);
   // Tremor: vento global + vento local do lobisomem sentido pelo jogador
   shake.update(dt, wind.current + wind.gustAt(player.position)); // depois da câmera
