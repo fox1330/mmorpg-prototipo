@@ -948,5 +948,17 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   addEventListener('keydown', (e) => {
     if (e.code === 'Backquote') shell.toggle();
   });
+  // Celular: botão no topo da tela para abrir/fechar o painel (não há tecla ` no toque)
+  if (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window) {
+    const b = document.createElement('button');
+    b.textContent = '🛠 Dev';
+    b.style.cssText = 'position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:21;padding:5px 12px;font:600 12px system-ui,sans-serif;'
+      + 'color:#fff;background:rgba(20,22,30,.72);border:1px solid rgba(255,255,255,.3);border-radius:14px;touch-action:manipulation;';
+    b.addEventListener('click', () => shell.toggle());
+    document.body.appendChild(b);
+    // só aparece para quem pode usar o painel (multiplayer: host/admin)
+    const upd = () => { b.style.display = shell.allowed ? '' : 'none'; };
+    upd(); setInterval(upd, 1000);
+  }
   return shell;
 }
