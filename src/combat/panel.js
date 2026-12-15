@@ -149,6 +149,8 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   grow(fc.add(L, 'smooth', 0.5, 30, 0.1).name('Suavidade ao seguir (menor = mais suave)'));
   grow(fc.add(L, 'turn', 0.5, 30, 0.1).name('Rapidez para virar'));
   grow(fc.add(L, 'distance', 2, 16, 0.1).name('Distância mínima'));
+  grow(fc.add(L, 'maxTurn', 0, 30, 0.5).name('Giro máximo (rad/s, 0 = sem limite)'));
+  fc.add(L, 'frame', 0, 1, 0.01).name('Manter você na tela (0 = desliga, menor = mais no centro)');
   fc.add(L, 'mouse', 0, 1, 0.01).name('Mouse ainda mexe (x)');
   grow(fc.add(combat.lockSettings, 'range', 5, 80, 1).name('Alcance para travar (m)'));
   fc.add(combat.lockSettings, 'switchOnDeath').name('Próximo alvo ao derrotar');

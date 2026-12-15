@@ -57,6 +57,7 @@ export function pushOut(pos, radius, c) {
 // ---------------------------------------------------------------------------
 const CELL = 8;
 const DEFAULT_H = { low: 1.0, other: 9 };
+const BODY_PUSH = 0.16; // m por passada: quanto um corpo empurra o outro no máximo
 const out = [];
 let stamp = 1;
 
@@ -67,6 +68,7 @@ export function isOff(c) { return c.x > 1e5 || (c.house && c.house.health <= 0.1
 // topo do colisor (altura absoluta)
 export function topOf(c) {
   const h = c.h ?? (c.low ? DEFAULT_H.low : DEFAULT_H.other);
+  if (c.y !== undefined) return c.y + h; // corpo (jogador, Kheigar, boneco): a altura dos pés dele
   if (c.npc || c.dyn) return terrainHeight(c.x, c.z) + h;
   if (c._top === undefined) c._top = terrainHeight(c.x, c.z) + h;
   return c._top;
@@ -142,6 +144,16 @@ export function resolve(list, pos, radius, { step = 0.35, skip = null, onPush = 
       if (c === skip || (filter && !filter(c))) continue;
       const top = c.ramp ? rampTop(c, pos.x, pos.z) : topOf(c);
       // suspenso (ponte, arco, plataforma): quem cabe embaixo passa
+      // corpo de alguém: quem está bem acima ou abaixo passa; ninguém fica em pé na cabeça do outro.
+      // Sobreposição grande (caiu em cima): desliza para o lado aos poucos, sem tranco
+      if (c.body) {
+        if (pos.y >= top - 0.1 || pos.y + 1.6 < c.y) continue;
+        const ox = pos.x, oz = pos.z, n = pushOut(pos, radius, c);
+        const dx = pos.x - ox, dz = pos.z - oz, d = Math.hypot(dx, dz);
+        if (d > BODY_PUSH) { pos.x = ox + dx / d * BODY_PUSH; pos.z = oz + dz / d * BODY_PUSH; }
+        else if (n && onPush) onPush(n, c);
+        continue;
+      }
       if (c.lift > 0.3 && pos.y + 1.75 < topOf(c) - (c.hh ?? c.h)) continue;
       if (pos.y >= top - step) {
         // em cima (ou quase): vira chão se estiver sobre a área dele

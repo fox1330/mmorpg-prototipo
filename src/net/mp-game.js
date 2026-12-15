@@ -647,7 +647,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     ch.velocity.set(s.vx, s.vy, s.vz);
     ch.grounded = !!s.g;
     ch.flying = !!s.fl;
-    if (ch.selfCollider) { ch.selfCollider.x = ch.position.x; ch.selfCollider.z = ch.position.z; }
+    if (ch.selfCollider) { ch.selfCollider.x = ch.position.x; ch.selfCollider.y = ch.position.y; ch.selfCollider.z = ch.position.z; }
     ch.object.position.copy(ch.position);
     ch.object.rotation.y = ch.facing;
     // arma e estado do golpe

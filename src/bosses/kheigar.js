@@ -38,12 +38,19 @@ export function kheigarSettings() {
     speed: 1.3,          // velocidade de corrida (x)
     knockResist: 0.85,   // ignora empurrões (0..1)
     poise: 90,           // "postura": dano que aguenta sem se abalar (golpes não o interrompem até quebrar)
-    poiseRegen: 3.5,     // segundos sem apanhar para a postura voltar
+    poiseRegen: 3.5,     // segundos sem apanhar para a postura começar a voltar
+    poiseRate: 12,       // postura que volta por segundo
     fireResist: 0.6,     // menos dano de fogo (0..0.95)
     aggression: 0.9,     // quanto ataca (0..1)
     dodge: 0.35,         // chance de esquivar dos seus golpes
     parry: 0.3,          // chance de aparar e contra-atacar
     grab: 0.2,           // chance de agarrar
+    grabRest: 5,         // depois de agarrar alguém, só agarra de novo após (s)
+    grabBreath: 0.9,     // depois de jogar/arremessar, espera antes de atacar de novo (s): dá para levantar
+    pinMax: 1.6,         // prendeu o alvo em golpes por esse tempo (s): termina o combo e respira (0 = nunca)
+    escape: 0.4,         // chance de escapar saltando quando fica atordoado (choque, postura quebrada)
+    dodgeLen: 0.65,      // distância da esquiva dele em relação à do jogador (x)
+    diveSpeed: 48,       // golpe caindo do alto: velocidade (m/s); devagar o bastante para dar tempo de reagir
     burn: 2.5,           // segundos pegando fogo quando um golpe dele acerta (0 = não queima)
     fireball: true, firepalm: true, fireaura: true, leap: true, powerUp: true, sword: true,
     powerCd: 4.5,        // recarga entre poderes (s)
@@ -94,7 +101,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     scene.add(ch.object);
     const k = {
       id: kid, netId: 'K' + kid, character: ch, gone: false, deadT: 0,
-      awakened: false, enraged: false, poise: S.poise, cds: { power: 2, leap: 4, jump: 1, dgrab: 3, pu: 0, swap: 0, upper: 4, air: 1 },
+      awakened: false, enraged: false, poise: S.poise, cds: { power: 2, leap: 4, jump: 1, dgrab: 3, pu: 0, swap: 0, upper: 4, air: 1, grab: 0, breath: 0 },
       plan: null, grab: null, swapT: 0, lastHurt: 0,
     };
     const life = health.register({
@@ -126,7 +133,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     k.fighter = f;
     k.enemy = null;
     k.ai = brainSettings({ mode: 'agressivo', reaction: 0.14, aggression: S.aggression, comboMax: 5,
-      heavyChance: 0.35, parryChance: S.parry, dodgeChance: S.dodge, grabChance: S.grab, escapeChance: 0.9, speed: 1 });
+      heavyChance: 0.35, parryChance: S.parry, dodgeChance: S.dodge, grabChance: S.grab, escapeChance: S.escape, speed: 1 });
     k.brain = createFighterBrain(f, k.ai, () => k.enemy);
     // queda rápida (Salto Meteoro). onDive: servidor calcula e avisa os navegadores
     dive?.attach(ch, { life, mul: () => dmgMul(k) * 1.4, onImpact: onDive ? (b, sp) => onDive(k, sp, dmgMul(k) * 1.4) : null });
@@ -167,7 +174,9 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
 
   // ---------- alvo ----------
   function pickTarget(k) {
-    let best = null, bd = S.aggroRange * S.aggroRange;
+    // já lutando: não desiste do alvo que foi jogado (ou correu) para longe
+    const range = S.aggroRange * (k.enemy ? 3 : 1);
+    let best = null, bd = range * range;
     const p = k.character.position;
     for (const t of targets()) {
       if (!t.life.alive) continue;
@@ -284,7 +293,15 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
   };
   function runAirChase(k, dt, tg, input, camYaw) {
     const P = k.plan, ch = k.character, f = k.fighter;
-    const end = () => { k.plan = null; k.cds.air = S.airCd * (k.enraged ? 0.7 : 1) * rnd(0.8, 1.3); return { input, camYaw }; };
+    const brake = (h, up) => {
+      const v = ch.velocity, s = Math.hypot(v.x, v.z);
+      if (s > h) { v.x *= h / s; v.z *= h / s; }
+      v.y = Math.min(v.y, up);
+    };
+    const end = () => {
+      // terminou no ar: o impulso do salto acaba (senão ele seguiria subindo como um foguete)
+      if (!ch.grounded) brake(6, 5);
+      k.plan = null; k.cds.air = S.airCd * (k.enraged ? 0.7 : 1) * rnd(0.8, 1.3); return { input, camYaw }; };
     if (f.state === 'grab' && f.grab?.hold) {
       // pegou no ar: mergulha esmagando no chão, ou arremessa (runGrab termina)
       k.grab = { combo: Math.random() < 0.7 ? 'slam' : 'throw', t: 0.2, step: 0 };
@@ -312,7 +329,9 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       if (f.state !== 'free' || !(P.mode === 'kick' ? f.startMove('flyKick') : f.startGrab(true, true))) return end();
     }
     if (P.act && f.state !== 'attack' && f.state !== 'grab') return end(); // terminou (acertou, errou ou foi aparado)
-    const done = P.left < -0.25 || t.heldBy || (f.state === 'attack' && f.hitDone[0]?.size > 0);
+    const hitNow = f.state === 'attack' && f.hitDone[0]?.size > 0;
+    if (!P.over && (hitNow || P.left < -0.25)) { P.over = true; brake(hitNow ? 4 : 10, hitNow ? 4 : 6); } // bateu: o impacto segura ele no ar
+    const done = P.left < -0.25 || t.heldBy || hitNow;
     if (!done) {
       // voo guiado: mira onde o alvo vai estar quando chegar (parando colado nele)
       const tl = Math.max(dt, P.left), v = t.velocity;
@@ -341,7 +360,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       else if (G.combo === 'lift') { f.grabKey(); G.t = 0; }          // levanta pelo pescoço
       else if (G.combo === 'throw') {                                 // arremesso carregado
         if (!f.throwCharge) f.startThrowCharge();
-        else if (G.t > 1.4) f.releaseThrowCharge();
+        else if (G.t > (ch.grounded ? 1.4 : 0.55)) f.releaseThrowCharge(); // no ar não dá tempo de carregar tudo
       } else if (G.combo === 'air') {                                 // pula e esmaga no ar
         if (!G.jumped) { G.jumped = true; ch.velocity.y = 15; ch.grounded = false; }
         else if (ch.position.y - terrainHeight(ch.position.x, ch.position.z) > combat.settings.airSlamMinHeight + 0.6 || G.t > 1.6) f.command('light');
@@ -363,11 +382,29 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     L.essence = L.maxEssence;
     // postura volta depois de um tempo sem apanhar
     k.lastHurt += dt;
-    if (k.lastHurt > S.poiseRegen && k.poise < S.poise) k.poise = S.poise;
+    if (k.poise <= 0 && f.state !== 'hurt') k.poise = S.poise; // quebrou e já se recuperou do atordoamento: renova
+    else if (k.lastHurt > S.poiseRegen && k.poise < S.poise) k.poise = Math.min(S.poise, k.poise + S.poiseRate * dt);
     f.dmgMul = dmgMul(k);
     // painel muda a IA na hora
-    k.ai.aggression = S.aggression; k.ai.parryChance = S.parry; k.ai.dodgeChance = S.dodge; k.ai.grabChance = S.grab;
+    k.ai.aggression = S.aggression; k.ai.parryChance = S.parry; k.ai.dodgeChance = S.dodge; k.ai.escapeChance = S.escape;
+    if (f.grab?.life) k.held = true;
+    else if (k.held) {
+      // acabou de soltar alguém (jogou, arremessou ou a vítima escapou): respira e não agarra logo de novo
+      k.held = false; k.cds.grab = S.grabRest; k.cds.breath = S.grabBreath;
+    }
+    // combo sem fim tira o controle do jogador: depois de um tempo apanhando seguido, ele ganha uma brecha
+    const en = k.enemy;
+    if (en && (en.state === 'hurt' || en.grabbedBy)) { k.pin = (k.pin || 0) + dt; k.unpin = 0; }
+    else if ((k.unpin = (k.unpin || 0) + dt) > 0.5) k.pin = 0;
+    if (S.pinMax > 0 && k.pin > S.pinMax && !f.grab?.life) {
+      k.cds.breath = Math.max(k.cds.breath, S.grabBreath + Math.max(0, en.stunT || 0));
+      k.brain.state.comboLeft = 0; f.buffered = null; k.pin = 0;
+    }
+    k.ai.grabChance = k.cds.grab > 0 ? 0 : S.grab;
+    if (k.cds.breath > 0) k.brain.state.rest = Math.max(k.brain.state.rest, k.cds.breath);
     f.reachMul = S.reach;
+    f.dodgeMul = S.dodgeLen;
+    f.diveSpeed = S.diveSpeed;
     f.launchUp = S.upperPower;
     f.launchFwd = 0; // só joga para cima
     ch.sizeMul = S.size;
@@ -409,9 +446,10 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       const busyTarget = tg.fighter?.state === 'hurt';
       if ((S.airGrab || S.airKick) && k.cds.air <= 0 && d <= S.airRange && airborne(tg) && (k.chaseT > 0 || r < dt * 5)) {
         // alvo no ar (pulou, voando ou lançado pelo soco ascendente): vai buscar
-        startPlan(k, 'air', { mode: S.airGrab && (!S.airKick || Math.random() < 0.5) ? 'grab' : 'kick' });
-      } else if (S.upper && k.cds.upper <= 0 && d < 1.8 * S.reach && tg.character.grounded && r < dt * 2.5) startPlan(k, 'upper', { hold: rnd(0.4, 0.75) });
-      else if (S.dashGrab && k.cds.dgrab <= 0 && d >= S.dashGrabMin && d <= S.dashGrabMax && !busyTarget && r < dt * 1.2 && f.grabCd <= 0) {
+        startPlan(k, 'air', { mode: S.airGrab && (!S.airKick || (k.cds.grab <= 0 && Math.random() < 0.5)) ? 'grab' : 'kick' });
+      } else if (k.cds.breath > 0) { /* respirando depois do agarrão */ }
+      else if (S.upper && k.cds.upper <= 0 && d < 1.8 * S.reach && tg.character.grounded && !busyTarget && r < dt * 2.5) startPlan(k, 'upper', { hold: rnd(0.4, 0.75) });
+      else if (S.dashGrab && k.cds.dgrab <= 0 && d >= S.dashGrabMin && d <= S.dashGrabMax && !busyTarget && k.cds.grab <= 0 && r < dt * 1.2 && f.grabCd <= 0) {
         // dash do agarrão: o mesmo avanço rápido do jogador; se pegar, o runGrab escolhe a finalização
         k.cds.dgrab = S.dashGrabCd * rnd(0.8, 1.2);
         ch.faceTarget = Math.atan2(tp.x - ch.position.x, tp.z - ch.position.z);

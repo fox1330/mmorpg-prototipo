@@ -121,6 +121,8 @@ export function createFighterBrain(fighter, settings, getEnemy) {
 
     // ---------- movimento e ataque ----------
     const reach = reachOf();
+    // alvo bem acima ou abaixo (pulou, foi lançado): golpe nenhum alcança
+    const high = Math.abs(e.y - p.y) > 1.6 * Math.max(1, fighter.reachMul || 1);
     st.strafeT -= dt;
     if (st.strafeT <= 0) { st.strafeT = rnd(0.8, 2.2); if (Math.random() < 0.5) st.strafe *= -1; }
     st.rest = Math.max(0, st.rest - dt);
@@ -144,6 +146,8 @@ export function createFighterBrain(fighter, settings, getEnemy) {
     }
     st.grabPhase = null; st.grabStep = 0;
     if (fighter.state === 'attack') {
+      // o alvo saiu do alcance: para o combo em vez de bater no vazio
+      if (d > reach + 1.6 || high) { st.comboLeft = 0; fighter.buffered = null; }
       // continua o combo apertando no meio do golpe
       if (st.comboLeft > 0 && fighter.u > 0.25 && !fighter.buffered) {
         st.comboLeft--;
@@ -152,6 +156,8 @@ export function createFighterBrain(fighter, settings, getEnemy) {
       return { input, camYaw };
     }
     if (fighter.state !== 'free') return { input, camYaw };
+    // golpe guardado de antes (ex.: apanhando): só vale se o alvo ainda estiver perto
+    if (d > reach + 1.6 || high) fighter.buffered = null;
 
     if (attacks && st.rest <= 0 && st.retreat <= 0) {
       if (d > reach + 0.15) {
@@ -160,7 +166,7 @@ export function createFighterBrain(fighter, settings, getEnemy) {
         input.run = d > 6;
       } else {
         st.think -= dt;
-        if (st.think <= 0) {
+        if (st.think <= 0 && !high) {
           st.think = rnd(0.1, 0.5) * (1.4 - settings.aggression);
           if (Math.random() < 0.35 + settings.aggression * 0.6) {
             st.comboLeft = Math.floor(rnd(0, Math.max(1, settings.comboMax)));

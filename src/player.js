@@ -74,7 +74,7 @@ export class Player {
     this.tune = opts.tune || BASE_TUNE; // { walk, run, jump } (jogadores: PLAYER_TUNE)
     this.model = buildModel(opts.model);
     // colisor próprio (outros esbarram nele; ele mesmo ignora o seu)
-    this.selfCollider = opts.collider === false ? null : { x: 0, z: 0, r: RADIUS + 0.05, h: 1.8, dyn: true };
+    this.selfCollider = opts.collider === false ? null : { x: 0, y: 0, z: 0, r: RADIUS + 0.05, h: 1.8, dyn: true, body: true };
     if (this.selfCollider) colliders.push(this.selfCollider);
     // virar para um ângulo fixo em vez da direção do movimento (alvo travado: anda de lado)
     this.faceTarget = null;
@@ -172,7 +172,7 @@ export class Player {
     this.camYaw = camYaw; // direção da câmera (ex.: segurando alguém, o corpo olha para onde a câmera olha)
     if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: false };
     else if (this.action && this.action.walkOnly) input = { ...input, walkOnly: true }; // anda devagar (ex.: segurando alguém), mas pode pular (inclusive o pulo forte)
-    if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.z = this.position.z; }
+    if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.y = this.position.y; this.selfCollider.z = this.position.z; }
     this._update(dt, input, camYaw);
     this.applyAction(dt);
   }

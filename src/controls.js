@@ -61,7 +61,7 @@ export class ThirdPersonCamera {
     // atrás do jogador olhando para o alvo, deslocada para o lado (ombro) para o alvo aparecer.
     this.lock = null;
     // focus 1 = alvo no centro da tela; smooth = rapidez com que o olhar acompanha o alvo (menor = mais suave)
-    this.lockSettings = { shoulder: 1.4, pitch: 0.2, focus: 1, turn: 7, distance: 6, mouse: 0.35, smooth: 7 };
+    this.lockSettings = { shoulder: 1.4, pitch: 0.2, focus: 1, turn: 7, distance: 6, mouse: 0.35, smooth: 7, maxTurn: 8, frame: 0.75 };
     this._focusPt = null; // ponto olhado no alvo (segue o alvo suavemente, inclusive ao trocar de alvo)
     this._lockBlend = 0;  // 0..1: entra e sai do foco aos poucos
     this._shoulder = 0;  // deslocamento atual (suave ao entrar/sair)
@@ -123,10 +123,14 @@ export class ThirdPersonCamera {
       if (Math.hypot(dx, dz) > 0.3) {
         const want = Math.atan2(-dx, -dz);
         const diff = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw));
-        this.yaw += diff * (1 - Math.exp(-L.turn * dt));
+        // quase em cima/embaixo do alvo a direção muda de repente: gira menos
+        const near = Math.min(1, Math.hypot(dx, dz) / 2.5);
+        this.yaw += diff * (1 - Math.exp(-L.turn * near * dt));
       }
       this.pitch += (L.pitch - this.pitch) * (1 - Math.exp(-3 * dt));
       wantDist = Math.max(wantDist, L.distance + (this.extraDistance || 0));
+      // um no alto e o outro no chão: afasta para caberem os dois na tela
+      if (L.frame > 0) wantDist += Math.min(8, Math.max(0, Math.abs(this.lock.pos.y - playerPos.y) - 3) * 0.5);
     }
     this.distance += (wantDist - this.distance) * (1 - Math.exp(-10 * dt));
     this._shoulder += ((this.lock ? L.shoulder : 0) - this._shoulder) * (1 - Math.exp(-6 * dt));
@@ -158,6 +162,19 @@ export class ThirdPersonCamera {
     if (this._focusPt) look.lerp(this._focusPt, L.focus * this._lockBlend);
     this._lookSm = this._lookSm || look.clone();
     this._lookSm.lerp(look, 1 - Math.exp(-14 * dt));
-    this.camera.lookAt(this._lookSm);
+    // travado: o giro tem velocidade máxima (passar por cima do alvo não vira a tela de uma vez)
+    const q = this._prevQ || (this._prevQ = this.camera.quaternion.clone());
+    let at = this._lookSm;
+    if (this.lock && L.frame > 0) {
+      // nunca perde o jogador de vista: limita o quanto a câmera sobe/desce atrás do alvo
+      const dx = at.x - pos.x, dz = at.z - pos.z, h = Math.max(0.01, Math.hypot(dx, dz));
+      const mine = Math.atan2(this.target.y - 0.4 - pos.y, Math.max(0.01, Math.hypot(this.target.x - pos.x, this.target.z - pos.z)));
+      const max = this.camera.fov * Math.PI / 360 * L.frame, a = Math.atan2(at.y - pos.y, h);
+      const k = THREE.MathUtils.clamp(a, mine - max, mine + max);
+      if (k !== a) at = this._frameAt = (this._frameAt || new THREE.Vector3()).set(at.x, pos.y + Math.tan(THREE.MathUtils.clamp(k, -1.5, 1.5)) * h, at.z);
+    }
+    this.camera.lookAt(at);
+    if (this.lock && L.maxTurn > 0) this.camera.quaternion.copy(q.rotateTowards(this.camera.quaternion, L.maxTurn * dt));
+    q.copy(this.camera.quaternion);
   }
 }

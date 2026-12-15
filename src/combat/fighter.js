@@ -122,7 +122,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         const p = character.position, t = this.target && this.target.alive ? this.target.pos : null;
         const tx = t ? t.x : p.x + Math.sin(character.facing) * 6, tz = t ? t.z : p.z + Math.cos(character.facing) * 6;
         const ty = t ? t.y : terrainHeight(tx, tz);
-        V.set(tx - p.x, Math.min(-1.5, ty - p.y), tz - p.z).normalize().multiplyScalar(S.airDiveSpeed);
+        V.set(tx - p.x, Math.min(-1.5, ty - p.y), tz - p.z).normalize().multiplyScalar(this.diveSpeed || S.airDiveSpeed);
         this.diveVel = V.clone();
         character.facing = Math.atan2(V.x, V.z);
       }
@@ -304,7 +304,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
       const fwd = dx * fx + dz * fz, side = dx * -fz + dz * fx; // side > 0 = para a esquerda dele
       const clip = Math.abs(fwd) >= Math.abs(side) ? (fwd > 0 ? 'dodgeFwd' : 'dodgeBack') : (side > 0 ? 'dodgeLeft' : 'dodgeRight');
       const dur = S.dodgeTime;
-      const peak = S.dodgeDist * 2.3 / dur;
+      const peak = S.dodgeDist * (this.dodgeMul || 1) * 2.3 / dur; // dodgeMul: esquiva mais curta/longa (boss)
       this.state = 'dodge'; this.move = null; this.moveId = null; this.buffered = null;
       this.dodgeT = 0; this.dodgeDur = dur;
       this.combatT = 0;
@@ -558,6 +558,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
       vf?.interrupt();
       if (!hold.take(L)) return false;
       g.hold = hold; g.life = L; g.vf = vf || null; g.phase = 'hold'; g.t = 0;
+      if (g.chase) character.velocity.set(character.velocity.x * 0.15, 3, character.velocity.z * 0.15); // o encontro no ar absorve o salto
       if (vf) vf.grabbedBy = this;
       this.playGrabClip('grabHold', 1e4);
       world.events?.emit('grab', { e: 'take', attacker: this, target: L, fighter: vf || null });
@@ -654,6 +655,8 @@ export function createFighter({ name, character, life, animator, weapons, world,
       }
       if (g.phase === 'hold' || g.phase === 'lift') {
         if (!g.life) { this.endGrab('lost'); return; } // soltou (escapou, morreu...)
+        // agarrou no ar: os dois pairam um instante (a queda fica lenta) até a finalização
+        if (g.chase && !character.grounded) character.velocity.y = Math.max(character.velocity.y, -3);
         // cansa de segurar
         if (g.t > S.grabHoldMax) { this.endGrab('timeout'); return; }
         // soco segurando pelo pescoço
