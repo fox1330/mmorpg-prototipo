@@ -177,6 +177,11 @@ export const CLIPS = {
     k(0.5, g({ armL: [-2.2, 0, 0.7], armR: [-2.15, 0, -0.7], torso: [-0.08, 0.05, 0], legR: [0.3, 0, 0], lift: -0.04 })),
     k(1, g()),
   ] },
+  // guarda segurada: mesma pose do aparar, parada (laço longo)
+  guard: { keys: [
+    k(0, g({ armL: [-2.2, 0, 0.7], armR: [-2.15, 0, -0.7], torso: [-0.08, 0.05, 0], legR: [0.3, 0, 0], lift: -0.04 })),
+    k(1, g({ armL: [-2.2, 0, 0.7], armR: [-2.15, 0, -0.7], torso: [-0.08, 0.05, 0], legR: [0.3, 0, 0], lift: -0.04 })),
+  ] },
   // sai da guarda cruzada direto num direto forte
   counterPunch: { keys: [
     k(0, g({ armL: [-2.2, 0, 0.7], armR: [-2.15, 0, -0.7], torso: [-0.08, 0.05, 0] })),

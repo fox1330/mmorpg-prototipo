@@ -64,6 +64,10 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   fp.add(s, 'parryWindow', 0.03, 1, 0.01).name('Janela para aparar (s)');
   fp.add(s, 'parryRecover', 0, 1.5, 0.01).name('Parado se errar (s)');
   fp.add(s, 'parryCooldown', 0, 3, 0.05).name('Espera entre aparadas (s)');
+  fp.add(s, 'guard').name('Segurar = defender');
+  fp.add(s, 'guardBlock', 0, 1, 0.01).name('Defesa: dano anulado');
+  fp.add(s, 'guardPush', 0, 1, 0.01).name('Defesa: empurrão que passa');
+  fp.add(s, 'guardMax', 1, 30, 0.5).name('Defesa: tempo máximo (s)');
   fp.add(s, 'parryArc', 30, 360, 5).name('Ângulo da frente (°)');
   fp.add(s, 'counterStun', 0, 3, 0.05).name('Quem foi aparado fica tonto (s)');
   grow(fp.add(s, 'counterDamage', 0, 5, 0.05).name('Dano do contra-ataque (x)'));

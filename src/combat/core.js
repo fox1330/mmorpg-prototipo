@@ -53,6 +53,10 @@ export function combatSettings() {
     parryWindow: 0.24,   // janela (s) em que um golpe de frente é aparado
     parryRecover: 0.3,   // parado depois da janela, se não aparou nada (s)
     parryCooldown: 0.5,  // espera para aparar de novo (s)
+    guard: true,         // segurar o aparar = defender (depois da janela do contra-ataque)
+    guardBlock: 0.8,     // fração do dano que a defesa anula
+    guardPush: 0.3,      // quanto do empurrão do golpe ainda chega
+    guardMax: 8,         // tempo máximo segurando a guarda (s)
     parryArc: 140,       // ângulo da frente que apara (°)
     counterStun: 0.75,   // quem foi aparado fica tonto (s)
     counterDamage: 1.6,  // dano do contra-ataque (x)

@@ -62,7 +62,7 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
   keybinds.define('combat.lock', { keys: ['Mouse1', 'Tab'], label: 'Travar / soltar alvo', group: 'Combate' });
   keybinds.define('combat.next', { keys: ['KeyR'], label: 'Trocar de alvo (travado)', group: 'Combate' });
   keybinds.define('combat.weapon', { keys: ['KeyX'], label: 'Sacar / guardar espada', group: 'Combate' });
-  keybinds.define('combat.parry', { keys: ['KeyV'], label: 'Aparar e contra-atacar', group: 'Combate', hint: 'na hora do golpe: o outro fica tonto e você revida' });
+  keybinds.define('combat.parry', { keys: ['KeyV'], label: 'Aparar / defender', group: 'Combate', hint: 'apertar na hora do golpe: contra-ataca; segurar: defende' });
   keybinds.define('combat.grab', { keys: ['KeyG'], label: 'Agarrar / levantar pelo pescoço', group: 'Combate', hint: 'Shift + G = avanço rápido que agarra. Segurando: clique joga no chão (pelo pescoço: soca), botão direito arremessa, C solta' });
   keybinds.doc?.('Combate', 'Apanhando ou agarrado: escapar (gasta a recarga)', ['KeyC', 'AltLeft']);
 
@@ -97,7 +97,9 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
   keybinds.on('combat.lock', () => { if (ready()) toggleLock(); });
   keybinds.on('combat.next', () => { if (ready() && player.target) nextTarget(1); });
   keybinds.on('combat.weapon', () => { if (ready()) act({ t: 'weapon' }, () => player.toggleWeapon()); });
-  keybinds.on('combat.parry', () => { if (ready()) act({ t: 'parry' }, () => player.parry()); });
+  // apertar = aparar (contra-ataca se o golpe chegar na janela); segurar = defender até soltar
+  keybinds.on('combat.parry', () => { if (ready()) act({ t: 'parry' }, () => player.parry(true)); });
+  keybinds.onUp('combat.parry', () => { if (player.state === 'parry') act({ t: 'parryUp' }, () => player.parryRelease()); });
   keybinds.on('combat.grab', () => { if (ready()) act({ t: 'grab' }, () => player.grabKey()); });
 
   return {

@@ -284,6 +284,16 @@ export function createFighter({ name, character, life, animator, weapons, world,
         this.counter(att);
         return 'parry';
       }
+      // segurando o aparar (depois da janela do contra-ataque): defende, tirando só parte do dano
+      if (this.state === 'parry' && this.parryHeld && S.guard && this.parryT > S.parryWindow && this.facingTo(att, S.parryArc / 2)) {
+        const dmg = hit.dmg * S.damage * att.dmgMul * att.strikeMul() * att.moveMul() * (1 - S.guardBlock);
+        const k = hit.knock * S.knock * S.guardPush;
+        const r = world.health.damage(life, dmg, { dk: 1, knock: { x: dirX * k, y: 0, z: dirZ * k } });
+        this.combatT = 0;
+        if (r.killed) { this.interrupt(); return 'hit'; }
+        world.events?.emit('block', this, att);
+        return 'armor';
+      }
       // choque: os dois golpeando um no outro ao mesmo tempo
       if (S.clash && this.state === 'attack' && this.activeHit(S.clashWindow) && this.facingTo(att, 75)) {
         const mine = this.move.kind, theirs = att.move ? att.move.kind : 'light';
@@ -354,14 +364,20 @@ export function createFighter({ name, character, life, animator, weapons, world,
     },
 
     // ---------- aparar e contra-atacar ----------
-    parry() {
+    // hold = true: o botão está sendo segurado (depois da janela do contra-ataque vira defesa até soltar)
+    parry(hold = false) {
       if (!this.canAct() || character.flying || !S.parry || this.parryCd > 0 || this.state !== 'free') return false;
       if (character.action && !character.action.combat) return false;
-      this.state = 'parry'; this.parryT = 0; this.buffered = null; this.combatT = 0;
+      this.state = 'parry'; this.parryT = 0; this.parryHeld = hold; this.guarding = false; this.buffered = null; this.combatT = 0;
       const a = animator.play('parry', { dur: S.parryWindow + S.parryRecover, lockMove: true, blendIn: 0.03, blendOut: 0.08, face: () => this.aimAngle(), turn: 30 });
       if (a) a.combat = true;
       this.moveAct = a;
       world.events?.emit('parry', this);
+      return true;
+    },
+    // soltou o botão de aparar: sai da defesa
+    parryRelease() {
+      this.parryHeld = false;
       return true;
     },
     // contra-ataque depois de aparar (também chamado no navegador quando o servidor avisa)
@@ -658,7 +674,21 @@ export function createFighter({ name, character, life, animator, weapons, world,
         if (this.stunT <= 0 || character.action?.combat !== true) { this.state = 'free'; this.buffered = null; }
       } else if (this.state === 'parry') {
         this.parryT += dt;
-        if (this.parryT >= S.parryWindow + S.parryRecover || character.action !== this.moveAct) {
+        // segurando: passada a janela do contra-ataque, fica em guarda até soltar (ou até o tempo máximo)
+        if (this.parryHeld && S.guard && this.parryT >= S.parryWindow && this.parryT < S.guardMax && character.action === this.moveAct) {
+          if (!this.guarding) {
+            this.guarding = true;
+            const a = animator.play('guard', { dur: S.guardMax + 1, lockMove: true, blendIn: 0.05, blendOut: 0.1, face: () => this.aimAngle(), turn: 30 });
+            if (a) { a.combat = true; this.moveAct = a; }
+          }
+        } else if (this.guarding && !this.parryHeld) {
+          // soltou: sai da guarda
+          if (character.action === this.moveAct) character.action = null;
+          this.guarding = false; this.state = 'free'; this.parryCd = S.parryCooldown;
+          if (this.buffered) { const b = this.buffered; this.buffered = null; this.command(b); }
+        } else if (this.guarding && this.parryT >= S.guardMax) {
+          this.parryHeld = false;
+        } else if (this.parryT >= S.parryWindow + S.parryRecover || character.action !== this.moveAct) {
           if (character.action === this.moveAct) character.action = null;
           this.state = 'free'; this.parryCd = S.parryCooldown;
           if (this.buffered) { const b = this.buffered; this.buffered = null; this.command(b); }

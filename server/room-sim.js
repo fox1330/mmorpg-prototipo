@@ -232,7 +232,8 @@ export class RoomSim {
       case 'heavyUp': f.releaseThrowCharge(); break;
       case 'dodge': f.dodge(+c.x || 0, +c.z || 0); break;
       case 'weapon': f.toggleWeapon(); break;
-      case 'parry': f.parry(); break;
+      case 'parry': f.parry(true); break;
+      case 'parryUp': f.parryRelease(); break;
       case 'grab': f.grabKey(); break;
       case 'lock': f.target = c.id == null ? null : this.lifeById(c.id); break;
       case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir, ray: c.ray }); break;
