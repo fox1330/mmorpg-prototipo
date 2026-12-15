@@ -48,6 +48,10 @@ export function kheigarSettings() {
     fireball: true, firepalm: true, fireaura: true, leap: true, powerUp: true, sword: true,
     powerCd: 4.5,        // recarga entre poderes (s)
     leapCd: 11,          // recarga do Salto Meteoro (s)
+    dashGrab: true,      // avança rápido e agarra (o dash do agarrão, como o jogador)
+    dashGrabCd: 9,       // recarga do dash agarrão (s)
+    dashGrabMin: 5,      // distância mínima do alvo (m)
+    dashGrabMax: 16,     // distância máxima do alvo (m)
     jump: true,          // pulo de peito aberto quando o alvo está muito longe
     jumpMin: 26,         // distância mínima do alvo para pular (m)
     jumpCd: 6,           // recarga do pulo (s)
@@ -79,7 +83,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     scene.add(ch.object);
     const k = {
       id: kid, netId: 'K' + kid, character: ch, gone: false, deadT: 0,
-      awakened: false, enraged: false, poise: S.poise, cds: { power: 2, leap: 4, jump: 1, pu: 0, swap: 0 },
+      awakened: false, enraged: false, poise: S.poise, cds: { power: 2, leap: 4, jump: 1, dgrab: 3, pu: 0, swap: 0 },
       plan: null, grab: null, swapT: 0, lastHurt: 0,
     };
     const life = health.register({
@@ -323,7 +327,13 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       const d = Math.hypot(tp.x - ch.position.x, tp.z - ch.position.z);
       const r = Math.random();
       const busyTarget = tg.fighter?.state === 'hurt';
-      if (S.jump && k.cds.jump <= 0 && d >= S.jumpMin && r < dt * 3) startPlan(k, 'jump');
+      if (S.dashGrab && k.cds.dgrab <= 0 && d >= S.dashGrabMin && d <= S.dashGrabMax && !busyTarget && r < dt * 1.2 && f.grabCd <= 0) {
+        // dash do agarrão: o mesmo avanço rápido do jogador; se pegar, o runGrab escolhe a finalização
+        k.cds.dgrab = S.dashGrabCd * rnd(0.8, 1.2);
+        ch.faceTarget = Math.atan2(tp.x - ch.position.x, tp.z - ch.position.z);
+        ch.facing = ch.faceTarget;
+        f.startGrab(true);
+      } else if (S.jump && k.cds.jump <= 0 && d >= S.jumpMin && r < dt * 3) startPlan(k, 'jump');
       else if (S.leap && k.cds.leap <= 0 && d > 8 && d < 24 && r < dt * 1.2) startPlan(k, 'leap');
       else if (k.cds.power <= 0 && !busyTarget) {
         let id = null;

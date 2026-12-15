@@ -192,6 +192,7 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
   addButton({ id: 'heavy', icon: '💥', label: 'Pesado (segurar)', action: 'combat.heavy', hold: true, place: { x: 116, y: 18, w: 58 } });
   // agarrar: com alguém agarrado, segurar o pesado carrega o arremesso e soltar lança
   addButton({ id: 'grab', icon: '✋', label: 'Agarrar', action: 'combat.grab', hold: false, place: { x: 190, y: 40, w: 50 } });
+  addButton({ id: 'parry', icon: '🛡', label: 'Aparar', action: 'combat.parry', hold: false, place: { x: 190, y: 100, w: 50 } });
   addButton({ id: 'jump', icon: '⤒', label: 'Pular / subir (segurar = pulo forte)', key: 'Space', hold: true, place: { x: 30, y: 122, w: 60 } });
   addButton({ id: 'down', icon: '⤓', label: 'Descer', key: 'KeyC', show: flying, place: { x: 112, y: 100, w: 52 } });
   addButton({ id: 'dodge', icon: '↯', label: 'Esquiva', action: 'combat.dodge', show: () => !flying(), place: { x: 112, y: 100, w: 52 } });
