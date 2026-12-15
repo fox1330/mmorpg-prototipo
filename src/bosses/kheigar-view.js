@@ -154,6 +154,13 @@ export function createKheigarView({ powers, shake = null, hud = null, settings =
       fx.flash(c, 4, new THREE.Color(6, 5, 3), 0.25);
       fx.ring(V().set(p.x, p.y + 1.4, p.z), 3.5, 0.35, new THREE.Color(3, 2.4, 1.4));
       emitEmbers(c, 60 * q(), 0.8, 8);
+    } else if (ev.e === 'upper') {
+      // preparando o soco ascendente: o punho acende (aviso para esquivar)
+      ch.handPos('R', c);
+      fx.flash(c, 3.5, new THREE.Color(8, 3, 0.6), 0.35);
+      emitFlame(c, 30 * q(), 0.9, 5);
+      emitEmbers(c, 50 * q(), 0.4, 9, 1.3);
+      fx.ring(V().set(p.x, g + 0.2, p.z), 3.5, 0.45, new THREE.Color(3, 1, 0.2));
     } else if (ev.e === 'leap') {
       emitEmbers(V().set(p.x, g + 0.3, p.z), 80 * q(), 1.2, 10);
       fx.ring(V().set(p.x, g + 0.2, p.z), 5, 0.4, new THREE.Color(2.4, 0.9, 0.2));

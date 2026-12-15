@@ -10,6 +10,8 @@ import * as THREE from 'three';
 //   dur         duração total (s)
 //   hits        janelas de acerto: [{ at:[u0,u1] (fração da duração), range (m), arc (graus),
 //               dmg, knock (empurrão m/s), up (lança para cima m/s), stun (s parado apanhando),
+//               down (joga para baixo m/s, só no ar), launch (soco ascendente: up/dano vêm da carga),
+//               crash (arremessado: bater forte na parede/chão = impacto), clip (reação do alvo),
 //               heavy (reação forte), fx ('punch'|'kick'|'slash'|'slam') }]
 //   lunge       avanço durante o golpe: { speed (m/s), at:[u0,u1] }
 //   cancel      a partir dessa fração o próximo golpe do combo pode começar
@@ -69,6 +71,14 @@ const FISTS = {
       hits: [{ at: [0.35, 0.62], range: 2.2, arc: 160, dmg: 14, knock: 9, up: -6, stun: 0.9, heavy: true, clip: 'knockdown', fx: 'kick' }],
       lunge: { speed: 3, at: [0.1, 0.4] }, next: {} },
     // no ar + alvo travado + pesado: cai com impacto na direção do alvo (direção fixa)
+    // segurar Espaço + pesado: soco para cima que lança (força = carga x atributo Força, fighter.launchPower)
+    launcher: { name: 'Soco ascendente', clip: 'launcher', kind: 'heavy', armor: true, dur: 0.62, cancel: 0.55,
+      hits: [{ at: [0.18, 0.45], range: 2.0, arc: 100, dmg: 12, knock: 1, up: 10, stun: 0.9, heavy: true, launch: true, clip: 'launched', fx: 'punch' }],
+      lunge: { speed: 5, at: [0, 0.2] }, next: { light: 'airJab', heavy: 'airDive' } },
+    // chute voador (NPCs de combate avançado): arremessa o alvo para longe e para baixo; batida forte = impacto
+    flyKick: { name: 'Chute voador', clip: 'flyKick', kind: 'heavy', armor: true, air: true, fly: true, dur: 0.6, cancel: 0.95, finisher: true,
+      hits: [{ at: [0.25, 0.8], range: 2.3, arc: 150, dmg: 26, knock: 28, down: 15, decay: 2.2, stun: 1.1, heavy: true, crash: true, clip: 'knockdown', fx: 'kick' }],
+      next: {} },
     airDive: { name: 'Queda no alvo', clip: 'heavyPunch', kind: 'heavy', armor: true, dive: true, dur: 0.85, cancel: 0.95, finisher: true,
       hits: [], next: {} },
   },
@@ -113,6 +123,14 @@ const SWORD = {
     airSlash3: { name: 'Corte aéreo para baixo', clip: 'slash3', kind: 'heavy', air: true, dur: 0.6, cancel: 0.9, finisher: true, trail: [0.3, 0.72],
       hits: [{ at: [0.4, 0.62], range: 2.7, arc: 90, dmg: 16, knock: 8, up: -6, stun: 0.9, heavy: true, clip: 'knockdown', fx: 'slash' }],
       lunge: { speed: 3, at: [0.1, 0.4] }, next: {} },
+    // segurar Espaço + pesado: soco para cima que lança (força = carga x atributo Força, fighter.launchPower)
+    launcher: { name: 'Soco ascendente', clip: 'launcher', kind: 'heavy', armor: true, dur: 0.62, cancel: 0.55,
+      hits: [{ at: [0.18, 0.45], range: 2.0, arc: 100, dmg: 12, knock: 1, up: 10, stun: 0.9, heavy: true, launch: true, clip: 'launched', fx: 'punch' }],
+      lunge: { speed: 5, at: [0, 0.2] }, next: { light: 'airSlash1', heavy: 'airDive' } },
+    // chute voador (NPCs de combate avançado): arremessa o alvo para longe e para baixo; batida forte = impacto
+    flyKick: { name: 'Chute voador', clip: 'flyKick', kind: 'heavy', armor: true, air: true, fly: true, dur: 0.6, cancel: 0.95, finisher: true,
+      hits: [{ at: [0.25, 0.8], range: 2.3, arc: 150, dmg: 26, knock: 28, down: 15, decay: 2.2, stun: 1.1, heavy: true, crash: true, clip: 'knockdown', fx: 'kick' }],
+      next: {} },
     airDive: { name: 'Queda no alvo', clip: 'heavySlam', kind: 'heavy', armor: true, dive: true, dur: 1.0, cancel: 0.95, finisher: true, trail: [0.3, 0.7],
       hits: [], next: {} },
   },

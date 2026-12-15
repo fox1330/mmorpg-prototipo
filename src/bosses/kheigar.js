@@ -55,6 +55,16 @@ export function kheigarSettings() {
     jump: true,          // pulo de peito aberto quando o alvo está muito longe
     jumpMin: 26,         // distância mínima do alvo para pular (m)
     jumpCd: 6,           // recarga do pulo (s)
+    upper: true,         // soco ascendente: lança o jogador bem alto
+    upperCd: 8,          // recarga (s)
+    upperPower: 32,      // força para cima (m/s; altura = v² / 56)
+    airGrab: true,       // alvo no ar: salta até ele e agarra
+    airKick: true,       // alvo no ar: salta até ele e dá um chute voador
+    airCd: 5,            // recarga do salto até o alvo no ar (s)
+    airMin: 2.2,         // altura mínima do alvo (m do chão)
+    airMax: 45,          // altura máxima do alvo (m do chão)
+    airRange: 28,        // distância máxima do alvo no chão (m)
+    airSpeed: 34,        // velocidade do salto até o alvo (m/s)
     powerUpAt: 0.7,      // desperta (Power Up) com essa fração de vida
     enrageAt: 0.4,       // fúria (espada, mais rápido) com essa fração de vida
     enrageSpeed: 1.2,    // fúria: velocidade (x)
@@ -83,7 +93,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     scene.add(ch.object);
     const k = {
       id: kid, netId: 'K' + kid, character: ch, gone: false, deadT: 0,
-      awakened: false, enraged: false, poise: S.poise, cds: { power: 2, leap: 4, jump: 1, dgrab: 3, pu: 0, swap: 0 },
+      awakened: false, enraged: false, poise: S.poise, cds: { power: 2, leap: 4, jump: 1, dgrab: 3, pu: 0, swap: 0, upper: 4, air: 1 },
       plan: null, grab: null, swapT: 0, lastHurt: 0,
     };
     const life = health.register({
@@ -247,8 +257,74 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       }
       return { input, camYaw };
     }
+    if (P.type === 'upper') {
+      // soco ascendente: agacha carregando (aviso para o jogador esquivar) e lança bem alto
+      ch.faceTarget = toT;
+      if (!P.on) {
+        P.on = true;
+        f.target = tg?.life || null;
+        if (!f.startLaunch()) { k.plan = null; return null; }
+        emit({ k: 'kh', e: 'upper', a: k.netId });
+      }
+      if (f.state === 'launch') {
+        if (P.t >= P.hold) f.releaseLaunch();
+      } else if (f.state !== 'attack') { k.plan = null; k.cds.upper = S.upperCd * rnd(0.8, 1.2); }
+      return { input, camYaw };
+    }
+    if (P.type === 'air') return runAirChase(k, dt, tg, input, camYaw);
     k.plan = null;
     return null;
+  }
+
+  // ---------- alvo no ar: salta até ele e agarra (P.mode 'grab') ou chuta (P.mode 'kick') ----------
+  const airborne = (tg) => {
+    const c = tg.character, h = c.position.y - terrainHeight(c.position.x, c.position.z);
+    return !c.grounded && !c.heldBy && h >= S.airMin && h <= S.airMax;
+  };
+  function runAirChase(k, dt, tg, input, camYaw) {
+    const P = k.plan, ch = k.character, f = k.fighter;
+    const end = () => { k.plan = null; k.cds.air = S.airCd * (k.enraged ? 0.7 : 1) * rnd(0.8, 1.3); return { input, camYaw }; };
+    if (f.state === 'grab' && f.grab?.hold) {
+      // pegou no ar: mergulha esmagando no chão, ou arremessa (runGrab termina)
+      k.grab = { combo: Math.random() < 0.7 ? 'slam' : 'throw', t: 0.2, step: 0 };
+      end();
+      return null;
+    }
+    if (!tg || !tg.life.alive || f.state === 'hurt' || P.t > 2.5) return end();
+    const t = tg.character, tp = t.position;
+    if (!P.jumped) {
+      P.jumped = true;
+      P.left = THREE.MathUtils.clamp(ch.position.distanceTo(tp) / S.airSpeed, 0.35, 1);
+      ch.grounded = false;
+      const d = Math.max(0.1, P.left - 0.25);
+      ch.playAction(jumpAction(d));
+      emit({ k: 'kh', e: 'leap', a: k.netId });
+      emit({ k: 'kh', e: 'jump', a: k.netId, d: +d.toFixed(2) });
+    }
+    P.left -= dt;
+    // começa o golpe um pouco antes de chegar
+    if (!P.act && P.left <= (P.mode === 'kick' ? 0.18 : 0.2)) {
+      P.act = true;
+      ch.action = null;
+      ch.facing = camYaw - Math.PI;
+      f.target = tg.life;
+      if (f.state !== 'free' || !(P.mode === 'kick' ? f.startMove('flyKick') : f.startGrab(true, true))) return end();
+    }
+    if (P.act && f.state !== 'attack' && f.state !== 'grab') return end(); // terminou (acertou, errou ou foi aparado)
+    const done = P.left < -0.25 || t.heldBy || (f.state === 'attack' && f.hitDone[0]?.size > 0);
+    if (!done) {
+      // voo guiado: mira onde o alvo vai estar quando chegar (parando colado nele)
+      const tl = Math.max(dt, P.left), v = t.velocity;
+      let ax = tp.x + v.x * tl, az = tp.z + v.z * tl, ay = tp.y + v.y * tl - (t.flying || t.grounded ? 0 : 14 * tl * tl);
+      ay = Math.max(ay, terrainHeight(ax, az) + 0.2);
+      const dx = ax - ch.position.x, dz = az - ch.position.z, d = Math.hypot(dx, dz) || 1e-3;
+      const go = Math.max(0, d - (P.mode === 'kick' ? 1.3 : 0.9) * S.size) / d;
+      ch.velocity.set(dx * go / tl, (ay - ch.position.y) / tl, dz * go / tl).clampLength(0, S.airSpeed * 2);
+      ch.velocity.y += 28 * dt; // compensa a gravidade deste passo
+      ch.grounded = false;
+      ch.faceTarget = camYaw - Math.PI;
+    }
+    return { input, camYaw };
   }
 
   // agarrando alguém: escolhe uma das finalizações
@@ -290,6 +366,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     // painel muda a IA na hora
     k.ai.aggression = S.aggression; k.ai.parryChance = S.parry; k.ai.dodgeChance = S.dodge; k.ai.grabChance = S.grab;
     f.reachMul = S.reach;
+    f.launchUp = S.upperPower;
     ch.sizeMul = S.size;
     ch.runMul = S.speed * (k.enraged ? S.enrageSpeed : 1);
     ch.speedScale = k.enraged ? S.enrageSpeed : 1;
@@ -327,7 +404,11 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       const d = Math.hypot(tp.x - ch.position.x, tp.z - ch.position.z);
       const r = Math.random();
       const busyTarget = tg.fighter?.state === 'hurt';
-      if (S.dashGrab && k.cds.dgrab <= 0 && d >= S.dashGrabMin && d <= S.dashGrabMax && !busyTarget && r < dt * 1.2 && f.grabCd <= 0) {
+      if ((S.airGrab || S.airKick) && k.cds.air <= 0 && d <= S.airRange && airborne(tg) && r < dt * 5) {
+        // alvo no ar (pulou, voando ou lançado pelo soco ascendente): vai buscar
+        startPlan(k, 'air', { mode: S.airGrab && (!S.airKick || Math.random() < 0.5) ? 'grab' : 'kick' });
+      } else if (S.upper && k.cds.upper <= 0 && d < 1.8 * S.reach && tg.character.grounded && r < dt * 2.5) startPlan(k, 'upper', { hold: rnd(0.4, 0.75) });
+      else if (S.dashGrab && k.cds.dgrab <= 0 && d >= S.dashGrabMin && d <= S.dashGrabMax && !busyTarget && r < dt * 1.2 && f.grabCd <= 0) {
         // dash do agarrão: o mesmo avanço rápido do jogador; se pegar, o runGrab escolhe a finalização
         k.cds.dgrab = S.dashGrabCd * rnd(0.8, 1.2);
         ch.faceTarget = Math.atan2(tp.x - ch.position.x, tp.z - ch.position.z);

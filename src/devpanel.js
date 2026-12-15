@@ -600,14 +600,16 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
         speed: ['Velocidade (x)', 0.3, 3, 0.05], knockResist: ['Resiste a empurrão', 0, 1, 0.01], poise: ['Postura (dano que aguenta sem ser interrompido)', 0, 500, 5],
         poiseRegen: ['Postura volta em (s)', 0.5, 20, 0.5], fireResist: ['Resistência a fogo', 0, 0.95, 0.01], aggression: ['Agressividade', 0, 1, 0.01],
         dodge: ['Chance de esquivar', 0, 1, 0.01], parry: ['Chance de aparar', 0, 1, 0.01], grab: ['Chance de agarrar', 0, 1, 0.01], burn: ['Golpes queimam por (s)', 0, 10, 0.1],
-        powerCd: ['Recarga dos poderes (s)', 0.5, 30, 0.5], leapCd: ['Recarga do Salto Meteoro (s)', 1, 60, 0.5], jumpMin: ['Pulo de peito aberto: alvo além de (m)', 10, 100, 1], jumpCd: ['Recarga do pulo (s)', 1, 60, 0.5], dashGrabCd: ['Recarga do dash que agarra (s)', 1, 60, 0.5], dashGrabMin: ['Dash que agarra: a partir de (m)', 2, 30, 0.5], dashGrabMax: ['Dash que agarra: até (m)', 5, 40, 0.5], powerUpAt: ['Desperta (Power Up) com (fração da vida)', 0, 1, 0.01],
+        powerCd: ['Recarga dos poderes (s)', 0.5, 30, 0.5], leapCd: ['Recarga do Salto Meteoro (s)', 1, 60, 0.5], jumpMin: ['Pulo de peito aberto: alvo além de (m)', 10, 100, 1], jumpCd: ['Recarga do pulo (s)', 1, 60, 0.5], dashGrabCd: ['Recarga do dash que agarra (s)', 1, 60, 0.5], dashGrabMin: ['Dash que agarra: a partir de (m)', 2, 30, 0.5], dashGrabMax: ['Dash que agarra: até (m)', 5, 40, 0.5], upperCd: ['Recarga do soco ascendente (s)', 1, 60, 0.5], upperPower: ['Soco ascendente: força p/ cima (m/s)', 8, 60, 1],
+        airCd: ['Recarga do salto até o alvo no ar (s)', 0.5, 60, 0.5], airMin: ['Alvo no ar: altura mínima (m)', 0.5, 10, 0.1], airMax: ['Alvo no ar: altura máxima (m)', 5, 200, 1], airRange: ['Alvo no ar: distância máxima (m)', 5, 80, 1], airSpeed: ['Salto até o alvo no ar: velocidade (m/s)', 10, 90, 1],
+        powerUpAt: ['Desperta (Power Up) com (fração da vida)', 0, 1, 0.01],
         enrageAt: ['Fúria com (fração da vida)', 0, 1, 0.01], enrageSpeed: ['Fúria: velocidade (x)', 1, 3, 0.05], enrageDamage: ['Fúria: dano (x)', 1, 3, 0.05],
         aggroRange: ['Vê jogadores até (m)', 10, 300, 1], xp: ['Recompensa (XP)', 0, 1000000, 100], xpRange: ['Ganha XP quem está até (m)', 10, 1000, 5],
         corpseTime: ['Corpo fica (s)', 1, 120, 1], cameraPull: ['Câmera se afasta (m)', 0, 20, 0.5],
       };
       for (const [k, v] of Object.entries(KS)) if (k in K) expandable(fk.add(K, k, v[1], v[2], v[3]).name(v[0]));
       const fu = fk.addFolder('Ataques que usa');
-      for (const [k, n] of [['fireball', 'Bola de Fogo'], ['firepalm', 'Palma de Fogo'], ['fireaura', 'Aura de Fogo'], ['leap', 'Salto Meteoro'], ['jump', 'Pulo de peito aberto'], ['dashGrab', 'Dash que agarra'], ['powerUp', 'Power Up'], ['sword', 'Espada na fúria']]) fu.add(K, k).name(n);
+      for (const [k, n] of [['fireball', 'Bola de Fogo'], ['firepalm', 'Palma de Fogo'], ['fireaura', 'Aura de Fogo'], ['leap', 'Salto Meteoro'], ['jump', 'Pulo de peito aberto'], ['dashGrab', 'Dash que agarra'], ['upper', 'Soco ascendente'], ['airGrab', 'Agarrão no ar'], ['airKick', 'Chute voador'], ['powerUp', 'Power Up'], ['sword', 'Espada na fúria']]) fu.add(K, k).name(n);
     }
   }
 

@@ -84,6 +84,7 @@ export class Player {
     this.velocity = new THREE.Vector3();
     this.facing = 0;          // ângulo Y (modelo olha para +Z)
     this.grounded = true;
+    this.airT = 0;            // tempo no ar (s)
     this.walkPhase = 0;
     this.jumpBuffer = 0;      // pulo apertado logo antes de tocar o chão
     this.coyote = 0;          // pulo logo após sair do chão
@@ -163,6 +164,7 @@ export class Player {
     if (this.heldBy) {
       followHolder(this, dt);
       if (this.selfCollider) { this.selfCollider.x = 1e6; }
+      this.model.torso.position.y = 0.82;
       this.applyAction(dt);
       return;
     }
@@ -303,6 +305,7 @@ export class Player {
     } else {
       this.grounded = false;
     }
+    this.airT = this.grounded ? 0 : this.airT + dt;
 
     this.object.position.copy(this.position);
     this.object.rotation.y = this.facing;
@@ -388,6 +391,7 @@ export class Player {
       m.torso.position.y = 0.82 + bob + breathe;
     } else {
       // Pose no ar
+      m.torso.position.y = 0.82; // as poses somam 'lift' a cada quadro: sem isto o tronco se separa das pernas
       const k = 1 - Math.exp(-10 * dt);
       m.legL.rotation.x += (0.5 - m.legL.rotation.x) * k;
       m.legR.rotation.x += (-0.25 - m.legR.rotation.x) * k;

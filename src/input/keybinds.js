@@ -41,8 +41,8 @@ export function createKeybinds() {
   let canvas = null;
   let enabled = true;
 
-  function define(id, { keys, label, group = 'Outros', hint = '' }) {
-    actions.set(id, { id, keys: [...keys], label, group, hint, order: order++ });
+  function define(id, { keys, label, group = 'Outros', hint = '', hidden = false }) { // hidden: não aparece no guia
+    actions.set(id, { id, keys: [...keys], label, group, hint, hidden, order: order++ });
   }
   function doc(group, label, keys, hint = '') { docs.push({ group, label, keys: [...keys], hint, order: order++ }); }
   function on(id, fn) { (press.get(id) || press.set(id, []).get(id)).push(fn); }
@@ -104,7 +104,7 @@ export function createKeybinds() {
 
   // lista agrupada para o guia (na ordem em que foram declaradas)
   function list() {
-    const all = [...docs, ...actions.values()].sort((a, b) => a.order - b.order);
+    const all = [...docs, ...actions.values()].filter((a) => !a.hidden).sort((a, b) => a.order - b.order);
     const groups = new Map();
     for (const a of all) (groups.get(a.group) || groups.set(a.group, []).get(a.group)).push(a);
     return groups;

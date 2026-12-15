@@ -59,7 +59,7 @@ export function createCombatHUD(camera) {
       pops.push({ el, pos: pos.clone(), t: 0 });
     },
     lockPulse() { mark.classList.remove('pulse'); void mark.offsetWidth; mark.classList.add('pulse'); },
-    update(dt, { lockPos, lockHeight, streak, weaponName, weaponIcon, escapeCd = 0, escapeOn = true, grabbing = null, mash = null, throwCharge = null }) {
+    update(dt, { lockPos, lockHeight, streak, weaponName, weaponIcon, escapeCd = 0, escapeOn = true, grabbing = null, mash = null, throwCharge = null, launch = null }) {
       // marcador do alvo
       const s = { x: 0, y: 0 };
       if (lockPos && toScreen(v.copy(lockPos).setY(lockPos.y + (lockHeight || 1.7) * 0.62), s)) {
@@ -84,7 +84,8 @@ export function createCombatHUD(camera) {
       const esc = !escapeOn ? '' : escapeCd > 0 ? `<span class="esc cd">⟲ Escape ${escapeCd.toFixed(1)}s</span>` : '<span class="esc">⟲ Escape pronto</span>';
       chip.innerHTML = `${weaponIcon || ''} <b>${weaponName}</b>${esc}`;
       // segurando alguém: o que cada tecla faz
-      const hint = throwCharge != null ? `Arremesso: ${Math.round(throwCharge * 100)}% · solte o botão direito`
+      const hint = launch != null ? `Soco ascendente: ${Math.round(launch * 100)}% · solte para golpear`
+        : throwCharge != null ? `Arremesso: ${Math.round(throwCharge * 100)}% · solte o botão direito`
         : mash ? `<b>C</b> várias vezes para escapar! ${'▮'.repeat(Math.min(mash[0], mash[1]))}${'▯'.repeat(Math.max(0, mash[1] - mash[0]))}`
         : grabbing === 'hold' ? '<b>G</b> levantar pelo pescoço · <b>Clique</b> jogar no chão · <b>Botão direito</b> arremessar · <b>C</b> soltar'
         : grabbing === 'lift' ? '<b>Clique</b> socar · <b>G</b> esmagar no chão · <b>Botão direito</b> arremessar · <b>C</b> soltar' : '';

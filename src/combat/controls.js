@@ -4,6 +4,7 @@ import * as THREE from 'three';
 // Controles de combate do jogador: teclas → comandos do lutador, e alvo travado pela câmera.
 //   createCombatControls({ core, fighter, keybinds, tpc, camera, health, getMoveInput, isBusy, ready, send })
 // send(cmd): opcional. No multiplayer cada comando também vai para o servidor
+//   cmd = { t: 'up', f } começa a carregar o soco ascendente · { t: 'upGo' } solta
 //   cmd = { t: 'light' | 'heavy' | 'weapon' | 'parry' | 'grab' } | { t: 'dodge', x, z } | { t: 'lock', id }
 // ---------------------------------------------------------------------------
 const camFwd = new THREE.Vector3();
@@ -64,10 +65,13 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
   keybinds.define('combat.weapon', { keys: ['KeyX'], label: 'Sacar / guardar espada', group: 'Combate' });
   keybinds.define('combat.parry', { keys: ['KeyV'], label: 'Aparar / defender', group: 'Combate', hint: 'apertar na hora do golpe: contra-ataca; segurar: defende' });
   keybinds.define('combat.grab', { keys: ['KeyG'], label: 'Agarrar / levantar pelo pescoço', group: 'Combate', hint: 'Shift + G = avanço rápido que agarra. Segurando: clique joga no chão (pelo pescoço: soca), botão direito arremessa, C solta' });
+  keybinds.doc?.('Combate', 'Soco ascendente (segurar os dois e soltar o pesado)', ['Space', 'Mouse2'], 'lança o oponente; mais tempo segurando e mais Força = mais alto. Continue segurando Espaço para subir junto e fazer combo aéreo');
+  keybinds.define('combat.launch', { keys: ['TouchLaunch'], label: 'Soco ascendente', group: 'Combate', hidden: true }); // botão do celular
   keybinds.doc?.('Combate', 'Apanhando ou agarrado: escapar (gasta a recarga)', ['KeyC', 'AltLeft']);
 
   const mouseOk = (e) => !settings.requirePointerLock || !e || !(e instanceof MouseEvent) || document.pointerLockElement === keybinds.canvas;
   const ready = () => settings.enabled && !isBusy();
+  let heavyHeld = false; // ataque pesado segurado (soco ascendente)
   const act = (cmd, run) => { if (run()) send?.(cmd); };
 
   keybinds.on('combat.light', (e) => { if (ready() && mouseOk(e)) act({ t: 'light' }, () => player.command('light') || true); });
@@ -79,9 +83,23 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
       act({ t: 'heavyDown' }, () => player.startThrowCharge());
       return;
     }
+    heavyHeld = true;
+    // Espaço já segurado: carrega o soco ascendente
+    if (player.character.lastInput?.jumpHeld && startLaunch()) return;
     act({ t: 'heavy' }, () => player.command('heavy') || true);
   });
+  // soco ascendente: Espaço + pesado segurados (em qualquer ordem); soltar o pesado dá o soco
+  function startLaunch(follow = false) {
+    if (!player.startLaunch(follow)) return false;
+    send?.({ t: 'up', ...(follow ? { f: 1 } : {}) });
+    return true;
+  }
+  const releaseLaunch = () => { if (player.state === 'launch') act({ t: 'upGo' }, () => player.releaseLaunch()); };
+  keybinds.on('combat.launch', () => { if (ready()) startLaunch(true); });
+  keybinds.onUp('combat.launch', releaseLaunch);
   keybinds.onUp('combat.heavy', (e) => {
+    heavyHeld = false;
+    releaseLaunch();
     if (!player.throwCharge) return;
     const force = player.throwForceNow();
     act({ t: 'heavyUp', force }, () => player.releaseThrowCharge());
@@ -106,6 +124,9 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
     lockSettings, setLock, toggleLock, nextTarget,
     // alvo travado: perde se morrer, sumir ou ficar longe
     update() {
+      // pesado apertado um pouco antes do Espaço: o começo do golpe vira a carga
+      if (heavyHeld && !keybinds.isDown('combat.heavy')) { heavyHeld = false; releaseLaunch(); } // perdeu o foco da janela
+      if (heavyHeld && player.state === 'attack' && player.character.grounded && player.character.lastInput?.jumpHeld && ready()) startLaunch();
       const t = player.target;
       if (t && (!t.alive || !t.active() || t.pos.distanceTo(player.character.position) > lockSettings.range * 1.3)) {
         setLock(null);

@@ -130,7 +130,8 @@ export class RoomSim {
     this.core.on('hit', ({ attacker, target, hit, res, nx, nz, moveId, weaponId }) => {
       const w = weaponId || attacker.weapons.id, mv = moveId || attacker.moveId;
       this.emit({ k: 'hit', a: attacker.netId, t: target.netId, w, mv,
-        hi: Math.max(0, WEAPONS[w]?.moves[mv]?.hits.indexOf(hit) ?? 0), r: res, nx: +nx.toFixed(3), nz: +nz.toFixed(3) });
+        hi: Math.max(0, WEAPONS[w]?.moves[mv]?.hits.indexOf(hit) ?? 0), r: res, nx: +nx.toFixed(3), nz: +nz.toFixed(3),
+        ...(hit.launch ? { u: +hit.up.toFixed(2), st: +hit.stun.toFixed(2) } : {}) }); // soco ascendente: altura vem da carga
     });
     this.core.on('slam', (f) => this.emit({ k: 'slam', a: f.netId, w: f.weapons.id, mv: f.moveId }));
     // agarrar (combat/fighter.js): efeitos para todos; quem foi agarrado segue a posição do servidor
@@ -230,6 +231,8 @@ export class RoomSim {
       case 'heavy': f.command('heavy'); break;
       case 'heavyDown': f.startThrowCharge(); break;
       case 'heavyUp': f.releaseThrowCharge(); break;
+      case 'up': f.startLaunch(!!c.f); break;
+      case 'upGo': f.releaseLaunch(); break;
       case 'dodge': f.dodge(+c.x || 0, +c.z || 0); break;
       case 'weapon': f.toggleWeapon(); break;
       case 'parry': f.parry(true); break;

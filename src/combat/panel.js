@@ -37,6 +37,18 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   fg.add(s, 'requirePointerLock').name('Só ataca com mouse travado');
   fg.add({ f: () => keyguide.toggle(true) }, 'f').name('⌨ Abrir guia de teclas');
 
+  const fl = gui.addFolder('Soco ascendente (Espaço + pesado)');
+  fl.add(s, 'launcher').name('Ligado');
+  fl.add(s, 'launchChargeTime', 0.1, 4, 0.05).name('Carga completa em (s)');
+  fl.add(s, 'launchHoldMax', 0.3, 8, 0.1).name('Segura no máximo (s)');
+  grow(fl.add(s, 'launchUpMin', 4, 40, 0.5).name('Sem carga: força p/ cima (m/s)'));
+  grow(fl.add(s, 'launchUpMax', 4, 60, 0.5).name('Carga total: força p/ cima (m/s)'));
+  grow(fl.add(s, 'launchUpCap', 10, 90, 1).name('Teto com muita Força (m/s)'));
+  grow(fl.add(s, 'launchDmgMax', 1, 8, 0.1).name('Carga total: dano (x)'));
+  fl.add(s, 'launchStun', 0, 1.2, 0.01).name('Sem reagir (fração do tempo no ar)');
+  fl.add(s, 'launchFollow').name('Segurar Espaço: sobe junto');
+  fl.add(s, 'launchJumpWindow', 0, 0.6, 0.01).name('Cancela o pulo até (s) depois');
+
   const fi = gui.addFolder('Impacto e choque');
   grow(fi.add(s, 'hitstop', 0, 0.4, 0.005).name('Parada no acerto leve (s)'));
   grow(fi.add(s, 'hitstopHeavy', 0, 0.6, 0.005).name('Parada no acerto pesado (s)'));

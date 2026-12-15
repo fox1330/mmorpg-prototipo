@@ -31,6 +31,17 @@ export function combatSettings() {
     airDive: true,       // no ar + alvo travado + pesado: cai com impacto no alvo
     airDiveSpeed: 120,    // velocidade da queda no alvo (m/s)
     airDiveImpact: 42,   // força do impacto (velocidade usada na onda da queda rápida)
+    // soco ascendente (segurar Espaço + pesado, soltar o pesado): lança o oponente para cima
+    launcher: true,
+    launchChargeTime: 1, // segundos segurando até a carga completa
+    launchHoldMax: 2.5,  // segurando mais que isso, o soco sai sozinho (s)
+    launchUpMin: 10,     // velocidade para cima sem carga (m/s; altura = v² / 56)
+    launchUpMax: 18,     // velocidade para cima com carga completa (m/s)
+    launchUpCap: 40,     // teto com bastante Força (m/s)
+    launchDmgMax: 2.6,   // dano com carga completa (x)
+    launchStun: 0.85,    // quem foi lançado fica sem reagir por esta fração do tempo no ar
+    launchFollow: true,  // Espaço ainda segurado quando o soco acerta: sobe junto (combo aéreo)
+    launchJumpWindow: 0.3, // pesado até este tempo depois de pular (s) cancela o pulo e começa a carga
     // parada de impacto (o jogo congela um instante no acerto; só no modo solo)
     hitstop: 0.06,
     hitstopHeavy: 0.11,

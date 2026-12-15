@@ -70,6 +70,15 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
       fx.smoke.emit({ pos: p.clone().add(V(rnd(-0.2, 0.2), rnd(-0.3, 0.2), rnd(-0.2, 0.2))), vel: V(nx * rnd(1, 3) + rnd(-1, 1), rnd(0, 1), nz * rnd(1, 3) + rnd(-1, 1)),
         life: rnd(0.4, 0.8), size: [0.3, 0.9], ramp: RAMPS.steam, alpha: 0.25, drag: 3, buoyancy: 0.2, turbulence: 1 });
     }
+    if (h.launch && (res === 'hit' || res === 'chit')) {
+      // lançado: anel no chão e coluna de faíscas subindo com ele
+      hud.pop(p.clone().setY(p.y + 0.5), 'Lançou!', '#ffd27a');
+      const big = Math.min(2.2, (h.up || 10) / 16);
+      fx.ring(V(e.pos.x, terrainHeight(e.pos.x, e.pos.z) + 0.05, e.pos.z), 2 + big * 1.6, 0.35, new THREE.Color(1.8, 1.6, 1.3));
+      for (let i = 0; i < 26 * big; i++) fx.sparks.emit({ pos: p.clone().add(V(rnd(-0.3, 0.3), rnd(-0.8, 0.2), rnd(-0.3, 0.3))), vel: V(rnd(-1.5, 1.5), rnd(6, 12 + big * 8), rnd(-1.5, 1.5)),
+        life: rnd(0.25, 0.6), size: [0.08, 0.02], ramp: RAMPS.spark, drag: 1.2, buoyancy: -6 });
+      wind?.addBlast?.({ x: e.pos.x, z: e.pos.z, radius: 2 + big * 2, strength: 3, speed: 30, width: 2.5 });
+    }
     if (res === 'armor') hud.pop(p, 'Aguentou', '#ffb27a');
     hitstop(heavy ? settings.hitstopHeavy : settings.hitstop);
     if (mine(att, fighter)) shake.impulse((heavy ? 0.55 : 0.22) * settings.shake);
@@ -149,7 +158,18 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
   core.on('crash', crash);
   core.on('removed', (f) => { trails.get(f)?.clear(); });
 
-  // rastro da lâmina de quem está cortando (lê o estado do lutador, então vale para remotos)
+  // soco ascendente carregando: faíscas no punho, cada vez mais (lutadores simulados aqui)
+  const fist = V();
+  function updateLaunch(dt) {
+    for (const f of core.fighters) {
+      if (f.state !== 'launch') continue;
+      if (Math.random() > dt * (12 + 45 * f.launchFrac())) continue;
+      f.character.handPos('R', fist);
+      fx.sparks.emit({ pos: fist.clone().add(V(rnd(-0.15, 0.15), rnd(-0.1, 0.1), rnd(-0.15, 0.15))), vel: V(rnd(-1, 1), rnd(1, 4), rnd(-1, 1)), life: rnd(0.15, 0.35), size: [0.06, 0.015], ramp: RAMPS.spark, drag: 2, buoyancy: 1 });
+    }
+  }
+
+  // rastro da lâmina de quem está cortando (lê o estado do lutador)
   function updateTrails(dt) {
     for (const f of core.fighters) {
       const m = f.move;
@@ -173,11 +193,13 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
     },
     update(dt) {
       updateTrails(dt);
+      updateLaunch(dt);
       crashFx.update(dt);
       const p = getPlayer();
       hud.update(dt, {
         lockPos: p?.target?.pos, lockHeight: p?.target?.height,
         streak: p?.hitStreak || 0, weaponName: p?.weapon.name || '', weaponIcon: p?.weapon.icon,
+        launch: p?.launch ? p.launchFrac() : null,
         escapeCd: p ? p.escapeCd : 0, escapeOn: settings.hurtDodge, mash: p?.grabbedBy && settings.hurtDodge ? [Math.floor(p.mash), p.mashNeed()] : null, throwCharge: p?.throwCharge ? p.throwChargeFrac() : null, grabbing: p?.state === 'grab' && p.grab && p.grab.phase !== 'reach' ? p.grab.phase : null,
       });
     },

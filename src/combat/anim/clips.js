@@ -52,6 +52,32 @@ export const CLIPS = {
     k(0.7, g({ armR: [-2.85, 0, 0.1], torso: [-0.15, -0.4, 0], lift: 0.05 })),
     k(1, g()),
   ] },
+  // carregando o soco ascendente: agachado, punho direito embaixo
+  launchCharge: { keys: [
+    k(0, g({ armR: [0.35, 0, 0.35], armL: [-1.7, 0, 0.5], torso: [0.55, 0.45, 0], legL: [-0.8, 0, 0], legR: [0.55, 0, 0], lift: -0.28 })),
+    k(1, g({ armR: [0.35, 0, 0.35], armL: [-1.7, 0, 0.5], torso: [0.55, 0.45, 0], legL: [-0.8, 0, 0], legR: [0.55, 0, 0], lift: -0.28 })),
+  ] },
+  // soco ascendente: explode do agachado com o punho para o céu
+  launcher: { keys: [
+    k(0, g({ armR: [0.35, 0, 0.35], armL: [-1.7, 0, 0.5], torso: [0.55, 0.45, 0], legL: [-0.8, 0, 0], legR: [0.55, 0, 0], lift: -0.28 })),
+    k(0.28, g({ armR: [-3.0, 0, 0.05], armL: [-0.4, 0, -0.2], torso: [-0.3, -0.6, 0], legL: [-0.9, 0, 0], legR: [0.25, 0, 0], lift: 0.12 })),
+    k(0.65, g({ armR: [-2.95, 0, 0.05], armL: [-0.4, 0, -0.2], torso: [-0.25, -0.55, 0], legL: [-0.7, 0, 0], legR: [0.2, 0, 0], lift: 0.1 })),
+    k(1, g()),
+  ] },
+  // lançado para o alto: corpo arqueado, braços e pernas soltos
+  launched: { keys: [
+    k(0, { torso: [-0.3, 0, 0], fall: 0.2 }),
+    k(0.1, { torso: [-0.75, 0, 0.1], armL: [-0.9, 0, -1.2], armR: [-0.7, 0, 1.2], legL: [0.5, 0, -0.15], legR: [0.2, 0, 0.15], fall: 0.6 }),
+    k(0.75, { torso: [-0.5, 0, -0.1], armL: [-1.6, 0, -0.9], armR: [-1.4, 0, 1.0], legL: [0.1, 0, -0.1], legR: [0.5, 0, 0.1], fall: 0.9 }),
+    k(1, { torso: [0, 0, 0] }),
+  ] },
+  // chute voador: perna direita esticada, a outra dobrada, corpo para trás
+  flyKick: { keys: [
+    k(0, { legR: [-0.8, 0, 0], legL: [-0.9, 0, 0], torso: [0.2, 0.4, 0], armL: [-1.2, 0, -0.5], armR: [-0.6, 0, 0.6] }),
+    k(0.25, { legR: [-1.75, 0, 0.05], legL: [0.75, 0, 0], torso: [-0.6, -0.35, 0], armL: [-1.5, 0, -0.7], armR: [0.5, 0, 0.8] }),
+    k(0.75, { legR: [-1.7, 0, 0.05], legL: [0.7, 0, 0], torso: [-0.55, -0.35, 0], armL: [-1.5, 0, -0.7], armR: [0.5, 0, 0.8] }),
+    k(1, { legR: [-0.4, 0, 0], legL: [0.2, 0, 0], torso: [0, 0, 0], armL: [-0.6, 0, -0.3], armR: [-0.6, 0, 0.3] }),
+  ] },
   heavyPunch: { keys: [
     k(0, g()),
     k(0.42, g({ armR: [0.7, 0, 0.45], armL: [-1.7, 0, 0.3], torso: [-0.05, 0.75, 0], legR: [0.45, 0, 0], legL: [-0.3, 0, 0], lift: -0.08 })),
