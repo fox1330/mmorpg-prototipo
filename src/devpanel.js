@@ -334,7 +334,7 @@ GUI.prototype.add = function (...a) {
 };
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -584,6 +584,23 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
   fd.add(ds, 'debris').name('Destroços ativos').listen().disable();
   fd.add(destruction, 'rebuild').name('Reconstruir vilarejo');
   fd.add(destruction, 'clearDebris').name('Limpar destroços');
+
+  // ----- Cutscenes (src/cutscene/; para criar e editar: F4 → Cutscenes) -----
+  if (cutscenes) {
+    const fc = tools.addFolder('Cutscenes');
+    const pick = { cena: '', tocar: () => { if (pick.cena) cutscenes.play(pick.cena); }, parar: () => cutscenes.stop(), zerar: () => cutscenes.resetSeen() };
+    let sel = fc.add(pick, 'cena', { '(nenhuma)': '' }).name('Cena');
+    // a lista acompanha o que foi criado no editor
+    fc.domElement.addEventListener('pointerenter', () => {
+      const opts = Object.fromEntries([['(nenhuma)', ''], ...cutscenes.data.scenes.map((s) => [s.name, s.id])]);
+      if (JSON.stringify(opts) !== JSON.stringify(sel._cutOpts)) { sel = sel.options(opts); sel._cutOpts = opts; }
+    });
+    fc.add(pick, 'tocar').name('▶ Tocar');
+    fc.add(pick, 'parar').name('⏹ Parar');
+    fc.add(cutscenes.settings, 'enabled').name('Tocam sozinhas (gatilhos)');
+    fc.add(cutscenes.settings, 'volume', 0, 1, 0.01).name('Volume dos sons').onChange((v) => cutscenes.audio.setVolume(v));
+    fc.add(pick, 'zerar').name('Esquecer as já vistas');
+  }
 
   const fm = tools.addFolder('Modelos 3D');
   fm.add(importer, 'pick').name('Importar (FBX/GLB/GLTF/OBJ)...');

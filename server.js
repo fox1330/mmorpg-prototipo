@@ -28,6 +28,10 @@ const TYPES = {
   '.gltf': 'model/gltf+json',
   '.fbx': 'application/octet-stream',
   '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
 };
 // só estas pastas vão para o navegador (server/, node_modules e a senha ficam de fora)
 const PUBLIC = ['src', 'assets'];

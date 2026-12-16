@@ -57,6 +57,7 @@ import { openLobby } from './ui/lobby.js';
 import { createMultiplayer } from './net/mp-game.js';
 import { ECONOMY, addMoney } from './economy/index.js';
 import { createQuestGame } from './quests/game.js';
+import { createCutscenes } from './cutscene/index.js';
 import { createPlayerLooks } from './playerdef/index.js';
 import { PLAYER_TUNE } from './playerdef/tune.js';
 import { createMapObjects } from './map/index.js';
@@ -272,7 +273,7 @@ const powers = createPowerSystem({
   scene: fxScene, worldScene: scene, camera, player,
   world: {
     npcs, animals, destruction, werewolf, grass, shake, colliders, health, playerLife: me,
-    isBusy: () => !!npcs.talking || progressUI.open,
+    isBusy: () => !!npcs.talking || progressUI.open || !!cutscenes?.active,
     onNoEssence: (reason) => hud.noEssence(reason),
     setStorm: (k) => dayNight.setStorm(k), // céu de tempestade (Tornado)
     focus: (out) => tpc.lockCenter(out), // alvo travado: os poderes vão nele
@@ -302,7 +303,7 @@ const combat = createCombat({
       right: cl((isDown('KeyD', 'ArrowRight') ? 1 : 0) - (isDown('KeyA', 'ArrowLeft') ? 1 : 0) + (v?.right || 0)),
     };
   },
-  isBusy: () => !!npcs.talking || keyguide.open || progressUI.open,
+  isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || !!cutscenes?.active,
   authority: !MP, // multiplayer: o servidor decide acertos e dano
 });
 // arremessado bateu numa casa: ela sofre dano (e pode quebrar)
@@ -328,6 +329,8 @@ if (!MP) combat.setPlayer(playerFighter); // no multiplayer o módulo de rede li
 // boneco de treino perto do início
 // solo: boneco local. Multiplayer: o boneco vive no servidor (aqui só as configurações e botões)
 let mp = null;
+let editor = null;
+let cutscenes = null; // src/cutscene/ (criado mais abaixo)
 const dummy = MP
   ? { settings: dummySettings(), get life() { return mp?.dummyProxy.life || null; }, bringTo() { mp?.dummyProxy.bringTo(); }, update() {} }
   : createDummy({ scene, colliders, health, combat, position: { x: playerSpawn.x + 3, z: playerSpawn.z + 7 }, enemy: () => playerFighter });
@@ -547,7 +550,12 @@ const drawDist = createDrawDistance({ camera, groups: [village.group, rocks.grou
 const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, clouds, grass, leaves, lakes, fx: powers.fx, dust, setLampLights: setVillageLampLights, drawDist, ground });
 // celular: começa e fica no Equilibrado (o F3 / botão de gráficos ainda deixa escolher outro)
 if (MOBILE) gfx.applyPreset('Equilibrado');
-const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
+// ---------- Cutscenes (src/cutscene/): cenas com linha do tempo feitas no editor F4; dados em assets/cutscenes/cutscenes.json ----------
+cutscenes = createCutscenes({ MP, assetBase, scene, camera, tpc, keyboard, keybinds, player, me, health, npcs, creatures, bosses, kheigars, khView, werewolf, animals, dummy,
+  powers, powerUp, forms, playerLooks, dayNight, wind, clouds, gfx, shake, destruction, progress, quests,
+  isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || !!editor?.isOpen });
+if (!MP) fetch('assets/cutscenes/cutscenes.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && cutscenes.setData(d));
+const panel = createDevPanel({ cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
   combatCtx: { combat, tpc, dummy, keyguide, player, playerLooks } });
 
 // ---------- Multiplayer ----------
@@ -583,14 +591,14 @@ if (MP) {
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures, kheigar: { view: khView, settings: khSettings } }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
 }
 
 // ---------- Modo editor (F4, só administrador): criaturas do catálogo e pontos no mapa ----------
-const editor = createEditor({ MP, session, assetBase, npcs, quests, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
+editor = createEditor({ cutscenes, cutsceneEnv: { forms, bosses }, MP, session, assetBase, npcs, quests, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
 
 // ---------- Desempenho (F3): medidas e qualidade gráfica deste computador ----------
 const perf = createPerfPanel({ renderer, gfx, keybinds, presets: PRESETS.filter((p) => p !== 'Personalizado'), getNet: () => mp?.netStats || null, mobile: MOBILE ? 'Equilibrado' : null });
@@ -606,21 +614,31 @@ function frame() {
   perf.frame();
   perf.cpuBegin();
   const dtReal = Math.min(clock.getDelta(), 1 / 20); // evita saltos após travadas/aba em segundo plano
-  let dt = dtReal * combat.step(dtReal);             // parada de impacto dos golpes
+  // cutscene tocando (ou editor de cutscenes aberto): ela manda no tempo, no teclado e na câmera
+  const cut = cutscenes.begin(dtReal), inCut = cutscenes.active;
+  // multiplayer: o servidor manda no tempo do jogo; a câmera lenta vale só para a cena e os efeitos
+  let dt = inCut && !MP ? cut.dt : dtReal * combat.step(dtReal); // parada de impacto dos golpes
+  const cdt = inCut ? cut.dt : dt;
   // multiplayer: o input vira mensagem para o servidor (e o corpo é previsto com os mesmos valores)
   let input = keyboard.read(), yaw = tpc.yaw;
+  if (inCut) input = { ...cutscenes.neutral };
+  const frozen = cutscenes.freeze; // o mundo para durante a cena (opção dela; só no solo)
   input.aim = Math.asin(Math.max(-1, Math.min(1, camera.getWorldDirection(_aimV).y))); // elevação da mira (arremesso)
   if (mp) ({ dt, input, yaw } = mp.beginFrame(dt, input, yaw));
   time += dt;
 
-  player.update(dt, input, yaw);
-  dummy.update(dt);
-  combat.update(dt);
-  bosses.update(dt);
-  if (kheigars) kheigars.update(dt); else khView.update(dt);
-  creatures.update(dt);
+  if (!frozen) {
+    player.update(dt, input, yaw);
+    dummy.update(dt);
+    combat.update(dt);
+    bosses.update(dt);
+    if (kheigars) kheigars.update(dt); else khView.update(dt);
+    creatures.update(dt);
+  }
+  cutscenes.update(cdt); // atores, efeitos e clima da cena
+  const focus = cutscenes.focus || player.position; // centro do que é desenhado em volta (sombra, folhas, poeira)
   wind.update(dt);
-  if (!MP) werewolf.update(dt, player.position, me.alive); // multiplayer: mp.endFrame desenha o do servidor
+  if (!MP && !frozen) werewolf.update(dt, player.position, me.alive); // multiplayer: mp.endFrame desenha o do servidor
   {
     const t = windstorm.settings.target;
     const at = t === 'jogador' ? player.position : t === 'lobisomem' && wolfLife.alive ? werewolf.state.position : null;
@@ -638,11 +656,12 @@ function frame() {
   tpc.fovBoost = player.dashT > 0 && !player.grounded ? 1 : 0; // dash no ar: campo de visão maior
   tpc.update(dt, player.object.position);
   // Tremor: vento global + vento local do lobisomem sentido pelo jogador
-  shake.update(dt, wind.current + wind.gustAt(player.position)); // depois da câmera
+  cutscenes.camera(cdt); // a câmera da cena entra no lugar da do jogo
+  shake.update(cdt, inCut ? 0 : wind.current + wind.gustAt(player.position)); // depois da câmera
 
   const push = 1 - THREE.MathUtils.clamp(player.heightAboveGround / 0.8, 0, 1);
   grass.update(time, player.position, push);
-  leaves.update(dt, player.position);
+  leaves.update(dt, focus);
 
   // Dia e noite: sol/lua, céu, luzes, neblina
   dayNight.update(dt);
@@ -655,16 +674,17 @@ function frame() {
   const camAlt = Math.max(0, camera.position.y - terrainHeight(camera.position.x, camera.position.z));
   scene.fog.near = 90 + camAlt * 1.5;
   scene.fog.far = 520 + camAlt * 4;
+  if (inCut) cutscenes.rt.applyFog(scene.fog);
   mountains.update(ds, sky.uniforms, scene.fog);
   lakes.update(dt, ds, sky.uniforms);
   dust.setSun(ds.lightDir);
-  dust.update(dt, { center: player.position, camera, renderer });
-  powers.update(dt, renderer);
+  dust.update(dt, { center: focus, camera, renderer });
+  powers.update(cdt, renderer);
   if (!me.alive) powerUp.clear(player); // morreu: perde a carga e o buff
-  powerUp.update(dt);
+  powerUp.update(cdt);
   if (!MP && !me.alive && player.form) forms.set(player, null); // morreu: volta ao normal
-  forms.update(dt);
-  playerLooks.update(dt); // modelo importado dos jogadores (depois do corpo e da forma)
+  forms.update(cdt);
+  playerLooks.update(cdt); // modelo importado dos jogadores (depois do corpo e da forma)
   drawDist.update(dt);
   houseProxies.update();
   puHud.update();
@@ -673,18 +693,19 @@ function frame() {
   quests.update(dt);
   touch?.update();
   health.applyMax();
-  health.update(dt);
+  if (!frozen) health.update(dt);
   hud.update(dt);
   bossHud.update(dt);
+  cutscenes.late(dt); // faixas, textos e tela escura
   const npcCtx = { playerPos: player.position, werewolfPos: wolfLife.alive ? werewolf.state.position : null, dayState: ds, windStrength: wind.current, destroyed: destruction.settings.destroyed, camera };
-  if (!MP) {
+  if (frozen) { /* aldeões e animais parados */ } else if (!MP) {
     animals.update(dt, { werewolfPos: werewolf.state.position, windStrength: wind.current, time });
     npcs.update(dt, npcCtx);
   } else npcs.interact(dt, npcCtx); // conversa e nomes (a simulação é do servidor)
 
   // Luz direcional (sol ou lua) acompanha o jogador para a sombra ficar nítida por perto
   // (alvo no chão embaixo do jogador: voando alto, a sombra continua no chão)
-  sun.target.position.set(player.position.x, terrainHeight(player.position.x, player.position.z), player.position.z);
+  sun.target.position.set(focus.x, terrainHeight(focus.x, focus.z), focus.z);
   sun.position.copy(sun.target.position).addScaledVector(ds.lightDir, 80);
 
   clouds.update(dt, camera, renderer, ds);
@@ -712,4 +733,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

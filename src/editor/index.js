@@ -6,6 +6,7 @@ import { createMapBuilder } from './map-builder.js';
 import { createPowerTab } from './power-tab.js';
 import { createNpcTab } from './npc-tab.js';
 import { createQuestTab } from './quest-tab.js';
+import { createCutsceneTab } from './cutscene-tab.js';
 
 // ---------------------------------------------------------------------------
 // Modo editor (F4): só para o administrador do jogo.
@@ -15,6 +16,7 @@ import { createQuestTab } from './quest-tab.js';
 // Abas: Quests (criar e editar sem programar: objetivos, recompensas, textos), NPCs (aldeões: aparência, onde ficam/andam, falas e quais quests dão), Criaturas (catálogo: modelo, animações, ataques, hitboxes, atributos), Jogador (modelo,
 // animações, golpes e velocidades de todos os jogadores), Mapa (objetos do cenário e pontos fixos) e
 // Criador de poder (poderes e elementos novos: atributos, partículas e shader).
+// Cutscenes: cenas com linha do tempo e keyframes (editor em src/editor/cutscene/).
 // Salva em assets/creatures/ no servidor (vai junto quando publicar).
 //   const editor = createEditor({ MP, session, assetBase, creatures, player, tpc, camera, scene, renderer, keybinds, getMp })
 // ---------------------------------------------------------------------------
@@ -95,6 +97,9 @@ export function createEditor(ctx) {
     saveMap: (data) => call('map', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.map),
     savePowers: (data) => call('powers', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.powers),
     saveNpcs: (data) => call('npcs', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.npcs),
+    saveCutscenes: (data) => call('cutscenes', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.cutscenes),
+    audioFiles: () => call('audio').then((j) => j.files || []),
+    uploadAudio: (file) => call('audio?name=' + encodeURIComponent(file.name), { method: 'POST', body: file, type: 'application/octet-stream' }).then((j) => j.name),
     savePlayer: (def) => call('player', { method: 'POST', body: JSON.stringify(def) }).then((j) => j.player),
   };
 
@@ -129,6 +134,7 @@ export function createEditor(ctx) {
     ['powers', '✨ Criador de poder', createPowerTab(shell)],
     ['npcs', '🧑 NPCs', createNpcTab(shell)],
     ['quests', '📜 Quests', createQuestTab(shell)],
+    ['cutscenes', '🎬 Cutscenes', createCutsceneTab(shell)],
   ];
   shell.tabs = Object.fromEntries(pages.map(([id, , t]) => [id, t]));
   let cur = null;

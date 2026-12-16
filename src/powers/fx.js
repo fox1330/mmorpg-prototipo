@@ -209,6 +209,7 @@ export function createFX(scene, worldScene = scene) {
 
   // ---------- clarão na tela (relâmpagos) ----------
   const flashEl = document.createElement('div');
+  flashEl.className = 'cs-keep'; // continua aparecendo nas cutscenes
   flashEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:4;background:#e8f0ff;opacity:0;mix-blend-mode:screen';
   document.body.appendChild(flashEl);
   let sfT = 0, sfDur = 0, sfPeak = 0;

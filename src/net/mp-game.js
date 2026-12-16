@@ -43,7 +43,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -122,8 +122,9 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       if (joined.creatures?.npcs) world.npcs?.setDefs(joined.creatures.npcs);
       if (joined.creatures?.player) playerLooks?.set(joined.creatures.player);
       if (joined.creatures?.map) mapObjects?.set(joined.creatures.map);
+      if (joined.creatures?.cutscenes) cutscenes?.setData(joined.creatures.cutscenes); // tocam só na tela de quem dispara
       if (joined.creatures?.powers && powers) applyCustomPowers(powers, joined.creatures.powers);
-      net.on('creatures', (m) => { if (m.npcs) world.npcs?.setDefs(m.npcs); if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
+      net.on('creatures', (m) => { if (m.cutscenes) cutscenes?.setData(m.cutscenes); if (m.npcs) world.npcs?.setDefs(m.npcs); if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
       world.creatures.actions = {
         spawn: (id) => net.send({ t: 'admin', a: 'crSpawn:' + id }),
         clear: () => net.send({ t: 'admin', a: 'crClear' }),
@@ -605,6 +606,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     pollT += dt;
     if (pollT < 0.2 || !settingsReady) return;
     pollT = 0;
+    if (cutscenes?.touching) return; // a cena mexe no clima e nas cores só aqui; no fim ela devolve tudo
     const patches = sync.poll();
     if (patches.length && canEdit(role)) net.send({ t: 'set', patches });
   }

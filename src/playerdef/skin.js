@@ -121,7 +121,7 @@ export function createPlayerSkin(character, def, { base = '', assets = null, isD
     if (!a) return false;
     const L = loopOf(name);
     if (L !== undefined && mode !== 'scrub') mode = L ? 'loop' : 'once';
-    if (mode === 'scrub' && L === true) mode = 'loop';
+    if (mode === 'scrub' && L === true && tkey !== 'cut') mode = 'loop'; // 'cut': cutscene, o tempo é o da linha do tempo
     const key = name + '|' + mode + (tkey ? '#' + tkey : '');
     if (key !== curKey) {
       trimT = 0;
@@ -147,6 +147,7 @@ export function createPlayerSkin(character, def, { base = '', assets = null, isD
   function pickAnim() {
     const ch = character, act = ch.action, tune = ch.tune;
     if (skin.force) return [skin.force, 'loop', 1, ''];
+    if (skin.seek) return [skin.seek.name, 'scrub', skin.seek.u, 'cut']; // cutscene: { name, u: 0..1 }
     if (isDead()) return [A.death, 'once', 1, 'death'];
     if (land && ch.grounded && !ch.flying && !(act && act.clip)) return [land.name, 'once', land.sp, land.kind === 'jump' ? 'landJump' : 'landDive'];
     if (act && act.clip) {
@@ -231,7 +232,7 @@ export function createPlayerSkin(character, def, { base = '', assets = null, isD
     for (const x of mats) x.dispose();
   }
 
-  const skin = { update, dispose, applyLook, force: '', ready, restart() { curKey = ''; land = null; }, playLand: startLand, get landing() { return !!land; },
+  const skin = { update, dispose, applyLook, force: '', seek: null, lengthOf: (n) => clips.get(n)?.duration || 0, ready, restart() { curKey = ''; land = null; }, playLand: startLand, get landing() { return !!land; },
     grabPoint(out) { return m.skinGrab ? m.skinGrab(out) : null; }, setGrabBone(n) { grabOverride = n || ''; if (model) attachGrab(); }, get hasGrab() { return !!m.skinGrab; },
     get current() { return curKey; }, get clipTime() { return cur ? cur.time : 0; }, get clipDuration() { return cur ? cur.getClip().duration : 0; }, get model() { return model; }, get bones() { return bones; }, get clipNames() { return [...clips.keys()]; } };
   return skin;
