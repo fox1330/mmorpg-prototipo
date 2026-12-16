@@ -148,6 +148,9 @@ export function createHealth() {
   }
   function heal(e, amount) { if (e.alive) e.hp = Math.min(e.maxHp, e.hp + amount); }
 
+  // gastando essência continuamente (ctx.drain dos poderes): não regenera
+  function channeling(e, dt) { if (!(e.channelT > 0)) return false; e.channelT -= dt; return true; }
+
   function update(dt) {
     clock += dt;
     let alive = 0, dead = 0;
@@ -155,7 +158,7 @@ export function createHealth() {
       // espelho: só a essência local (poderes) continua aqui
       for (const e of entities) {
         if (e.alive) alive++; else { dead++; e.deadT += dt; }
-        if (e.alive && e.localEssence) e.essence = Math.min(e.maxEssence, e.essence + settings.essenceRegen * dt);
+        if (e.alive && e.localEssence) if (!channeling(e, dt)) e.essence = Math.min(e.maxEssence, e.essence + settings.essenceRegen * dt);
       }
       settings.alive = alive; settings.dead = dead;
       deathfx?.update(dt);
@@ -174,7 +177,7 @@ export function createHealth() {
         if (!e.alive) continue;
         if (e.kind === 'player') {
           if (clock - e.lastHit > settings.regenDelay) heal(e, settings.healthRegen * dt);
-          e.essence = Math.min(e.maxEssence, e.essence + settings.essenceRegen * dt);
+          if (!channeling(e, dt)) e.essence = Math.min(e.maxEssence, e.essence + settings.essenceRegen * dt);
         }
       } else {
         dead++;

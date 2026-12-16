@@ -1,3 +1,4 @@
+import { POWER_LABELS as LABELS, EXPLOSION_LABELS as EX } from './powers/labels.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 import { ECONOMY } from './economy/index.js';
 import { PRESETS } from './graphics.js';
@@ -363,6 +364,7 @@ export function createDevPanel({ cutscenes, wind, shake, leaves, grass, werewolf
   fgx.add(gs, 'bloomStrength', 0, 2, 0.01).name('Força do bloom').listen().onChange(custom);
   fgx.add(gs, 'bloomThreshold', 0, 2, 0.01).name('Limiar do bloom').listen().onChange(custom);
   fgx.add(gs, 'godRays').name('Raios de sol').listen().onChange(custom);
+  fgx.add(gs, 'lens').name('Distorção (poderes)').listen().onChange(custom);
   expandable(fgx.add(gs, 'godRayIntensity', 0, 3, 0.01).name('Intensidade dos raios').listen().onChange(custom));
   fgx.add(gs, 'grading').name('Color grading').listen().onChange(custom);
   fgx.add(gs, 'saturation', 0, 2, 0.01).name('Saturação').listen().onChange(custom);
@@ -897,36 +899,6 @@ export function createDevPanel({ cutscenes, wind, shake, leaves, grass, werewolf
     // uma pasta por elemento que já tem poderes (elementos sem poderes ainda ficam de fora)
     const byEl = Object.fromEntries(Object.entries(ELEMENTS).filter(([id]) => powers.list.some((p) => p.element === id))
       .map(([id, e]) => [id, pw.addFolder(`${e.icon} ${e.name}`)]));
-    const LABELS = {
-      hideWeapon: ['Guardar arma ao usar'], cooldown: ['Recarga (s)', 0, 20, 0.1], speed: ['Velocidade (m/s)', 5, 120, 1], gravity: ['Gravidade', 0, 20, 0.1],
-      size: ['Tamanho', 0.1, 2, 0.05], radius: ['Raio (m)', 2, 80, 0.5], force: ['Empurrão', 0, 80, 0.5],
-      damage: ['Dano nas casas', 0, 10, 0.05], wind: ['Força do vento', 0, 30, 0.1], burnTime: ['Queimando (s)', 0, 40, 0.5],
-      trail: ['Rastro (x)', 0, 4, 0.05], maxTime: ['Tempo máx. de voo (s)', 0.5, 15, 0.1], range: ['Alcance (m)', 5, 120, 1],
-      angle: ['Abertura do cone (°)', 10, 180, 1], flames: ['Chamas (x)', 0, 4, 0.05], charge: ['⏱ Tempo carregando (s)', 0.05, 5, 0.01],
-      bodyFire: ['Corpo em chamas (s)', 0, 10, 0.1],
-      diameter: ['Diâmetro da explosão (m)', 4, 160, 1], length: ['Comprimento da lança (m)', 0.5, 8, 0.1],
-      shockTime: ['Eletrocutado (s)', 0, 20, 0.1], chain: ['Arcos para alvos', 0, 20, 1], levitate: ['Altura da levitação (m)', 0, 10, 0.1],
-      arcs: ['Arcos (x)', 0, 4, 0.05], delay: ['⏱ Aviso antes do raio (s)', 0.05, 5, 0.01], fireChance: ['Chance de fogo', 0, 1, 0.01],
-      raiseTime: ['⏱ Erguer o braço (s)', 0.05, 3, 0.01], formTime: ['⏱ Lança se formando (s)', 0.01, 3, 0.01],
-      holdTime: ['⏱ Segurar antes de lançar (s)', 0, 3, 0.01], throwTime: ['⏱ Impulso do arremesso (s)', 0.02, 1.5, 0.01],
-      recoverTime: ['⏱ Voltar à pose (s)', 0.1, 3, 0.01], windup: ['⏱ Preparar a palma (s)', 0.12, 3, 0.01],
-      vacuumTime: ['⏱ Vácuo antes do raio (s)', 0, 4, 0.01], vacuumRadius: ['Alcance do vácuo (m)', 1, 30, 0.5],
-      suction: ['Força da sucção', 0, 15, 0.1], holdArcs: ['Raios ao segurar (x)', 0, 5, 0.05],
-      hoverAfter: ['⏱ Flutuar depois (s)', 0, 5, 0.05],
-      power: ['Dano na vida', 0, 1000, 1], cost: ['Custo de essência', 0, 200, 1],
-      restrikes: ['Raios extras', 0, 8, 1], skyHeight: ['Altura de onde cai (m)', 20, 400, 1], screenFlash: ['Clarão na tela', 0, 1, 0.01],
-      rumble: ['Tremor perto (força)', 0, 3, 0.05], rumbleDist: ['Distância do tremor (m)', 0, 300, 1], landShake: ['Tremor ao tocar o chão', 0, 3, 0.05],
-      landWave: ['Onda ao tocar o chão (x)', 0, 3, 0.05], lightning: ['Raios na tempestade (x)', 0, 4, 0.05], boltDamage: ['Dano dos raios (x dano/s)', 0, 5, 0.05],
-    };
-    const EX = {
-      exFlash: ['Intensidade do clarão (x)', 0, 4, 0.05], exFlashTime: ['Tempo do clarão (s)', 0.02, 1.5, 0.01],
-      exShockSpeed: ['Velocidade da onda (m/s)', 5, 400, 1], exForce: ['Força da explosão (tamanho/alcance)', 0.1, 40, 0.05], exShockReach: ['Tamanho base da onda (x raio)', 0.3, 8, 0.05], exWindReach: ['Vento além da esfera (x)', 0.5, 4, 0.05], exWindLinger: ['Mais força = mais tempo no vento', 0, 4, 0.05], exLiftDust: ['Poeira levantada (x)', 0, 4, 0.05],
-      exSmoke: ['Quantidade de fumaça (x)', 0, 4, 0.05], exSmokeTime: ['Duração da fumaça (s)', 0.5, 30, 0.5],
-      exSmokeDrag: ['Arrasto da fumaça', 0, 8, 0.05],
-      exLight: ['Intensidade da luz', 0, 50, 0.05], exLightRange: ['Alcance da luz (x raio)', 1, 30, 0.1], exLightTime: ['Duração da luz (s)', 0.05, 5, 0.05],
-      exFlare: ['Flare de longe (x)', 0, 4, 0.05], exFlareDelay: ['Atraso do flare (s)', 0, 2, 0.01],
-      exFlareTime: ['Duração do flare (s)', 0.05, 4, 0.01], exFlareSize: ['Tamanho do flare', 0.01, 0.6, 0.005],
-    };
     for (const p of powers.list) {
       const f = (byEl[p.element] || pw).addFolder(`${p.name}  [${p.slot}]`);
       f.add({ use: () => powers.use(p) }, 'use').name('Usar agora');

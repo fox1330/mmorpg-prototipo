@@ -32,8 +32,8 @@ function streakRamp(glow) {
 // Mistura normal (não soma luz): parece ar cortando, sem brilho.
 const SEG = 40;
 let slashMat = null;
-function slashMaterial() {
-  return new THREE.ShaderMaterial({
+export function slashMaterial() {
+  return new THREE.ShaderMaterial({ name: 'lamina',
     uniforms: { uOpacity: { value: 1 }, uCore: { value: new THREE.Color(1, 1, 1) }, uEdge: { value: new THREE.Color(0.78, 0.86, 0.9) } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
     vertexShader: /* glsl */ `

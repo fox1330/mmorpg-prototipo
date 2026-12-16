@@ -58,6 +58,7 @@ import { createMultiplayer } from './net/mp-game.js';
 import { ECONOMY, addMoney } from './economy/index.js';
 import { createQuestGame } from './quests/game.js';
 import { createCutscenes } from './cutscene/index.js';
+import { createCutsceneAudio } from './cutscene/sound.js';
 import { createPlayerLooks } from './playerdef/index.js';
 import { PLAYER_TUNE } from './playerdef/tune.js';
 import { createMapObjects } from './map/index.js';
@@ -268,6 +269,14 @@ const me = health.register({
   },
 });
 
+// sons dos poderes (mesmo sintetizador/arquivos das cutscenes): mais baixo longe da câmera
+const powerBase = MP ? httpBaseOf(session.net.url) + '/' : '';
+const powerAudio = createCutsceneAudio({ base: () => powerBase });
+function powerSound(src, { volume = 1, pitch = 1, pos = null, dur = 2 } = {}) {
+  const d = pos ? camera.position.distanceTo(pos) : 0, v = volume / (1 + (d / 25) ** 2);
+  if (v > 0.01) return powerAudio.play(src, { volume: v, pitch, dur });
+}
+
 // Poderes (modulares: cada poder é um arquivo em src/powers/)
 const powers = createPowerSystem({
   scene: fxScene, worldScene: scene, camera, player,
@@ -277,6 +286,8 @@ const powers = createPowerSystem({
     onNoEssence: (reason) => hud.noEssence(reason),
     setStorm: (k) => dayNight.setStorm(k), // céu de tempestade (Tornado)
     focus: (out) => tpc.lockCenter(out), // alvo travado: os poderes vão nele
+    playSound: (src, o) => powerSound(src, o), // sons dos eventos do editor de poderes
+    get assetBase() { return powerBase; },
     targets: () => {
       const out = [];
       for (const e of health.entities) if (e !== me && e.alive && e.active()) out.push(e.pos);

@@ -135,9 +135,16 @@ export class Player {
     if (this.action && this.action.drive) this.action.drive = () => ({ x: 0, z: 0, accel: 60 });
   }
 
+  // lentidão (combat/slow.js): body.slow = { k, t }
+  slowMul(dt) {
+    if (!this.slow) return 1;
+    if ((this.slow.t -= dt) <= 0) { this.slow = null; return 1; }
+    return this.slow.k;
+  }
+
   playAction(a) {
     this.action = { t: 0, ...a };
-    if (!a.power && this.powerTag) this.action.power = this.powerTag.id; // qual skill está sendo usada (o modelo importado toca a animação dela)
+    if (!a.power && this.powerTag) { this.action.power = this.powerTag.id; this.action.anim = this.powerTag.anim; } // qual skill está sendo usada (o modelo importado toca a animação dela)
   }
 
   // Posição da mão no mundo (side: 'L' ou 'R')
@@ -234,7 +241,7 @@ export class Player {
     this._runPrev = !!input.run;
 
     // atributo Velocidade (progress.js) só muda a corrida
-    const speed = (input.run && !input.walkOnly ? this.tune.run * (this.runMul || 1) : this.tune.walk) * this.speedScale * (this.jumpCharge > 0 && this.grounded ? HIGH_JUMP.slow : 1);
+    const speed = (input.run && !input.walkOnly ? this.tune.run * (this.runMul || 1) : this.tune.walk) * this.speedScale * this.slowMul(dt) * (this.jumpCharge > 0 && this.grounded ? HIGH_JUMP.slow : 1);
     let tx = len > 1e-4 ? mx * speed : 0;
     let tz = len > 1e-4 ? mz * speed : 0;
     // ação que move o corpo (avanço de golpe, esquiva, recuo ao apanhar)

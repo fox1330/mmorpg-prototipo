@@ -49,6 +49,36 @@ function scorchTexture() {
   return t;
 }
 
+// casca esférica brilhante (shell): usada aqui e na lista de shaders do editor (shader-lib.js)
+export function shellMaterial(color, power) {
+  return new THREE.ShaderMaterial({ name: 'casca',
+    uniforms: { uColor: { value: color }, uOpacity: { value: 1 }, uPower: { value: power } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vN = normalize(mat3(modelMatrix) * normal);
+        // sem normalize aqui: com a câmera exatamente na casca (esferas grandes) daria 0/0 = NaN
+        vV = cameraPosition - wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uOpacity; uniform float uPower;
+      varying vec3 vN; varying vec3 vV;
+      void main() {
+        // NaN aqui vira tela preta piscando (o bloom espalha): protege divisão e pow de negativo
+        vec3 n = vN / max(length(vN), 1e-5), v = vV / max(length(vV), 1e-5);
+        float rim = pow(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), uPower);
+        // perto da câmera a casca some (ela está passando por você)
+        float nearFade = smoothstep(0.5, 6.0, length(vV));
+        gl_FragColor = vec4(uColor * (rim * 0.75 + 0.02) * uOpacity * nearFade, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
 // scene: cena dos efeitos (desenhada depois das nuvens); worldScene: luzes e marcas no chão
 export function createFX(scene, worldScene = scene) {
   const fire = new ParticleSystem({ max: 16000, additive: true });
@@ -94,32 +124,7 @@ export function createFX(scene, worldScene = scene) {
   const shellGeo = new THREE.SphereGeometry(1, 48, 32);
   const shells = [];
   function shell(pos, radius, dur = 0.7, color = new THREE.Color(2.2, 0.8, 0.15), { power = 2.2, follow = null, reach = 0, implode = false } = {}) {
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: color }, uOpacity: { value: 1 }, uPower: { value: power } },
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      vertexShader: `
-        varying vec3 vN; varying vec3 vV;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vN = normalize(mat3(modelMatrix) * normal);
-          // sem normalize aqui: com a câmera exatamente na casca (esferas grandes) daria 0/0 = NaN
-          vV = cameraPosition - wp.xyz;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }`,
-      fragmentShader: `
-        uniform vec3 uColor; uniform float uOpacity; uniform float uPower;
-        varying vec3 vN; varying vec3 vV;
-        void main() {
-          // NaN aqui vira tela preta piscando (o bloom espalha): protege divisão e pow de negativo
-          vec3 n = vN / max(length(vN), 1e-5), v = vV / max(length(vV), 1e-5);
-          float rim = pow(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), uPower);
-          // perto da câmera a casca some (ela está passando por você)
-          float nearFade = smoothstep(0.5, 6.0, length(vV));
-          gl_FragColor = vec4(uColor * (rim * 0.75 + 0.02) * uOpacity * nearFade, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    });
+    const mat = shellMaterial(color, power);
     const m = new THREE.Mesh(shellGeo, mat);
     m.position.copy(pos);
     m.renderOrder = 5;

@@ -26,6 +26,8 @@ export function applyCustomPowers(powers, raw) {
   for (const def of data.powers) {
     if (!def.enabled || powers.list.some((p) => p.id === def.id)) continue;
     powers.register(makeCustomPower(def));
+    // modelos 3D do poder: só no navegador, carregados antes do primeiro uso
+    if (typeof document !== 'undefined' && def.layers.some((l) => l.geo === 'model' && l.model)) import('./models.js').then((m) => m.preloadModels(def, powers.assetBase || '')).catch(() => {});
     ids.push(def.id);
   }
   added.set(powers, ids);

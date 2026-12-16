@@ -188,10 +188,10 @@ export function createExplosions(fx, { camera, scene } = {}) {
   }
 
   // cfg: ajustes próprios de um poder (mesmas chaves de settings) que substituem os globais
-  function explode(pos, { radius = 6, element = 'fire', power = 1, cfg = null } = {}) {
+  function explode(pos, { radius = 6, element = 'fire', power = 1, cfg = null, tint = null } = {}) {
     if (!settings.enabled) return;
     const st = cfg ? { ...settings, ...cfg } : settings;
-    const E = ELEMENTS[element] || ELEMENTS.fire;
+    const E = tint ? tint(ELEMENTS[element] || ELEMENTS.fire) : ELEMENTS[element] || ELEMENTS.fire; // tint: paleta recolorida (editor)
     const R = Math.max(0.5, radius);
     const S = R / 6;                       // escala (explosão de 6 m = 1)
     const q = fx.settings.quality;

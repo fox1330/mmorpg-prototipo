@@ -114,6 +114,21 @@ export function createPlayerSkin(character, def, { base = '', assets = null, isD
     if (!a) { a = mixer.clipAction(clips.get(name)); actions.set(name, a); }
     return a;
   }
+  // animação de um poder do editor: { file, clip }. O arquivo carrega na primeira vez que for usado
+  const powerFiles = new Map(); // arquivo → { nome no arquivo: nome aqui } (null: carregando)
+  function powerClip({ file, clip }) {
+    if (!file) return clips.has(clip) ? clip : null;
+    if (!powerFiles.has(file)) {
+      powerFiles.set(file, null);
+      loadCreatureAssets({ model: file, base }).then((a) => {
+        const names = {};
+        for (const c of a.clips) { const k = c.clone(); k.name = 'poder/' + file + '/' + c.name; clips.set(k.name, k); names[c.name] = k.name; }
+        powerFiles.set(file, names);
+      }).catch((e) => console.warn('[jogador] animação do poder', file, e?.message || e));
+    }
+    const names = powerFiles.get(file);
+    return names ? names[clip] || Object.values(names)[0] || null : null;
+  }
   const loopOf = (name) => def.loops?.[name];
   // toca (troca suave). mode: 'loop' | 'once' | 'scrub' (a posição vem de fora)
   function play(name, mode = 'loop', scale = 1, tkey = '') {
@@ -153,6 +168,11 @@ export function createPlayerSkin(character, def, { base = '', assets = null, isD
     if (act && act.clip) {
       const f = animFor(def, act.clip), n = f.name || A.attack;
       if (n) return [n, 'scrub', Math.min(1, act.t / act.dur), f.name ? f.key : 'attack'];
+    } else if (act && act.anim && powerClip(act.anim)) {
+      // animação escolhida no editor de poderes (arquivo próprio ou animação do modelo)
+      const n = powerClip(act.anim), k = 'poder:' + act.power, an = act.anim;
+      if (an.mode === 'fit' && act.dur < 100) return [n, 'scrub', Math.min(1, act.t / act.dur * an.speed), k];
+      return [n, an.mode === 'loop' ? 'loop' : 'once', an.speed, k];
     } else if (act && act.power && def.skills?.[act.power]) {
       // skill com animação própria: esticada para a duração da ação (poder que segura/canaliza toca uma vez)
       const n = def.skills[act.power], k = 'skill:' + act.power;

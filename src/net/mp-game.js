@@ -11,6 +11,7 @@ import { packInput, unpackInput, canEdit, INTERP_DELAY } from './protocol.js';
 import { httpBaseOf } from './client.js';
 import { newProgress, unpackProgress } from '../progress.js';
 import { createGrabber } from '../combat/grab.js';
+import { applySlow } from '../combat/slow.js';
 
 // ---------------------------------------------------------------------------
 // Multiplayer no navegador. O servidor é a verdade; aqui:
@@ -506,6 +507,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         }
         break;
       }
+      case 'slow': if (ev.t === myId) applySlow(me, +ev.v || 1, (+ev.s || 0.3) + 0.15); break; // um poder me deixou lento
       case 'cast': {
         // poder de outro jogador: desenha aqui (o meu já foi desenhado na hora)
         const r = remotes.get(ev.a);

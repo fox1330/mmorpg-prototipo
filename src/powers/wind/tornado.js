@@ -36,8 +36,8 @@ const NOISE = /* glsl */ `
 // em cima (corneta), curvada entre a base (no chão) e o topo (na nuvem, que fica para trás).
 // O fragment shader desenha faixas de ar girando (estrias horizontais, como na foto).
 const funnelGeo = new THREE.CylinderGeometry(1, 1, 1, 56, 80, true).translate(0, 0.5, 0);
-function funnelMaterial() {
-  return new THREE.ShaderMaterial({
+export function funnelMaterial() {
+  return new THREE.ShaderMaterial({ name: 'funil',
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 }, uBottom: { value: new THREE.Vector3() }, uTop: { value: new THREE.Vector3() },
       uR0: { value: 0.5 }, uR1: { value: 6 }, uFlare: { value: 2.4 }, uReach: { value: 1 },
@@ -120,8 +120,8 @@ function funnelMaterial() {
 // Disco grande e escuro acima do tornado, girando devagar, com a base afundada no meio
 // (de onde o funil sai). Duas camadas para dar volume.
 const cloudGeo = new THREE.PlaneGeometry(2, 2, 64, 64).rotateX(-Math.PI / 2);
-function cloudMaterial() {
-  return new THREE.ShaderMaterial({
+export function cloudMaterial() {
+  return new THREE.ShaderMaterial({ name: 'nuvem',
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uRadius: { value: 100 }, uSag: { value: 10 },
       uCover: { value: 0 }, uDark: { value: 0.5 }, uSeed: { value: 0 }, uHole: { value: 3 }, uFire: { value: 0 },
@@ -183,8 +183,8 @@ function cloudMaterial() {
 // longe (raio da sucção), gira e se fecha sobre o funil subindo um pouco. A cabeça é visível
 // e o rabo some. Recalculada na CPU todo quadro (poucas linhas, poucos pontos).
 const SP = 12; // pontos por linha
-function spiralMaterial() {
-  return new THREE.ShaderMaterial({
+export function spiralMaterial() {
+  return new THREE.ShaderMaterial({ name: 'espiral',
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uOpacity: { value: 0.5 }, uColor: { value: new THREE.Color(0.9, 0.92, 0.94) } }]),
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
     vertexShader: /* glsl */ `

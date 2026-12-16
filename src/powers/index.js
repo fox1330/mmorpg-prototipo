@@ -25,6 +25,7 @@ import { ELEMENTS, ELEMENT_IDS, elementInfo } from './elements.js';
 //   ctx.aimRay()  raio da mira { origin, dir } (muda enquanto o poder dura: no multiplayer vem do navegador)
 //   ctx.damage(vida, valor, opts)  dano direto num ser (quem lançou não se acerta)
 //   ctx.self      vida de quem lançou · ctx.world.mirror  true = só desenha (o servidor decide)
+//   ctx.drain(valor)  gasta essência enquanto dura (false = acabou) · ctx.sound(src, { volume, pitch, pos })
 //   ctx.net(dados) servidor → navegadores: chega em inst.onNet(dados) do mesmo poder lá
 // Instância (opcional): liveAim (manda a mira ao servidor enquanto dura), recast() (tecla de novo),
 //   onNet(dados), release() (soltou a tecla: poderes seguráveis, ex.: Tornado).
@@ -125,7 +126,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     house: { radius: 2.8, height: 4, offY: 0, rate: 2.6 },
   };
   function hit({ center, radius, minR = 0, force = 10, damage = 1, dir = null, coneDeg = null, sphere = false, vTol = Infinity,
-    status = 'fire', burn = true, burnTime = 6, onHit = null, power = null, reach = null, exclude = undefined, element: elementOpt = null, edge = 0.3, spare = null }) {
+    status = 'fire', burn = true, burnTime = 6, onHit = null, onKill = null, power = null, reach = null, exclude = undefined, element: elementOpt = null, edge = 0.3, spare = null }) {
     if (!burn) status = null;
     const coneCos = dir && coneDeg ? Math.cos(THREE.MathUtils.degToRad(coneDeg / 2)) : -2;
     const opts = { dir, coneCos, minR, sphere, vTol, y: center.y };
@@ -161,7 +162,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       const ox = dir ? dir.x * 0.6 + nx * 0.4 : nx, oz = dir ? dir.z * 0.6 + nz * 0.4 : nz;
       onHit?.(e.pos);
       const res = health.damage(e, P * (1 - (1 - edge) * dk), { dk, element, knock: { x: ox * f, z: oz * f } });
-      if (res.killed) continue;
+      if (res.killed) { onKill?.(e.pos); continue; }
       e.knock(ox * f, 4 + f * 0.45, oz * f);
       const T = visual(e.pos, e.kind);
       if (T) health.addDot(e, element === 'shock' ? health.settings.shockDps : health.settings.fireDps, T);
@@ -218,7 +219,17 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     return world.health.damage(e, amount * settings.lifeDamage, { dk: 1, ...opts });
   }
 
-  const ctx = { fx, explode: explosions.explode, hit, blast, aim, aimRay, damage: damageLife, shake, scorch, groundFires, groundReach, player, camera, scene, world,
+  const ctx = { fx, explode: explosions.explode, hit, blast, aim, aimRay, damage: damageLife, shake, scorch, groundFires, groundReach, player, camera, viewCamera: camera, scene, worldScene, world,
+    get assetBase() { return world.assetBase || ''; },
+    power: (id) => registry.find((p) => p.id === id) || null, // outro poder registrado (eventos do editor: "lançar outro poder")
+    sound: (src, o) => world.playSound?.(src, o),
+    // gasto contínuo de essência de quem lançou; false = acabou (o servidor decide; o navegador prevê o do jogador)
+    drain(amount, life = this.self) {
+      if (settings.freeCast || !life || !(amount > 0) || (world.mirror && life !== world.playerLife)) return true;
+      life.essence = Math.max(0, (life.essence || 0) - amount);
+      life.channelT = 0.25; // gastando: não regenera (health.js)
+      return life.essence > 0;
+    },
     get self() { return world.playerLife; }, net: () => {} };
 
   // ---------- arma guardada durante o poder ----------
@@ -285,7 +296,10 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     },
   };
   // marca o corpo por 0,6 s: a ação (playAction) criada pelo poder leva o id da skill
-  function tagPower(body, id) { if (body && body.playAction && body.update) body.powerTag = { id, t: 0.6 }; }
+  function tagPower(body, id) { if (body && body.playAction && body.update) {
+    const p = registry.find((x) => x.id === id);
+    body.powerTag = { id, t: 0.6 + (+p?.settings?.castTime || 0), anim: p?.def?.anim || null }; // anim: animação escolhida no editor
+  } }
   function use(id) {
     const p = typeof id === 'string' ? registry.find((x) => x.id === id) : id;
     if (!p || !settings.enabled) return false;
@@ -328,7 +342,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     const fakeCam = { position: caster.position.clone().addScaledVector(d, -4).setY(caster.position.y + 2), getWorldDirection: (v) => v.copy(d) };
     const ray = () => liveRay?.() || { origin: fakeCam.position.clone(), dir: d.clone() };
     const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife, spare }),
-      aimRay: ray, damage: (e, n, o) => (spare?.(e) ? { killed: false } : damageLife(e, n, o, casterLife)), self: casterLife, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
+      aimRay: ray, damage: (e, n, o) => (spare?.(e) ? { killed: false } : damageLife(e, n, o, casterLife)), self: casterLife, spare, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
     const s = scaleSettings(p.settings, scale);
     tagPower(caster, p.id);
     const inst = wrap(() => p.cast(ctxR, s));
@@ -503,5 +517,5 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   function scaleOf(body) { return combineScales(scalers.map((f) => f(body))); }
   function attachPowerUp(pu) { addScale((body) => pu.buffOf(body)); }
 
-  return { settings, fx, explosions, ctx, register, unregister, setElements, use, castRemote, deliver, recastRemote, release, releaseRemote, activeOf, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
+  return { get assetBase() { return world.assetBase || ''; }, settings, fx, explosions, ctx, register, unregister, setElements, use, castRemote, deliver, recastRemote, release, releaseRemote, activeOf, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
 }

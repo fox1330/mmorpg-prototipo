@@ -1,25 +1,19 @@
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { el, num, check, select, text, color, section, button } from './form.js';
-import { Player } from '../player.js';
-import { createFX } from '../powers/fx.js';
 import { ELEMENTS } from '../powers/elements.js';
 import {
-  normalizePowerData, normalizePower, normalizeEmitter, newPower, powerId, elementId, BASE_ELEMENTS,
-  POWER_KINDS, POWER_POSES, POWER_STATUS, IMPACT_SHAPES, EXPLOSION_TYPES, SHADER_PRESETS, EMIT_WHEN, EMIT_STYLES, EMIT_DIRS,
-  EMITTER_DEFAULTS, ELEMENT_DEFAULTS, MAX_EMITTERS, POWER_LIMITS, SHADER_LIMITS, EMITTER_LIMITS,
+  normalizePowerData, normalizePower, newPower, powerId, elementId, BASE_ELEMENTS,
+  POWER_KINDS, POWER_POSES, POWER_STATUS, IMPACT_SHAPES, EXPLOSION_TYPES, CAST_AIMS, ELEMENT_DEFAULTS, POWER_LIMITS, POWER_DEFAULTS, SHADER_DEFAULTS,
 } from '../powers/custom/defaults.js';
-import { makeCustomPower } from '../powers/custom/power.js';
-import { powerMesh, powerMaterial, GEO, GLSL_EXAMPLE, bodyLine } from '../powers/custom/shader.js';
 import { applyCustomPowers } from '../powers/custom/index.js';
-import { POWER_TEMPLATES, TEMPLATE_LIST } from '../powers/custom/templates.js';
-import { createExplosions } from '../powers/explosion.js';
+import { baseOf, baseList } from '../powers/custom/game.js';
+import { createPowerPreview } from './power-preview.js';
+import { createPowerParts } from './power-parts.js';
 
 // ---------------------------------------------------------------------------
 // ✨ Criador de poder: cria poderes e elementos novos sem mexer no código.
-//   esquerda: elementos e poderes · meio: teste ao vivo (o poder é lançado num boneco alvo)
-//   direita: atributos (dano, custo, raio...), tipo, pose, efeito de shader (predefinido ou GLSL
-//   próprio) e emissores de partículas.
+//   esquerda: elementos, poderes criados e poderes do jogo (clicar num deles cria uma cópia exata, editável)
+//   meio: teste ao vivo (power-preview.js), com a mesma imagem do jogo
+//   direita, em abas: Geral · Atributos · Visual · Camadas · Partículas · Eventos · Animação (power-parts.js)
 // Salva em assets/powers/powers.json (servidor) e vale na hora para todos (também no multiplayer):
 // o poder aparece na barra do elemento dele, na tecla escolhida (Q troca de elemento).
 // ---------------------------------------------------------------------------
@@ -36,6 +30,9 @@ const css = `
   #editor textarea.pw-glsl { width: 100%; min-height: 150px; resize: vertical; box-sizing: border-box; background: #0b0f14; color: #cfe6ff; border: 1px solid rgba(255,255,255,.13);
     border-radius: 6px; font: 12px/1.45 Consolas, monospace; padding: 6px; outline: none; tab-size: 2; }
   #editor .pw-err { color: #ff9a8a; font: 11px/1.4 Consolas, monospace; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+  #editor .pw-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  #editor .pw-tabs button { padding: 4px 8px; font-size: 11.5px; }
+  #editor .pw-tabs button.on { background: rgba(110,170,255,.28); color: #fff; }
   #editor .pw-warn { color: #ffd27a; font-size: 11px; margin: 2px 0 6px; }
 `;
 
@@ -56,167 +53,23 @@ export function createPowerTab(E) {
       button('+ Poder', () => addPower(), 'pri'), button('+ Elemento', () => addElement())));
 
   // ---------- meio: teste ----------
-  const canvas = el('canvas', { style: 'width:100%;height:100%;display:block' });
-  const wrap = el('div', { style: 'flex:1;position:relative;min-height:0' }, canvas);
-  const errBox = el('div', { class: 'pw-err', style: 'position:absolute;left:10px;bottom:10px;right:10px;pointer-events:none' });
-  wrap.append(el('div', { class: 'ed-sub', style: 'position:absolute;left:10px;top:8px;pointer-events:none;line-height:1.5' },
-    'Arraste: girar · Rodinha: zoom · Botão direito: mover', el('br'), 'Esfera à esquerda = amostra do shader · Boneco vermelho = alvo'), errBox);
-  const test = { repeat: true, dist: 14, every: 1.6 };
-  const repeatChk = el('input', { type: 'checkbox', checked: true, onchange: () => { test.repeat = repeatChk.checked; } });
-  const distIn = el('input', { type: 'range', min: 3, max: 40, step: 1, value: test.dist, style: 'width:140px', oninput: () => { test.dist = +distIn.value; placeTarget(); } });
-  const hitLbl = el('span', { class: 'ed-sub' });
-  const bar = el('div', { style: 'display:flex;align-items:center;gap:10px;padding:8px 10px;border-top:1px solid rgba(255,255,255,.08);background:#0d1218' },
-    button('▶ Lançar', () => castNow(), 'pri'), el('label', { class: 'ed-sub', style: 'display:flex;gap:4px;align-items:center;opacity:.85' }, repeatChk, 'repetir'),
-    el('span', { class: 'ed-sub' }, 'Distância do alvo'), distIn, el('span', { class: 'ed-sp' }), hitLbl);
-  const center = el('div', { style: 'flex:1;display:flex;flex-direction:column;min-width:0' }, wrap, bar);
+  const preview = createPowerPreview({ E, say, getShader: () => draftShader(), getDef: () => { const p = selPower(); return p ? normalizePower(p, allElements()) : null; } });
+  const castNow = () => preview.cast();
 
   // ---------- direita: propriedades ----------
   const form = el('div', { style: 'flex:1;overflow:auto;padding:10px 12px' });
   const foot = el('div', { style: 'display:flex;gap:6px;padding:8px 12px;border-top:1px solid rgba(255,255,255,.08)' });
-  const right = el('div', { style: 'width:470px;flex-shrink:0;display:flex;flex-direction:column;border-left:1px solid rgba(255,255,255,.08)' }, form, foot);
-  page.append(left, center, right);
+  const tabsBar = el('div', { class: 'pw-tabs' });
+  const right = el('div', { style: 'width:480px;flex-shrink:0;display:flex;flex-direction:column;border-left:1px solid rgba(255,255,255,.08)' }, tabsBar, form, foot);
+  page.append(left, preview.el, right);
+  let tab = 'geral';
+  const TABS = [['geral', 'Geral'], ['atributos', 'Atributos'], ['visual', 'Visual'], ['camadas', 'Camadas'], ['particulas', 'Partículas'], ['eventos', 'Eventos'], ['animacao', 'Animação']];
   foot.append(button('💾 Salvar', () => save(), 'go'), button('Descartar mudanças', () => discard()));
 
-  // ---------- cena de teste ----------
-  let renderer = null, scene, camera, orbit, raf = 0, visible = false, fx = null;
-  let pc = null, target = null, orb = null, ctx = null, explosions = null;
-  const active = [];
-  let castT = 0, hitFlash = 0, hits = 0;
-  const tgtPos = new THREE.Vector3();
-  function initScene() {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // erro no GLSL próprio: mostra embaixo da cena em vez de só no console
-    renderer.debug.onShaderError = (gl, program, vs, fsh) => {
-      const src = gl.getShaderSource(fsh) || '';
-      const log = ((gl.getShaderInfoLog(fsh) || '') + (gl.getShaderInfoLog(vs) || '')).trim()
-        // "ERROR: 0:178: ..." → "linha 3: ..." (linha do GLSL que o usuário escreveu)
-        .replace(/ERROR: \d+:(\d+):/g, (m, n) => { const l = bodyLine(src, +n); return l > 0 ? `linha ${l}:` : m; });
-      errBox.textContent = 'Erro no shader:\n' + log.split('\n').slice(0, 6).join('\n');
-    };
-    scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x141b23);
-    camera = new THREE.PerspectiveCamera(50, 1, 0.05, 800);
-    scene.add(new THREE.HemisphereLight(0xdde8ff, 0x3a3026, 1.1));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    sun.position.set(6, 10, 4);
-    scene.add(sun);
-    scene.add(new THREE.Mesh(new THREE.CircleGeometry(60, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x243024, roughness: 1 })));
-    const grid = new THREE.GridHelper(80, 80, 0x3d4b58, 0x2b3540);
-    grid.position.y = 0.002;
-    scene.add(grid);
-    fx = createFX(scene, scene);
-    explosions = createExplosions(fx, { camera, scene });
-    pc = new Player([], { collider: false });
-    scene.add(pc.object);
-    target = new THREE.Group();
-    const tMat = new THREE.MeshStandardMaterial({ color: 0xb03a30, roughness: 0.7, emissive: 0x000000 });
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 1, 6, 14), tMat);
-    body.position.y = 0.9;
-    target.add(body);
-    target.userData.mat = tMat;
-    scene.add(target);
-    orb = powerMesh(GEO.sphere, { ...draftShader() });
-    orb.position.set(3.2, 1.8, 2.5);
-    orb.scale.setScalar(0.8);
-    scene.add(orb);
-    orbit = new OrbitControls(camera, canvas);
-    orbit.enableDamping = true;
-    orbit.target.set(0, 1.2, 6);
-    camera.position.set(-13, 6.5, 1);
-    orbit.update();
-    placeTarget();
-    // ctx de mentira: o poder roda igual ao do jogo, mas só desenha (o acerto acende o alvo)
-    ctx = {
-      fx, scene, camera, player: pc, preview: true, groundAt: () => 0, self: null,
-      world: { headless: false, colliders: [], targets: () => [target.position], health: null },
-      aim: () => tgtPos.clone(), aimRay: () => ({ origin: camera.position.clone(), dir: tgtPos.clone().sub(camera.position).normalize() }),
-      hit: ({ center: c, radius = 1, minR = 0 }) => {
-        const d = Math.max(0, Math.hypot(target.position.x - c.x, target.position.y + 0.9 - c.y, target.position.z - c.z) - 0.4);
-        if (d <= radius && d >= minR) { hitFlash = 0.35; hits++; hitLbl.textContent = `acertou o alvo (${hits})`; }
-        return 0;
-      },
-      blast() {}, shake() {}, damage: () => ({ killed: false }), net() {},
-      explode: (pos, o) => explosions.explode(pos, o),
-      scorch: (x, z, r) => fx.scorch?.(x, z, r * 0.8),
-      groundReach: (c, r) => (c.y >= r ? 0 : Math.sqrt(Math.max(0, r * r - Math.max(0, c.y) ** 2))),
-      groundFires: (c, r, n, { dir = null, coneDeg = 360, minR = 0, duration = 6 } = {}) => {
-        const base = dir ? Math.atan2(dir.x, dir.z) : 0, half = THREE.MathUtils.degToRad(coneDeg / 2);
-        for (let i = 0; i < n; i++) {
-          const a = dir ? base + (Math.random() * 2 - 1) * half : Math.random() * Math.PI * 2, rr = minR + Math.sqrt(Math.random()) * (r - minR);
-          fx.burn(new THREE.Vector3(c.x + Math.sin(a) * rr, 0, c.z + Math.cos(a) * rr), { duration: duration * (0.6 + Math.random() * 0.6), radius: 0.6 + Math.random() * 0.8, height: 1.2, offY: 0, rate: 0.9 });
-        }
-      },
-    };
-    new ResizeObserver(resize).observe(wrap);
-    resize();
-  }
-  function placeTarget() {
-    if (!target) return;
-    target.position.set(0, 0, test.dist);
-    tgtPos.set(0, 1, test.dist);
-  }
-  function resize() {
-    if (!renderer) return;
-    const w = wrap.clientWidth, h = wrap.clientHeight;
-    if (!w || !h) return;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  }
   const selPower = () => (sel?.type === 'power' ? draft?.powers.find((p) => p.id === sel.id) : null);
   const allElements = () => [...BASE_ELEMENTS, ...(draft?.elements || []).map((e) => e.id)];
-  const draftShader = () => selPower()?.shader || { preset: 'glow', colorA: '#ffffff', colorB: '#6aa8ff', intensity: 2, noise: 2, speed: 1, fresnel: 2, opacity: 1, additive: true, glsl: '' };
-  function refreshOrb() {
-    if (!orb) return;
-    const sh = draftShader();
-    orb.userData.sh = sh;
-    errBox.textContent = '';
-    orb.material = powerMaterial(sh);
-  }
-  function castNow() {
-    const p = selPower();
-    if (!p || !ctx) return;
-    try {
-      const def = normalizePower(p, allElements());
-      const power = makeCustomPower(def);
-      const inst = power.cast(ctx, power.settings);
-      if (inst) active.push(inst);
-    } catch (e) { say('Erro ao testar o poder: ' + e.message, 'err'); console.error(e); }
-    castT = 0;
-  }
-  function tick(dt) {
-    // personagem parado no meio, olhando para o alvo (a pose do poder vira o corpo)
-    pc.velocity.set(0, 0, 0); pc.grounded = true;
-    pc.animate(dt);
-    pc.applyAction(dt);
-    pc.position.set(0, 0, 0);
-    pc.object.position.set(0, 0, 0);
-    pc.object.rotation.y = pc.facing;
-    for (let i = active.length - 1; i >= 0; i--) if (!active[i].update(dt)) active.splice(i, 1);
-    explosions?.update(dt);
-    fx.update(dt, camera, renderer);
-    // repetir: lança de novo depois que o último acabou
-    castT += dt;
-    const p = selPower();
-    if (test.repeat && p && !active.length && castT > Math.max(test.every, (p.cooldown || 0))) castNow();
-    hitFlash = Math.max(0, hitFlash - dt);
-    target.userData.mat.emissive.setRGB(hitFlash * 2.5, hitFlash * 1.2, hitFlash * 0.4);
-    orb.rotation.y += dt * 0.4;
-  }
-  function loop() {
-    raf = 0;
-    if (!visible) return;
-    const now = performance.now();
-    const dt = Math.min(0.05, (now - (loop.last || now)) / 1000);
-    loop.last = now;
-    try { tick(dt); } catch (e) { console.error(e); }
-    orbit.update();
-    renderer.render(scene, camera);
-    raf = requestAnimationFrame(loop);
-  }
+  const draftShader = () => selPower()?.shader || { ...SHADER_DEFAULTS, preset: 'glow', colorA: '#ffffff', colorB: '#6aa8ff', intensity: 2 };
+  const refreshOrb = () => preview.refreshShader();
 
   // ---------- dados ----------
   async function load() {
@@ -230,6 +83,7 @@ export function createPowerTab(E) {
   const find = (s) => (s.type === 'power' ? draft.powers.find((p) => p.id === s.id) : draft.elements.find((e) => e.id === s.id));
   function changed() {
     dirty = true;
+    if (preview.ready && selPower()) { clearTimeout(changed.t); changed.t = setTimeout(refreshOrb, 120); }
     say('alterado (não salvo)');
   }
   async function save() {
@@ -246,21 +100,35 @@ export function createPowerTab(E) {
   }
   function discard() { sel = null; load(); }
 
+  const parts = createPowerParts({ api, say, changed, refresh: () => renderAll(), cast: castNow, get assetBase() { return E.assetBase || ''; }, get powers() { return E.powers; } });
+
   // teclas numéricas usadas por outra coisa (ex.: 4 = Power Up): o poder nessa tecla não sairia
   const reservedSlots = () => (E.keybinds?.keysOf('powers.powerup') || []).map((k) => /^(?:Digit|Numpad)([1-9])$/.exec(k)?.[1]).filter(Boolean).map(Number);
-  function addPower() {
-    const elId = sel?.type === 'element' ? sel.id : selPower()?.element || 'fire';
-    const elDef = draft.elements.find((e) => e.id === elId);
-    const used = new Set(draft.powers.filter((p) => p.element === elId).map((p) => p.slot));
-    const p = newPower(draft.powers.map((x) => x.id), elId, elDef?.color || '#ff7a28');
-    p.element = elId;
-    const res = reservedSlots();
-    p.slot = [4, 5, 6, 7, 8, 9, 1, 2, 3].find((n) => !used.has(n) && !res.includes(n)) || 9;
+  const gameAt = (elId, slot) => (E.powers?.list || baseList()).find((q) => !q.custom && q.element === elId && q.slot === slot);
+  function freeSlot(elId) {
+    const used = new Set(draft.powers.filter((p) => p.element === elId).map((p) => p.slot)), res = reservedSlots();
+    return [1, 2, 3, 5, 6, 7, 8, 9, 4].find((n) => !used.has(n) && !res.includes(n) && !gameAt(elId, n)) || 9;
+  }
+  function putPower(p) {
     draft.powers.push(p);
     sel = { type: 'power', id: p.id };
-    changed();
-    renderAll();
-    castNow();
+    changed(); renderAll(); castNow();
+  }
+  function addPower() {
+    const elId = sel?.type === 'element' ? sel.id : selPower()?.element || 'fire';
+    const p = newPower(draft.powers.map((x) => x.id), elId, draft.elements.find((e) => e.id === elId)?.color || '#ff7a28');
+    p.slot = freeSlot(elId);
+    tab = 'geral';
+    putPower(p);
+  }
+  // cópia exata de um poder do jogo: o mesmo código, com as configurações abertas para mexer
+  function copyGamePower(id) {
+    const b = baseOf(id);
+    const p = normalizePower({ ...POWER_DEFAULTS, id: powerId(b.name, draft.powers.map((x) => x.id)), name: (b.name + ' (cópia)').slice(0, 32), icon: b.icon, element: b.element, kind: 'game', base: b.id, emitters: [], layers: [], events: [] }, allElements());
+    p.slot = freeSlot(b.element);
+    tab = 'atributos';
+    putPower(p);
+    say(`"${b.name}" copiado: idêntico ao original até você mudar algo`, 'ok');
   }
   function addElement() {
     const e = { ...ELEMENT_DEFAULTS, id: elementId('elemento', draft.elements.map((x) => x.id)) };
@@ -288,7 +156,7 @@ export function createPowerTab(E) {
     const groups = new Map();
     for (const p of draft.powers) { if (!groups.has(p.element)) groups.set(p.element, []); groups.get(p.element).push(p); }
     list.append(el('div', { class: 'pw-h' }, 'Poderes criados'));
-    if (!draft.powers.length) list.append(el('div', { class: 'ed-note', style: 'padding:0 8px' }, 'Clique em "+ Poder" para criar o primeiro.'));
+    if (!draft.powers.length) list.append(el('div', { class: 'ed-note', style: 'padding:0 8px' }, 'Clique em "+ Poder" para criar o primeiro, ou num poder do jogo para copiar.'));
     for (const [elId, ps] of groups) {
       const info = infoOf(elId);
       list.append(el('div', { class: 'pw-h', style: 'padding-top:6px;color:#b9c6d6' }, el('span', { class: 'pw-dot', style: `background:${info.color}` }), `${info.icon} ${info.name}`));
@@ -298,13 +166,20 @@ export function createPowerTab(E) {
         `${p.icon} ${p.name}`, el('span', { class: 'k' }, `tecla ${p.slot}`)));
       }
     }
+    list.append(el('div', { class: 'pw-h' }, 'Poderes do jogo'), el('div', { class: 'ed-note', style: 'padding:0 8px' }, 'Clique para criar uma cópia exata que você pode mudar.'));
+    for (const b of baseList()) list.append(el('div', { class: 'pw-item', title: `Criar uma cópia de ${b.name}`, onclick: () => copyGamePower(b.id) }, `${b.icon} ${b.name}`, el('span', { class: 'k' }, '+ copiar')));
   }
 
   // ---------- formulário ----------
   const lim = (L, k) => ({ min: L[k][0], max: L[k][1] });
   function renderForm() {
-    const keep = form.scrollTop;
+    const key = sel ? sel.id + tab : '', keep = renderForm.key === key ? form.scrollTop : 0;
+    renderForm.key = key;
     form.innerHTML = '';
+    const power = draft && sel?.type === 'power' ? selPower() : null;
+    tabsBar.style.display = power ? '' : 'none';
+    const n = power ? { camadas: power.layers.length, particulas: power.emitters.length, eventos: power.events.length } : {};
+    tabsBar.replaceChildren(...TABS.map(([k, t]) => { const b = button(n[k] ? `${t} (${n[k]})` : t, () => { tab = k; renderForm(); }); b.classList.toggle('on', k === tab); return b; }));
     if (!draft) { form.append(el('div', { class: 'ed-note' }, 'Carregando...')); return; }
     if (!sel) { form.append(el('div', { class: 'ed-note' }, 'Crie um poder ou um elemento na lista à esquerda.')); return; }
     if (sel.type === 'element') renderElement(find(sel));
@@ -337,257 +212,157 @@ export function createPowerTab(E) {
 
   function renderPower(p) {
     if (!p) return;
-    const ch = () => changed();
-    const re = () => { changed(); renderAll(); };
-    const N = (obj, k, label, L, o = {}) => num(obj, k, label, { ...lim(L, k), step: o.step ?? 0.1, hint: o.hint || '', onChange: o.onChange || ch });
+    const game = p.kind === 'game';
+    if (tab === 'geral') form.append(...generalPart(p));
+    else if (tab === 'atributos') form.append(...(game ? [...parts.gamePart(p), upkeepPart(p)] : attributePart(p)));
+    else if (tab === 'visual') form.append(...(game ? parts.gameLook(p) : lookPart(p)));
+    else if (tab === 'camadas') form.append(...parts.layersPart(p));
+    else if (tab === 'particulas') form.append(...parts.emittersPart(p));
+    else if (tab === 'eventos') form.append(...parts.eventsPart(p));
+    else form.append(...animationPart(p));
+  }
+  const reAll = () => { changed(); renderAll(); };
+  const N = (p, k, label, step = 0.1, hint = '', onChange = changed) => num(p, k, label, { ...lim(POWER_LIMITS, k), step, hint, onChange });
+  const C = (p, k, label, hint = '', onChange = changed) => check(p, k, label, { hint, onChange });
+  const note = (t) => el('div', { class: 'ed-note' }, t);
 
-    // identidade
+  // ---------- Geral ----------
+  function generalPart(p) {
     const id = section('Poder', true);
     const elOpts = allElements().map((x) => { const i = infoOf(x); return [x, `${i.icon} ${i.name}`]; });
     const clash = () => {
-      const base = (E.powers?.list || []).filter((q) => !q.custom && q.element === p.element && q.slot === p.slot);
-      const mine = draft.powers.filter((q) => q !== p && q.enabled && q.element === p.element && q.slot === p.slot);
+      const base = gameAt(p.element, p.slot), mine = draft.powers.find((q) => q !== p && q.enabled && q.element === p.element && q.slot === p.slot);
       if (reservedSlots().includes(p.slot)) return `A tecla ${p.slot} é do Power Up (segurar): escolha outra.`;
-      return base.length ? `A tecla ${p.slot} já é de "${base[0].name}" neste elemento: escolha outra.` : mine.length ? `A tecla ${p.slot} também é de "${mine[0].name}".` : '';
+      return base ? `A tecla ${p.slot} já é de "${base.name}" neste elemento: escolha outra.` : mine ? `A tecla ${p.slot} também é de "${mine.name}".` : '';
     };
     const warn = el('div', { class: 'pw-warn' }, clash());
     const recheck = () => { warn.textContent = clash(); changed(); renderList(); };
+    const relist = () => { changed(); renderList(); };
     id.body.append(
-      text(p, 'name', 'Nome', { onChange: () => { changed(); renderList(); }, maxlength: 32 }),
-      text(p, 'icon', 'Ícone (emoji)', { onChange: () => { changed(); renderList(); }, maxlength: 8 }),
+      text(p, 'name', 'Nome', { onChange: relist, maxlength: 32 }), text(p, 'icon', 'Ícone (emoji)', { onChange: relist, maxlength: 8 }),
       select(p, 'element', 'Elemento', elOpts, { onChange: recheck }),
-      num(p, 'slot', 'Tecla', { min: 1, max: 9, step: 1, hint: 'Número que lança o poder quando o elemento dele está ativo (Q troca).', onChange: recheck }),
-      warn,
-      check(p, 'enabled', 'Ativo no jogo', { onChange: () => { changed(); renderList(); } }),
-      (() => {
-        const tpl = el('select', {}, el('option', { value: '' }, '— começar de um poder do jogo —'), TEMPLATE_LIST.map(([k, l]) => el('option', { value: k }, l)));
-        tpl.addEventListener('change', () => {
-          const T = POWER_TEMPLATES[tpl.value];
-          if (!T) return;
-          if (!confirm(`Trocar tudo deste poder pelo modelo "${T.label}"? (nome e tecla ficam)`)) { tpl.value = ''; return; }
-          const { label, ...rest } = T;
-          const keep = { id: p.id, name: p.name, slot: p.slot, enabled: p.enabled };
-          for (const k of Object.keys(p)) delete p[k];
-          Object.assign(p, normalizePower({ ...clone(rest), ...keep, element: allElements().includes(rest.element) ? rest.element : keep.element }, allElements()));
-          re(); castNow();
-        });
-        return el('div', { class: 'ed-row' }, el('label', { class: 'ed-lbl' }, 'Modelo'), el('div', { class: 'ed-ctl' }, tpl));
-      })(),
+      num(p, 'slot', 'Tecla', { min: 1, max: 9, step: 1, hint: 'Número que lança o poder quando o elemento dele está ativo (Q troca).', onChange: recheck }), warn,
+      check(p, 'enabled', 'Ativo no jogo', { onChange: relist }),
+      select(p, 'kind', 'Tipo', POWER_KINDS, { onChange: () => { if (p.kind === 'game' && !baseOf(p.base)) p.base = baseList()[0].id; reAll(); castNow(); } }),
       el('div', { class: 'ed-row', style: 'gap:6px' },
-        button('Duplicar', () => { const c = clone(p); c.id = powerId(p.name + ' copia', draft.powers.map((x) => x.id)); c.name = (p.name + ' (cópia)').slice(0, 32); draft.powers.push(c); sel = { type: 'power', id: c.id }; re(); }),
-        button('Apagar poder', () => { if (!confirm(`Apagar "${p.name}"?`)) return; draft.powers = draft.powers.filter((x) => x !== p); sel = null; re(); }, 'bad')));
-    form.append(id);
+        button('Duplicar', () => { const c = clone(p); c.id = powerId(p.name + ' copia', draft.powers.map((x) => x.id)); c.name = (p.name + ' (cópia)').slice(0, 32); c.slot = freeSlot(p.element); putPower(c); }),
+        button('Apagar poder', () => { if (!confirm(`Apagar "${p.name}"?`)) return; draft.powers = draft.powers.filter((x) => x !== p); sel = null; reAll(); }, 'bad')));
+    const out = [id];
+    if (p.kind === 'game') { id.body.append(note('A pose e os tempos são os do poder original (aba Atributos). Para trocar o movimento do corpo, importe uma animação na aba Animação.')); return out; }
 
-    // tipo e pose
-    const ty = section('Tipo e pose', true);
+    const ty = section('Conjuração', true);
     ty.body.append(
-      select(p, 'kind', 'Tipo', POWER_KINDS, { onChange: () => { re(); castNow(); } }),
-      select(p, 'pose', 'Pose', POWER_POSES, { hint: 'De onde o poder sai: mão direita, entre as mãos, acima da cabeça ou na frente do corpo.', onChange: ch }),
-      N(p, 'castTime', 'Carregar (s)', POWER_LIMITS, { hint: 'Tempo carregando antes de soltar o poder.', step: 0.05 }),
-      N(p, 'recover', 'Voltar à pose (s)', POWER_LIMITS, { step: 0.05 }),
-      check(p, 'hideWeapon', 'Guardar a arma', { hint: 'A arma vai para as costas durante o poder.', onChange: ch }),
-      N(p, 'levitate', 'Levitar (m)', POWER_LIMITS, { step: 0.1, hint: 'Sobe enquanto carrega (como a Onda de Choque). 0 = fica no chão.' }),
-      N(p, 'hover', 'No ar depois (s)', POWER_LIMITS, { step: 0.05, hint: 'Quanto tempo ainda flutua depois de soltar (com Levitar).' }),
-      check(p, 'lockMove', 'Parado enquanto lança', { hint: 'Não anda durante o poder (com Levitar fica sempre parado).', onChange: ch }));
-    form.append(ty);
-
-    // atributos
-    const at = section('Atributos', true);
-    at.body.append(
-      N(p, 'cost', 'Custo (essência)', POWER_LIMITS, { step: 1 }),
-      N(p, 'cooldown', 'Recarga (s)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'power', 'Dano na vida', POWER_LIMITS, { step: 1, hint: 'Dano no centro (cai até 30% na borda). Feixe: dano total, dividido pelos acertos.' }),
-      N(p, 'radius', 'Raio do acerto (m)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'force', 'Empurrão', POWER_LIMITS, { step: 0.5 }),
-      N(p, 'damage', 'Dano nas casas', POWER_LIMITS, { step: 0.05 }),
-      select(p, 'status', 'Efeito no alvo', POWER_STATUS, { onChange: ch }),
-      N(p, 'burnTime', 'Duração do efeito (s)', POWER_LIMITS, { step: 0.5 }),
-      N(p, 'wind', 'Onda de vento', POWER_LIMITS, { step: 0.5, hint: 'Dobra grama e árvores e levanta poeira. 0 = nada.' }),
-      N(p, 'shake', 'Tremer a tela', POWER_LIMITS, { step: 0.05 }));
-    form.append(at);
-
-    // do tipo
-    const kd = section(POWER_KINDS.find(([k]) => k === p.kind)[1], true);
-    if (p.kind === 'projectile') kd.body.append(
-      N(p, 'speed', 'Velocidade (m/s)', POWER_LIMITS, { step: 1 }), N(p, 'gravity', 'Queda (m/s²)', POWER_LIMITS, { step: 0.5 }),
-      N(p, 'size', 'Tamanho do núcleo (m)', POWER_LIMITS, { step: 0.05 }), N(p, 'count', 'Quantos de uma vez', POWER_LIMITS, { step: 1 }),
-      N(p, 'spread', 'Abertura do leque (°)', POWER_LIMITS, { step: 1 }), N(p, 'maxTime', 'Explode sozinho depois de (s)', POWER_LIMITS, { step: 0.1 }));
-    else if (p.kind === 'nova') kd.body.append(
-      N(p, 'growTime', 'Tempo da onda (s)', POWER_LIMITS, { step: 0.05, hint: 'A onda cresce até o raio do acerto neste tempo.' }), N(p, 'size', 'Núcleo carregando (m)', POWER_LIMITS, { step: 0.05 }));
-    else if (p.kind === 'strike') kd.body.append(
-      N(p, 'range', 'Alcance máximo (m)', POWER_LIMITS, { step: 1 }), N(p, 'delay', 'Tempo caindo (s)', POWER_LIMITS, { step: 0.05 }),
-      N(p, 'height', 'Altura da coluna (m)', POWER_LIMITS, { step: 1 }), N(p, 'width', 'Largura da coluna (m)', POWER_LIMITS, { step: 0.05 }),
-      check(p, 'column', 'Mostrar a coluna (shader)', { onChange: ch }),
-      check(p, 'skyBolt', 'Raio caindo do céu', { hint: 'Um raio de verdade cai no ponto (como o Relâmpago).', onChange: ch }),
-      N(p, 'size', 'Núcleo carregando (m)', POWER_LIMITS, { step: 0.05 }));
-    else if (p.kind === 'cone') kd.body.append(
-      N(p, 'range', 'Alcance (m)', POWER_LIMITS, { step: 1 }), N(p, 'angle', 'Abertura (°)', POWER_LIMITS, { step: 1, hint: '360 = em volta toda.' }),
-      N(p, 'speed', 'Velocidade da rajada (m/s)', POWER_LIMITS, { step: 1 }), N(p, 'size', 'Núcleo carregando (m)', POWER_LIMITS, { step: 0.05 }));
-    else if (p.kind === 'grab') kd.body.append(
-      el('div', { class: 'ed-note' }, 'Pega quem estiver na linha da mira; o alvo acompanha a mira e leva "Dano na vida" por segundo. Apertar a tecla de novo (ou acabar a Duração) estoura: dano final e arremesso. Shader = esfera em volta do alvo; Rastro = partículas na esfera; Carregando = corrente da mão até ele.'),
-      N(p, 'range', 'Alcance da mira (m)', POWER_LIMITS, { step: 1 }), N(p, 'grabWidth', 'Folga da mira (m)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'duration', 'Tempo preso (s)', POWER_LIMITS, { step: 0.1 }), N(p, 'burst', 'Dano ao estourar', POWER_LIMITS, { step: 1 }),
-      N(p, 'minDist', 'Distância mínima (m)', POWER_LIMITS, { step: 0.5 }), N(p, 'follow', 'Rapidez seguindo a mira', POWER_LIMITS, { step: 0.5 }),
-      N(p, 'lift', 'Sobe ao prender (m)', POWER_LIMITS, { step: 0.1 }), N(p, 'throwForce', 'Arremesso (x)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'maxThrow', 'Arremesso máximo (m/s)', POWER_LIMITS, { step: 1 }), N(p, 'grabSize', 'Tamanho da esfera (x)', POWER_LIMITS, { step: 0.05 }),
-      check(p, 'bosses', 'Pode prender bosses', { onChange: ch }));
-    else if (p.kind === 'vortex') kd.body.append(
-      el('div', { class: 'ed-note' }, 'Segure a tecla: o funil aparece na mira e anda até ela; soltar (ou acabar a Duração) desfaz. "Dano na vida" = por segundo no centro; "Raio do acerto" = alcance da sucção. Shader = funil; Rastro = espiral em volta.'),
-      N(p, 'duration', 'Tempo máximo (s)', POWER_LIMITS, { step: 0.5 }), N(p, 'growTime', 'Formar / desfazer (s)', POWER_LIMITS, { step: 0.05 }),
-      N(p, 'speed', 'Velocidade (m/s)', POWER_LIMITS, { step: 0.5 }), N(p, 'turn', 'Virar (rad/s)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'minDist', 'Distância mínima (m)', POWER_LIMITS, { step: 1 }), N(p, 'range', 'Distância máxima (m)', POWER_LIMITS, { step: 1 }),
-      N(p, 'height', 'Altura do funil (m)', POWER_LIMITS, { step: 1 }), N(p, 'width', 'Largura do funil (m)', POWER_LIMITS, { step: 0.5 }),
-      N(p, 'pull', 'Sucção', POWER_LIMITS, { step: 0.5 }), N(p, 'liftForce', 'Levantar', POWER_LIMITS, { step: 0.5 }),
-      N(p, 'edgeDamage', 'Dano na borda (fração)', POWER_LIMITS, { step: 0.05 }),
-      check(p, 'lockMove', 'Parado enquanto segura', { onChange: ch }),
-      check(p, 'bosses', 'Levanta bosses', { onChange: ch }));
-    else if (p.kind === 'beam') kd.body.append(
-      N(p, 'range', 'Alcance (m)', POWER_LIMITS, { step: 1 }), N(p, 'duration', 'Duração (s)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'tick', 'Acerta a cada (s)', POWER_LIMITS, { step: 0.05 }), N(p, 'width', 'Largura (m)', POWER_LIMITS, { step: 0.02 }),
-      N(p, 'size', 'Brilho na mão (m)', POWER_LIMITS, { step: 0.05 }));
-    form.append(kd);
-
-    // explosão padrão do jogo
-    const ex = section('💥 Explosão (padrão do jogo)', p.explosion !== 'none');
-    ex.body.append(
-      el('div', { class: 'ed-note' }, 'A mesma explosão dos poderes do jogo: clarão, onda de choque com vento, fumaça subindo e flare visto de longe. "Do elemento" usa a de fogo/raio/vento (neutra nos elementos novos).'),
-      select(p, 'explosion', 'Explosão', EXPLOSION_TYPES, { onChange: re }));
-    if (p.explosion !== 'none') ex.body.append(
-      N(p, 'exScale', 'Tamanho (x raio)', POWER_LIMITS, { step: 0.05 }), N(p, 'exPower', 'Força', POWER_LIMITS, { step: 0.05 }),
-      N(p, 'exFlash', 'Clarão', POWER_LIMITS, { step: 0.1 }), N(p, 'exFlashTime', 'Duração do clarão (s)', POWER_LIMITS, { step: 0.02 }),
-      N(p, 'exShockSpeed', 'Velocidade da onda (m/s)', POWER_LIMITS, { step: 5 }), N(p, 'exShockReach', 'Tamanho da onda (x raio)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'exForce', 'Força da onda', POWER_LIMITS, { step: 0.1, hint: 'Aumenta a esfera da onda e o vento que ela leva.' }),
-      N(p, 'exWindReach', 'Alcance do vento (x)', POWER_LIMITS, { step: 0.1 }), N(p, 'exWindLinger', 'Vento demorando (x)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'exLiftDust', 'Poeira levantada (x)', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'exSmoke', 'Fumaça (x)', POWER_LIMITS, { step: 0.1 }), N(p, 'exSmokeTime', 'Duração da fumaça (s)', POWER_LIMITS, { step: 0.5 }), N(p, 'exSmokeDrag', 'Arrasto da fumaça', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'exFlare', 'Flare (x)', POWER_LIMITS, { step: 0.1 }), N(p, 'exFlareDelay', 'Atraso do flare (s)', POWER_LIMITS, { step: 0.05 }),
-      N(p, 'exFlareTime', 'Duração do flare (s)', POWER_LIMITS, { step: 0.05 }), N(p, 'exFlareSize', 'Tamanho do flare', POWER_LIMITS, { step: 0.01 }),
-      N(p, 'exLight', 'Luz no cenário (x)', POWER_LIMITS, { step: 0.1 }), N(p, 'exLightRange', 'Alcance da luz (x raio)', POWER_LIMITS, { step: 0.5 }), N(p, 'exLightTime', 'Duração da luz (s)', POWER_LIMITS, { step: 0.05 }));
-    form.append(ex);
-
-    // onda de choque
-    const sw = section('🌐 Onda de choque', p.shock);
-    sw.body.append(
-      check(p, 'shock', 'Onda de choque', { hint: 'Casca brilhante que se expande no impacto (na Onda em volta acompanha a onda).', onChange: re }));
-    if (p.shock) sw.body.append(
-      color(p, 'shockColor', 'Cor', { onChange: ch }), N(p, 'shockGlow', 'Brilho', POWER_LIMITS, { step: 0.1 }),
-      N(p, 'shockSize', 'Tamanho (x raio)', POWER_LIMITS, { step: 0.05 }), N(p, 'shockTime', 'Duração (s)', POWER_LIMITS, { step: 0.05, hint: 'Na Onda em volta vale o Tempo da onda.' }),
-      check(p, 'shockRing', 'Anel no chão', { onChange: ch }));
-    sw.body.append(
-      N(p, 'screenFlash', 'Clarão na tela', POWER_LIMITS, { step: 0.05 }),
-      N(p, 'shockBolts', 'Raios saindo (qtd)', POWER_LIMITS, { step: 1 }),
-      N(p, 'groundArcs', 'Arcos no chão (qtd)', POWER_LIMITS, { step: 1 }));
-    form.append(sw);
-
-    // chão e raios
-    const gd = section('🔥 Chão e ⚡ raios', false);
-    gd.body.append(
-      N(p, 'scorch', 'Queimar a grama (x)', POWER_LIMITS, { step: 0.05, hint: 'Marca queimada onde a explosão encosta no chão. 0 = nada.' }),
-      N(p, 'fires', 'Focos de fogo (qtd)', POWER_LIMITS, { step: 1 }), N(p, 'fireTime', 'Fogo dura (s)', POWER_LIMITS, { step: 0.5 }),
-      N(p, 'chargeArcs', 'Arcos na mão carregando (/s)', POWER_LIMITS, { step: 1 }),
-      N(p, 'chain', 'Raios pulando para alvos (qtd)', POWER_LIMITS, { step: 1, hint: 'Como a Lança de Raio: acertam (e eletrocutam) quem estiver perto do impacto.' }),
-      N(p, 'chainRange', 'Distância dos pulos (m)', POWER_LIMITS, { step: 0.5 }));
-    form.append(gd);
-
-    // visual: shader
-    const sh = p.shader;
-    const vs = section('Efeito de shader', true);
-    const shCh = () => { changed(); refreshOrb(); };
-    const glsl = el('textarea', { class: 'pw-glsl', spellcheck: 'false' });
-    glsl.value = sh.glsl || GLSL_EXAMPLE;
-    glsl.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Tab') { e.preventDefault(); const a = glsl.selectionStart; glsl.setRangeText('  ', a, glsl.selectionEnd, 'end'); }
-      if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); applyGlsl(); }
-    });
-    const applyGlsl = () => { sh.glsl = glsl.value; shCh(); castNow(); };
-    vs.body.append(
-      el('div', { class: 'ed-note' }, 'O shader pinta o núcleo, a explosão, a onda, a coluna e o feixe. Cores acima de branco brilham com o bloom do jogo (use Intensidade).'),
-      select(sh, 'preset', 'Estilo', SHADER_PRESETS, { onChange: () => { re(); } }),
-      color(sh, 'colorA', 'Cor A (quente/meio)', { onChange: shCh }),
-      color(sh, 'colorB', 'Cor B (borda/fundo)', { onChange: shCh }),
-      N(sh, 'intensity', 'Intensidade', SHADER_LIMITS, { step: 0.1, onChange: shCh }),
-      N(sh, 'noise', 'Escala do ruído', SHADER_LIMITS, { step: 0.1, onChange: shCh }),
-      N(sh, 'speed', 'Velocidade', SHADER_LIMITS, { step: 0.1, onChange: shCh }),
-      N(sh, 'fresnel', 'Borda (fresnel)', SHADER_LIMITS, { step: 0.1, onChange: shCh }),
-      N(sh, 'opacity', 'Opacidade', SHADER_LIMITS, { step: 0.05, onChange: shCh }),
-      check(sh, 'additive', 'Somar luz (brilho)', { hint: 'Ligado: brilha somando a cor (energia, fogo). Desligado: cor opaca (pedra, sombra).', onChange: () => { shCh(); } }));
-    if (sh.preset === 'custom') {
-      vs.body.append(el('div', { class: 'ed-note' }, 'GLSL próprio: preencha col (vec3) e alpha (float). Pode usar vUv, vPos (-1..1), vN, fres (0 meio → 1 borda), t (tempo), uA, uB, uNoise, seed, noise(vec3), fbm(vec3). Ctrl+Enter aplica.'),
-        glsl, el('div', { class: 'ed-row', style: 'gap:6px' }, button('Aplicar GLSL', applyGlsl, 'pri'), button('Exemplo', () => { glsl.value = GLSL_EXAMPLE; applyGlsl(); })));
-    }
-    vs.body.append(
-      check(p, 'core', 'Mostrar núcleo', { hint: 'Esfera com o shader na mão / no projétil.', onChange: ch }),
-      select(p, 'impact', 'Forma da explosão', IMPACT_SHAPES, { onChange: ch }),
-      color(p, 'light', 'Cor da luz', { onChange: ch }),
-      N(p, 'lightPower', 'Força da luz', POWER_LIMITS, { step: 1 }));
-    form.append(vs);
-
-    // partículas
-    const ps = section(`Partículas (${p.emitters.length}/${MAX_EMITTERS})`, true);
-    ps.body.append(el('div', { class: 'ed-note' }, 'Cada emissor solta partículas numa fase do poder. Cores: começo → meio → fim da vida da partícula; "Brilho" multiplica (acima de 1 brilha).'));
-    p.emitters.forEach((em, i) => ps.body.append(emitterCard(p, em, i)));
-    const presets = {
-      'Brilho suave': { name: 'Brilho', style: 'soft', when: 'trail', rate: 100, life: 0.4, size0: 0.8, size1: 0.1, speed: 0.5, dir: 'random' },
-      'Faíscas': { name: 'Faíscas', style: 'spark', when: 'impact', count: 80, life: 0.6, size0: 0.12, size1: 0.02, speed: 14, drag: 1, buoyancy: -8, color0: '#ffffff', color1: '#fff0a0', color2: '#ff6020', glow: 4 },
-      'Fumaça': { name: 'Fumaça', style: 'smoke', when: 'impact', count: 25, life: 2, size0: 1, size1: 4, speed: 2, drag: 1, buoyancy: 1.2, turbulence: 1, color0: '#5a5550', color1: '#3a3836', color2: '#222222', glow: 1, alpha: 0.35 },
-      'Aura subindo': { name: 'Aura', style: 'soft', when: 'aura', rate: 60, life: 0.8, size0: 0.5, size1: 0.05, speed: 2, dir: 'up', offset: 0.7 },
-    };
-    const add = (o) => { if (p.emitters.length >= MAX_EMITTERS) return; p.emitters.push(normalizeEmitter({ ...EMITTER_DEFAULTS, color1: p.light, ...o })); re(); castNow(); };
-    const presetSel = el('select', { style: 'flex:0 0 auto' }, el('option', { value: '' }, '+ pronto...'), Object.keys(presets).map((k) => el('option', { value: k }, k)));
-    presetSel.addEventListener('change', () => { if (presetSel.value) add(presets[presetSel.value]); presetSel.value = ''; });
-    ps.body.append(el('div', { class: 'ed-row', style: 'gap:6px' }, button('+ Emissor', () => add({}), 'pri'), presetSel));
-    form.append(ps);
+      select(p, 'pose', 'Pose', POWER_POSES, { hint: 'De onde o poder sai: mão direita, entre as mãos, acima da cabeça ou na frente do corpo.', onChange: changed }),
+      N(p, 'castTime', 'Carregar (s)', 0.05, 'Tempo de conjuração, antes de soltar o poder.'), N(p, 'recover', 'Voltar à pose (s)', 0.05),
+      ...(['projectile', 'strike', 'cone', 'beam'].includes(p.kind) ? [select(p, 'aimWhen', 'A mira vale', CAST_AIMS, { hint: 'No fim da conjuração: dá para continuar mirando enquanto carrega.', onChange: changed })] : []),
+      C(p, 'hideWeapon', 'Guardar a arma', 'A arma vai para as costas durante o poder.'), C(p, 'lockMove', 'Parado enquanto lança', 'Não anda durante o poder (com Levitar fica sempre parado).'),
+      N(p, 'levitate', 'Levitar (m)', 0.1, 'Sobe enquanto carrega (como a Onda de Choque). 0 = fica no chão.'), N(p, 'hover', 'No ar depois (s)', 0.05, 'Quanto tempo ainda flutua depois de soltar (com Levitar).'));
+    out.push(ty);
+    return out;
   }
 
-  function emitterCard(p, em, i) {
-    const ch = () => changed();
-    const re = () => { changed(); renderAll(); };
-    const N = (k, label, o = {}) => num(em, k, label, { ...lim(EMITTER_LIMITS, k), step: o.step ?? 0.1, hint: o.hint || '', onChange: ch });
-    const open = emitterCard.open || (emitterCard.open = new Set());
-    const key = p.id + ':' + i;
-    const sum = el('span', { class: 'ed-sub', style: 'margin-left:auto' }, EMIT_WHEN.find(([k]) => k === em.when)[1]);
-    const card = el('details', { class: 'ed-card', open: open.has(key) },
-      el('summary', { style: 'cursor:pointer;display:flex;gap:6px;align-items:center;font-weight:700' },
-        el('span', { class: 'pw-dot', style: `background:${em.color1}` }), em.name + (em.on ? '' : ' (desligado)'), sum));
-    card.addEventListener('toggle', () => { if (card.open) open.add(key); else open.delete(key); });
-    const burst = em.when === 'impact';
-    card.append(
-      el('div', { class: 'ed-row', style: 'gap:6px' },
-        button('Duplicar', () => { if (p.emitters.length < MAX_EMITTERS) { p.emitters.splice(i + 1, 0, clone(em)); re(); } }),
-        button('↑', () => { if (i > 0) { [p.emitters[i - 1], p.emitters[i]] = [p.emitters[i], p.emitters[i - 1]]; re(); } }),
-        button('Apagar', () => { p.emitters.splice(i, 1); re(); }, 'bad')),
-      text(em, 'name', 'Nome', { onChange: ch, maxlength: 40 }),
-      check(em, 'on', 'Ligado', { onChange: re }),
-      select(em, 'when', 'Quando', EMIT_WHEN, { onChange: re }),
-      select(em, 'style', 'Estilo', EMIT_STYLES, { onChange: ch }),
-      burst ? N('count', 'Quantidade', { step: 1 }) : N('rate', 'Por segundo', { step: 1 }),
-      N('life', 'Vida (s)', { step: 0.05 }), N('lifeVar', 'Variação da vida', { step: 0.05 }),
-      N('size0', 'Tamanho no começo', { step: 0.05 }), N('size1', 'Tamanho no fim', { step: 0.05 }),
-      select(em, 'dir', 'Direção', EMIT_DIRS, { onChange: ch }),
-      N('speed', 'Velocidade (m/s)', { step: 0.5 }), N('spread', 'Espalhar (0-1)', { step: 0.05 }),
-      N('offset', 'Raio de onde sai (m)', { step: 0.05 }),
-      N('buoyancy', 'Subir (+) / cair (-)', { step: 0.5 }), N('drag', 'Freio no ar', { step: 0.1 }), N('turbulence', 'Turbulência', { step: 0.5 }),
-      color(em, 'color0', 'Cor no começo', { onChange: re }), color(em, 'color1', 'Cor no meio', { onChange: re }), color(em, 'color2', 'Cor no fim', { onChange: re }),
-      N('glow', 'Brilho', { step: 0.1 }), N('alpha', 'Opacidade', { step: 0.05 }),
-      check(em, 'ground', 'Bate no chão', { onChange: ch }));
-    return card;
+  function upkeepPart(p) {
+    const s = section('Gasto contínuo', p.upkeep > 0 || p.kind === 'orb');
+    s.body.append(note('Essência gasta por segundo enquanto o poder está ativo. Quando acaba, o poder termina (evento "Acabou a essência").'), N(p, 'upkeep', 'Essência por segundo', 0.5),
+      ...(p.kind === 'game' ? [] : [N(p, 'upkeepGrow', 'Encarece ao crescer (x)', 0.1, '1 = com o dobro do tamanho gasta o dobro. 0 = gasto fixo.')]));
+    return s;
+  }
+
+  // ---------- Atributos ----------
+  function attributePart(p) {
+    const at = section('Atributos', true);
+    at.body.append(
+      N(p, 'cost', 'Custo ao lançar (essência)', 1), N(p, 'cooldown', 'Recarga (s)', 0.1),
+      N(p, 'power', p.kind === 'orb' || p.kind === 'vortex' || p.kind === 'grab' ? 'Dano por segundo' : 'Dano na vida', 1, 'Dano no centro. Feixe: dano total, dividido pelos acertos.'),
+      N(p, 'radius', p.kind === 'orb' || p.kind === 'vortex' ? 'Raio da sucção (m)' : 'Raio do acerto (m)', 0.1), N(p, 'force', 'Empurrão', 0.5), N(p, 'damage', 'Dano nas casas', 0.05),
+      select(p, 'status', 'Efeito no alvo', POWER_STATUS, { onChange: changed }), N(p, 'burnTime', 'Duração do efeito (s)', 0.5),
+      N(p, 'wind', p.kind === 'orb' ? 'Vento (suga)' : 'Onda de vento', 0.5, 'Dobra grama e árvores e levanta poeira. 0 = nada.'), N(p, 'shake', 'Tremer a tela', 0.05));
+    const kd = section(POWER_KINDS.find(([k]) => k === p.kind)[1], true), K = KIND_FIELDS[p.kind]?.(p) || [];
+    kd.body.append(...K);
+    return [at, kd, upkeepPart(p), explosionPart(p), groundPart(p)];
+  }
+  const KIND_FIELDS = {
+    projectile: (p) => [N(p, 'speed', 'Velocidade (m/s)', 1), N(p, 'accel', 'Aceleração (m/s²)', 1, 'Positivo: fica mais rápido. Negativo: vai freando.'), N(p, 'gravity', 'Queda (m/s²)', 0.5), N(p, 'size', 'Tamanho do núcleo (m)', 0.05), N(p, 'maxTime', 'Explode sozinho depois de (s)', 0.1),
+      N(p, 'count', 'Quantos de uma vez', 1), N(p, 'spread', 'Abertura do leque (°)', 1), N(p, 'shotDelay', 'Intervalo entre eles (s)', 0.01, 'Rajada: sai um depois do outro.'),
+      N(p, 'steer', 'Segue a mira (°/s)', 10, 'Vira na direção da mira durante o voo. 0 = vai reto.'), N(p, 'homing', 'Procura alvos (°/s)', 10, 'Vira sozinho para o alvo mais perto. 0 = não.'), N(p, 'homingRange', 'Procura até (m)', 1),
+      N(p, 'pierce', 'Atravessa alvos (qtd)', 1), N(p, 'bounces', 'Quica no chão (vezes)', 1), N(p, 'bounceK', 'Força do quique (x)', 0.05)],
+    nova: (p) => [N(p, 'growTime', 'Tempo da onda (s)', 0.05, 'A onda cresce até o raio do acerto neste tempo.'), N(p, 'size', 'Núcleo carregando (m)', 0.05)],
+    strike: (p) => [N(p, 'range', 'Distância máxima (m)', 1), N(p, 'delay', 'Tempo caindo (s)', 0.05), N(p, 'height', 'Altura da coluna (m)', 1), N(p, 'width', 'Largura da coluna (m)', 0.05),
+      C(p, 'column', 'Mostrar a coluna (shader)'), C(p, 'skyBolt', 'Raio caindo do céu', 'Um raio de verdade cai no ponto (como o Relâmpago).'), N(p, 'size', 'Núcleo carregando (m)', 0.05)],
+    cone: (p) => [N(p, 'range', 'Distância (m)', 1), N(p, 'angle', 'Abertura (°)', 1, '360 = em volta toda.'), N(p, 'speed', 'Velocidade da rajada (m/s)', 1), N(p, 'size', 'Núcleo carregando (m)', 0.05)],
+    beam: (p) => [N(p, 'range', 'Distância (m)', 1), C(p, 'hold', 'Dura enquanto segura a tecla', 'A Duração vira o tempo máximo.'), N(p, 'duration', 'Duração (s)', 0.1), N(p, 'steer', 'Segue a mira (°/s)', 10, '0 = o feixe fica parado onde foi lançado.'),
+      N(p, 'tick', 'Acerta a cada (s)', 0.05), N(p, 'width', 'Largura (m)', 0.02), N(p, 'size', 'Brilho na mão (m)', 0.05)],
+    grab: (p) => [note('Pega quem estiver na linha da mira; o alvo acompanha a mira. Apertar a tecla de novo (ou acabar a Duração) estoura: dano final e arremesso. Shader = esfera em volta do alvo.'),
+      N(p, 'range', 'Distância da mira (m)', 1), N(p, 'grabWidth', 'Folga da mira (m)', 0.1), N(p, 'duration', 'Tempo preso (s)', 0.1), N(p, 'burst', 'Dano ao estourar', 1),
+      N(p, 'minDist', 'Distância mínima (m)', 0.5), N(p, 'follow', 'Rapidez seguindo a mira', 0.5), N(p, 'lift', 'Sobe ao prender (m)', 0.1), N(p, 'throwForce', 'Arremesso (x)', 0.1),
+      N(p, 'maxThrow', 'Arremesso máximo (m/s)', 1), N(p, 'grabSize', 'Tamanho da esfera (x)', 0.05), C(p, 'bosses', 'Pode prender bosses')],
+    vortex: (p) => [note('Segure a tecla: o funil aparece na mira e anda até ela pelo chão; soltar (ou acabar a Duração) desfaz. Para uma cópia fiel do Tornado, clique nele na lista "Poderes do jogo".'),
+      N(p, 'duration', 'Tempo máximo (s)', 0.5), N(p, 'growTime', 'Formar / desfazer (s)', 0.05), N(p, 'speed', 'Velocidade (m/s)', 0.5), N(p, 'turn', 'Virar (rad/s)', 0.1),
+      N(p, 'minDist', 'Distância mínima (m)', 1), N(p, 'range', 'Distância máxima (m)', 1), N(p, 'height', 'Altura do funil (m)', 1), N(p, 'width', 'Largura do funil (m)', 0.5),
+      N(p, 'pull', 'Sucção', 0.5), N(p, 'liftForce', 'Levantar', 0.5), N(p, 'edgeDamage', 'Dano na borda (fração)', 0.05), C(p, 'bosses', 'Levanta bosses')],
+    orb: (p) => [note('Segure a tecla: o orbe sai da mão e segue a mira no ar, para os lados, para cima e para baixo. Termina ao soltar, quando acaba a essência ou no tempo máximo.'),
+      N(p, 'speed', 'Velocidade (m/s)', 0.5), N(p, 'turn', 'Rapidez para virar', 0.1), N(p, 'minDist', 'Distância mínima (m)', 0.5), N(p, 'range', 'Distância máxima (m)', 0.5), N(p, 'floorGap', 'Altura mínima do chão (m)', 0.1), N(p, 'duration', 'Tempo máximo (s)', 1),
+      N(p, 'size', 'Tamanho no começo: raio (m)', 0.05), N(p, 'growTo', 'Cresce até (x)', 0.1), N(p, 'growSecs', 'Tempo para crescer (s)', 0.5),
+      N(p, 'pull', 'Força da sucção', 0.5), N(p, 'edgeDamage', 'Dano na borda (fração)', 0.05), C(p, 'capture', 'Engole quem chega ao centro', 'Fica preso girando até o poder acabar.', reAll),
+      ...(p.capture ? [N(p, 'coreK', 'Raio que engole (x tamanho)', 0.05), N(p, 'maxHeld', 'Engole no máximo (qtd)', 1)] : []),
+      N(p, 'resistMin', 'Resistência que escapa (0-1)', 0.05, 'Quem tem essa resistência ou mais não é engolido: fica lento e é puxado devagar.'), N(p, 'slowK', 'Velocidade de quem resiste (0-1)', 0.05, '0,4 = anda a 40% da velocidade.'), C(p, 'bosses', 'Engole bosses'),
+      N(p, 'burst', 'Dano ao soltar', 1), N(p, 'throwForce', 'Arremesso ao soltar (x)', 0.1), N(p, 'maxThrow', 'Arremesso máximo (m/s)', 1), N(p, 'swirl', 'Arrastar as partículas do mundo (x)', 0.1)],
+  };
+
+  function explosionPart(p) {
+    const ex = section('💥 Explosão e onda de choque', false);
+    ex.body.append(note('A mesma explosão dos poderes do jogo: clarão, onda de choque com vento, fumaça e flare. "Do elemento" usa a de fogo/raio/vento (neutra nos elementos novos).'), select(p, 'explosion', 'Explosão', EXPLOSION_TYPES, { onChange: reAll }));
+    if (p.explosion !== 'none') ex.body.append(
+      N(p, 'exScale', 'Tamanho (x raio)', 0.05), N(p, 'exPower', 'Força', 0.05), N(p, 'exFlash', 'Clarão'), N(p, 'exFlashTime', 'Duração do clarão (s)', 0.02), N(p, 'exShockSpeed', 'Velocidade da onda (m/s)', 5), N(p, 'exShockReach', 'Tamanho da onda (x raio)'),
+      N(p, 'exForce', 'Força da onda', 0.1, 'Aumenta a esfera da onda e o vento que ela leva.'), N(p, 'exWindReach', 'Alcance do vento (x)'), N(p, 'exWindLinger', 'Vento demorando (x)'), N(p, 'exLiftDust', 'Poeira levantada (x)'),
+      N(p, 'exSmoke', 'Fumaça (x)'), N(p, 'exSmokeTime', 'Duração da fumaça (s)', 0.5), N(p, 'exSmokeDrag', 'Arrasto da fumaça'), N(p, 'exFlare', 'Flare (x)'), N(p, 'exFlareDelay', 'Atraso do flare (s)', 0.05), N(p, 'exFlareTime', 'Duração do flare (s)', 0.05), N(p, 'exFlareSize', 'Tamanho do flare', 0.01),
+      N(p, 'exLight', 'Luz no cenário (x)'), N(p, 'exLightRange', 'Alcance da luz (x raio)', 0.5), N(p, 'exLightTime', 'Duração da luz (s)', 0.05));
+    ex.body.append(C(p, 'shock', 'Onda de choque (casca)', 'Casca brilhante que se expande no impacto.', reAll));
+    if (p.shock) ex.body.append(color(p, 'shockColor', 'Cor', { onChange: changed }), N(p, 'shockGlow', 'Brilho'), N(p, 'shockSize', 'Tamanho (x raio)', 0.05), N(p, 'shockTime', 'Duração (s)', 0.05, 'Na Onda em volta vale o Tempo da onda.'), C(p, 'shockRing', 'Anel no chão'));
+    ex.body.append(N(p, 'screenFlash', 'Clarão na tela', 0.05), N(p, 'shockBolts', 'Raios saindo (qtd)', 1), N(p, 'groundArcs', 'Arcos no chão (qtd)', 1));
+    return ex;
+  }
+  function groundPart(p) {
+    const gd = section('🔥 Chão e ⚡ raios', false);
+    gd.body.append(N(p, 'scorch', 'Queimar a grama (x)', 0.05, 'Marca queimada onde a explosão encosta no chão.'), N(p, 'fires', 'Focos de fogo (qtd)', 1), N(p, 'fireTime', 'Fogo dura (s)', 0.5),
+      N(p, 'chargeArcs', 'Arcos na mão carregando (/s)', 1), N(p, 'chain', 'Raios pulando para alvos (qtd)', 1, 'Como a Lança de Raio: acertam (e eletrocutam) quem estiver perto do impacto.'), N(p, 'chainRange', 'Distância dos pulos (m)', 0.5));
+    return gd;
+  }
+
+  // ---------- Visual ----------
+  function lookPart(p) {
+    const a = section('Núcleo, luz e distorção', true);
+    a.body.append(C(p, 'core', 'Mostrar núcleo', 'Forma com o shader na mão / no corpo do poder. Desligue para usar só camadas.', reAll), select(p, 'impact', 'Forma da explosão', IMPACT_SHAPES, { onChange: changed }),
+      color(p, 'light', 'Cor da luz', { onChange: changed }), N(p, 'lightPower', 'Força da luz', 1));
+    if (p.kind === 'orb') {
+      a.body.append(C(p, 'lens', 'Distorcer a imagem em volta (lente)', 'Curva o cenário atrás do poder, como a gravidade de um buraco negro.', reAll));
+      if (p.lens) a.body.append(N(p, 'lensPower', 'Força da distorção', 0.05), N(p, 'lensSize', 'Alcance da distorção (x tamanho)', 0.1));
+    }
+    const s = section('Shader do núcleo', true);
+    s.body.append(parts.shaderFields(p.shader, { core: true }));
+    return [a, s];
+  }
+  function animationPart(p) {
+    const out = parts.animPart(p);
+    const m = section('Modelos 3D', true);
+    m.body.append(note('Modelos 3D (GLB, FBX...) entram como camada, presos ao poder, à mão, ao corpo ou ao impacto, com ou sem shader e com as animações do arquivo.'),
+      button('Abrir a aba Camadas', () => { tab = 'camadas'; renderForm(); }, 'pri'));
+    out.push(m);
+    return out;
   }
 
   return {
     page,
     onShow() {
-      visible = true;
-      if (!renderer) initScene();
+      preview.show();
       if (!draft && !loading) load();
-      resize();
-      if (!raf) { loop.last = performance.now(); raf = requestAnimationFrame(loop); }
     },
-    onHide() { visible = false; },
+    onHide() { preview.hide(); },
     get dirty() { return dirty; },
     get draft() { return draft; }, get sel() { return sel; },
     select(s) { sel = s; renderAll(); },
-    castNow, save, reload: load,
-    get preview() { return { scene, camera, orbit, active, fx, ctx, renderer }; },
+    showTab(k) { tab = k; renderForm(); },
+    castNow, save, reload: load, copyGamePower, changed, test: preview,
+    get preview() { return preview.state; },
   };
 }

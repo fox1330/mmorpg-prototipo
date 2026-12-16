@@ -20,8 +20,8 @@ let sphereGeo = null, rockGeo = null, rockMats = null;
 // num redemoinho no topo. Cada camada tem fitas com inclinação, largura e velocidade próprias.
 //   uBands: quantas fitas · uHelix: o quanto sobem a cada volta · uWidth: largura · uSpeed: giro
 //   uGlass: corpo transparente (borda levemente visível, como bolha de ar)
-function windMaterial({ bands = 7, helix = 1, width = 0.12, speed = 1, glass = 0, tint = [0.92, 0.96, 1.0] } = {}) {
-  return new THREE.ShaderMaterial({
+export function windMaterial({ bands = 7, helix = 1, width = 0.12, speed = 1, glass = 0, tint = [0.92, 0.96, 1.0] } = {}) {
+  return new THREE.ShaderMaterial({ name: 'vento',
     uniforms: {
       uColor: { value: new THREE.Color(...tint) }, uOpacity: { value: 0 }, uTime: { value: 0 },
       uBands: { value: bands }, uHelix: { value: helix }, uWidth: { value: width }, uSpeed: { value: speed }, uGlass: { value: glass },

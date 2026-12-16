@@ -66,6 +66,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     onRevive() { st.mode = 'idle'; st.deadT = 0; st.gone = false; },
   });
   life.netId = 'C' + id;
+  Object.defineProperty(life, 'knockResist', { configurable: true, get: () => S.knockResist }); // quem tem muito não é engolido (combat/slow.js)
 
   // "corpo" para os poderes elementais (powers/index.js castRemote): o mesmo formato do jogador
   const caster = {
@@ -369,6 +370,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
   function move(dt, want, keepVel = false, dirAng = null) {
     if (!keepVel) {
       const k = 1 - Math.exp(-6 * dt), fa = dirAng ?? st.facing;
+      if (life.slow) { if ((life.slow.t -= dt) <= 0) life.slow = null; else want *= life.slow.k; } // lentidão (combat/slow.js)
       st.vel.x += (Math.sin(fa) * want - st.vel.x) * k;
       st.vel.z += (Math.cos(fa) * want - st.vel.z) * k;
     }

@@ -30,6 +30,8 @@ export function createPowerSim({ health, destruction, colliders, emit, onRelease
       headless: true, health, destruction, colliders, playerLife: null, targets: () => [],
       // mensagem do poder para os navegadores (inst.onNet lá)
       onPowerNet: (body, id, d) => { const p = bodyOwner.get(body); if (p) emit({ k: 'pwx', a: p.id, id, d }); },
+      // jogador lento por um poder (combat/slow.js): o navegador dele anda devagar também
+      onSlow: (life, k, time) => { if (life.kind === 'player' && life.netId != null) emit({ k: 'slow', t: life.netId, v: +k.toFixed(2), s: +time.toFixed(2) }); },
       // jogador preso/solto por um poder (combat/hold.js): o navegador dele segue o servidor
       onHold: (life, on, vel) => {
         if (life.kind !== 'player' || life.netId == null) return;

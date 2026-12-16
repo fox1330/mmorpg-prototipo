@@ -1,3 +1,4 @@
+import { LensPass } from './powers/lens.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -107,6 +108,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
     bloomStrength: 0.35,
     bloomThreshold: 0.85,
     godRays: true,
+    lens: true, // poderes que entortam a imagem (powers/lens.js)
     godRayIntensity: 0.7,
     grading: true,
     saturation: 1.1,
@@ -117,7 +119,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
 
   const presets = {
     'Mínimo': {
-      gfx: { pixelRatio: 0.6, shadows: false, softShadows: false, bloom: false, godRays: false, grading: false, msaa: 0,
+      gfx: { pixelRatio: 0.6, shadows: false, softShadows: false, bloom: false, godRays: false, grading: false, lens: false, msaa: 0,
         lampLights: false, fxLights: 0, particles: 0.35, maxParticles: 0.3, shadowEvery: 3, shadowDistance: 20, drawDistance: 110, terrainDetail: 160 },
       clouds: { mode: 'Simples', simpleCount: 40 },
       grass: { enabled: true, quality: 'Leve', segments: 1, width: 1.6, height: 0.8, distance: 24, density: 11, castShadows: false, shadows: false },
@@ -126,7 +128,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
       dust: { burst: 0.4, dirtRate: 0.3 },
     },
     'Simples': {
-      gfx: { pixelRatio: 1, shadows: true, shadowRes: 1024, softShadows: false, bloom: false, godRays: false, grading: false, msaa: 0,
+      gfx: { pixelRatio: 1, shadows: true, shadowRes: 1024, softShadows: false, bloom: false, godRays: false, grading: false, lens: false, msaa: 0,
         lampLights: false, fxLights: 2, particles: 0.6, maxParticles: 0.6, shadowEvery: 2, shadowDistance: 25, drawDistance: 180, terrainDetail: 240 },
       clouds: { mode: 'Simples', simpleCount: 110 },
       grass: { enabled: true, quality: 'Leve', segments: 2, width: 1.3, height: 1, distance: 30, density: 12, castShadows: false, shadows: true },
@@ -136,7 +138,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
     },
     // meio-termo: boa aparência, bem mais leve (sem raios de sol, nuvens e reflexos em resolução menor)
     'Equilibrado': {
-      gfx: { pixelRatio: 1, shadows: true, shadowRes: 2048, softShadows: false, bloom: true, bloomStrength: 0.3, godRays: false, grading: true, vignette: 0.3, saturation: 1.08, contrast: 1.04, warmth: 0.25,
+      gfx: { pixelRatio: 1, shadows: true, shadowRes: 2048, softShadows: false, bloom: true, bloomStrength: 0.3, godRays: false, grading: true, lens: true, vignette: 0.3, saturation: 1.08, contrast: 1.04, warmth: 0.25,
         msaa: 2, lampLights: true, fxLights: 3, particles: 0.85, maxParticles: 0.85, shadowEvery: 1, shadowDistance: 30, drawDistance: 400, terrainDetail: 480 },
       clouds: { mode: 'Volumétrica', steps: 28, lightSteps: 2, resolution: 0.33 },
       grass: { enabled: true, quality: 'Alta', segments: 3, width: 1.1, height: 1, distance: 40, density: 18, castShadows: false, shadows: true },
@@ -145,7 +147,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
       dust: { burst: 1, dirtRate: 1 },
     },
     'Cinematográfico': {
-      gfx: { pixelRatio: Math.min(devicePixelRatio, 2), shadows: true, shadowRes: 4096, softShadows: true, bloom: true, bloomStrength: 0.35, godRays: true, godRayIntensity: 0.7, grading: true, vignette: 0.35, saturation: 1.1, contrast: 1.06, warmth: 0.3,
+      gfx: { pixelRatio: Math.min(devicePixelRatio, 2), shadows: true, shadowRes: 4096, softShadows: true, bloom: true, bloomStrength: 0.35, godRays: true, godRayIntensity: 0.7, grading: true, lens: true, vignette: 0.35, saturation: 1.1, contrast: 1.06, warmth: 0.3,
         msaa: 4, lampLights: true, fxLights: 4, particles: 1, maxParticles: 1, shadowEvery: 1, shadowDistance: 30, drawDistance: 2000, terrainDetail: 480 },
       clouds: { mode: 'Volumétrica', steps: 56, lightSteps: 3, resolution: 0.5 },
       grass: { enabled: true, quality: 'Alta', segments: 4, width: 1, height: 1, distance: 50, density: 22, castShadows: true, castDistance: 25, shadows: true },
@@ -177,6 +179,8 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
       renderer.autoClear = ac;
     }
   }
+  const lensPass = new LensPass(camera); // distorção em volta de buracos negros etc. (powers/lens.js)
+  composer.addPass(lensPass);
   composer.addPass(new FxPass());
   const godPass = new ShaderPass(GodRaysShader);
   composer.addPass(godPass);
@@ -247,6 +251,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
     ground?.userData.setDetail?.(settings.terrainDetail);
     if (fx) { fx.settings.lightCount = Math.round(settings.fxLights); fx.settings.quality = settings.particles; fx.settings.maxParticles = settings.maxParticles; }
 
+    lensPass.on = settings.lens;
     bloomPass.enabled = settings.bloom;
     bloomPass.strength = settings.bloomStrength;
     bloomPass.threshold = settings.bloomThreshold;
@@ -284,7 +289,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
   function render(sunDir, sunVisible) {
     if (!renderer.shadowMap.autoUpdate && (frameN++ % Math.max(1, settings.shadowEvery | 0)) === 0) renderer.shadowMap.needsUpdate = true;
     // nuvens volumétricas precisam da profundidade da cena: sempre pelo compositor
-    const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled;
+    const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled || lensPass.active;
     if (!usePost) {
       renderer.render(scene, camera);
       if (fxScene) {
@@ -312,7 +317,7 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
   // Compila agora os shaders do que está nas cenas, na MESMA variante que o render usa
   // (com pós-processamento o jogo desenha numa textura, e o shader é outro). Evita travadas.
   function compile() {
-    const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled;
+    const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled || lensPass.active;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(usePost ? rt : null);
     for (const sc of fxScene ? [scene, fxScene] : [scene]) renderer.compile(sc, camera, sc === fxScene ? fxScene : scene);
