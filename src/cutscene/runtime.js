@@ -249,7 +249,7 @@ export function createCutsceneRuntime(env, { overlay, audio }) {
       return { update: (dt) => e.update(dt, whereAt(k, p), k.at ? actors.get(k.at)?.body.facing || 0 : 0), stop() {} };
     }
     if (tr.type === 'sound') {
-      const h = audio.play(k.src, { volume: k.volume, pitch: k.pitch, loop: k.loop, fadeIn: k.fadeIn, fadeOut: k.fadeOut, dur: k.d, offset: Math.max(0, t - k.t) });
+      const h = audio.play(k.src, { volume: k.volume, pitch: k.pitch, loop: k.loop, fadeIn: k.fadeIn, fadeOut: k.fadeOut, dur: k.d, offset: Math.max(0, t - k.t), auto: false });
       return { update: () => h.setRate(speedAt(t)), stop: (cut) => h.stop(cut ? 0.05 : undefined) };
     }
     const a = actors.get(tr.actor); // powerup

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "look": {
-    "useModel": true,
+    "useModel": false,
     "skin": "#f0c9a0",
     "cloth": "#2f5fa8",
     "pants": "#4a3b2a",
@@ -72,7 +72,8 @@
     "runSpeed": 1,
     "fade": 0.18,
     "landSpeed": 1,
-    "landCancel": 0.5
+    "landCancel": 0.5,
+    "chargeFromPress": true
   },
   "stats": {
     "walkSpeed": 4.5,

@@ -3,7 +3,7 @@
 //   'synth:boom'     efeito feito na hora com o Web Audio (lista SOUNDS em defaults.js), sem arquivo
 //   'file:nome.mp3'  arquivo enviado pelo editor (assets/cutscenes/audio/)
 //   const audio = createCutsceneAudio({ base })
-//   const s = audio.play(src, { volume, pitch, loop, fadeIn, fadeOut, dur, offset })   s.stop()   s.setRate(x)
+//   const s = audio.play(src, { volume, pitch, loop, fadeIn, fadeOut, dur, offset, auto })   s.stop()   s.setRate(x)
 // O navegador só libera som depois do primeiro clique/tecla na página (o lobby já conta).
 // ---------------------------------------------------------------------------
 export const audioUrl = (base, file) => `${base || ''}assets/cutscenes/audio/${encodeURIComponent(file)}`;
@@ -113,7 +113,7 @@ export function createCutsceneAudio({ base = () => '' } = {}) {
     },
   };
 
-  function play(src, { volume = 1, pitch = 1, loop = false, fadeIn = 0, fadeOut = 0.1, dur = 2, offset = 0 } = {}) {
+  function play(src, { volume = 1, pitch = 1, loop = false, fadeIn = 0, fadeOut = 0.1, dur = 2, offset = 0, auto = true } = {}) {
     if (!ctx()) return { stop() {}, setRate() {} };
     const [kind, name] = [src.slice(0, src.indexOf(':')), src.slice(src.indexOf(':') + 1)];
     const g = ac.createGain();
@@ -138,7 +138,12 @@ export function createCutsceneAudio({ base = () => '' } = {}) {
       const f = SYNTH[name];
       // efeito curto que já passou (a cena começou no meio): não toca de novo
       const bg = ['rumble', 'drone', 'wind', 'heartbeat', 'riser'].includes(name);
-      if (f && (bg || offset < 0.15)) { nodes = f(g, now, Math.max(0.1, dur - offset), pitch); for (const n of nodes) n.start(); }
+      if (f && (bg || offset < 0.15)) {
+        const D = Math.max(0.1, dur - offset);
+        nodes = f(g, now, D, pitch); for (const n of nodes) n.start();
+        // os sons de fundo não acabam sozinhos: param em 'dur' (os curtos esperam a cauda). auto: false = quem chamou para
+        if (auto) setTimeout(() => h.stop(0.25), (bg ? D : Math.max(D, 4)) * 1000);
+      }
     } else if (kind === 'file' && name) {
       load(name).then((b) => {
         if (stopped) return;

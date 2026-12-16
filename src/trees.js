@@ -18,8 +18,8 @@ function makeRng(seed) {
 const UP = new THREE.Vector3(0, 1, 0);
 
 // Segmento de galho (cilindro afunilado) de `start` na direção `dir`
-function branchGeo(start, dir, length, r0, r1) {
-  const g = new THREE.CylinderGeometry(r1, r0, length, 7, 1, false);
+function branchGeo(start, dir, length, r0, r1, segments = 1) {
+  const g = new THREE.CylinderGeometry(r1, r0, length, 7, segments, false);
   g.deleteAttribute('uv');
   g.translate(0, length / 2, 0);
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, dir));
@@ -56,6 +56,9 @@ function leafClusterGeo(center, radius, count, rng) {
     const cols = [];
     for (let k = 0; k < 4; k++) cols.push(tmpColor.r, tmpColor.g, tmpColor.b);
     g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    // centro da folha: no shader ela gira inteira em volta dele, sem deformar
+    const c = center.clone().add(off);
+    g.setAttribute('aLeaf', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [c.x, c.y, c.z]), 3));
     geos.push(g);
   }
   return geos;
@@ -69,7 +72,7 @@ function buildTreeTemplate(seed) {
   const trunkH = 2.6 + rng() * 1.6;
   const trunkR = 0.22 + rng() * 0.08;
   const lean = new THREE.Vector3((rng() - 0.5) * 0.12, 1, (rng() - 0.5) * 0.12).normalize();
-  wood.push(branchGeo(new THREE.Vector3(0, -0.3, 0), lean, trunkH + 0.3, trunkR * 1.25, trunkR * 0.75));
+  wood.push(branchGeo(new THREE.Vector3(0, -0.3, 0), lean, trunkH + 0.3, trunkR * 1.25, trunkR * 0.75, 8)); // subdividido para curvar com o vento
   const trunkTop = lean.clone().multiplyScalar(trunkH + 0.3).add(new THREE.Vector3(0, -0.3, 0));
 
   // Galhos recursivos
@@ -134,6 +137,7 @@ function addWind(material, { leaves }) {
         uniform float uWindTime;
         uniform float uWindStrength;
         uniform vec2 uWindDir;
+        ${leaves ? 'attribute vec3 aLeaf;' : ''}
         ${GUST_GLSL}`)
       .replace('#include <project_vertex>', `
         vec4 wpos = vec4(transformed, 1.0);
@@ -150,17 +154,45 @@ function addWind(material, { leaves }) {
           vec2 wd = normalize(uWindDir);
           float gust = sin(dot(base.xz, wd) * 0.06 - uWindTime * 1.1) * 0.5 + 0.5;
           float sway = sin(uWindTime * 1.7 + ph) * 0.35 + sin(uWindTime * 2.9 + ph * 1.7) * 0.15;
-          float bend = uWindStrength * (0.35 + gust * 0.65 + sway) * 0.0055 * hgt * hgt;
-          wpos.xz += wd * bend;
-          wpos.xz += vec2(-wd.y, wd.x) * sin(uWindTime * 1.3 + ph) * 0.002 * hgt * hgt * uWindStrength;
-          wpos.y -= bend * bend * 0.02;
           vec2 gst = gustOffset(base.xz, uWindTime * 2.0);
-          wpos.xz += gst * 0.006 * hgt * hgt;
+          // inclinação pedida (rad) somando vento, rajada local e ondas de choque
+          vec2 push = wd * uWindStrength * (0.35 + gust * 0.65 + sway) * 0.033
+                    + vec2(-wd.y, wd.x) * sin(uWindTime * 1.3 + ph) * 0.012 * uWindStrength
+                    + gst * 0.036;
+          float raw = length(push);
+          if (raw > 0.0001) {
+            // teto suave: por mais forte que seja a força, a árvore não passa de MAX_LEAN.
+            // O tronco curva e a copa (acima dele) gira inteira, sem esticar.
+            const float MAX_LEAN = 0.35;
+            float ang = MAX_LEAN * tanh(raw / MAX_LEAN) * smoothstep(0.0, 3.5, hgt);
+            vec2 dir = push / raw;
+            vec3 rel = wpos.xyz - base;
+            float u = dot(rel.xz, dir);
+            float c = cos(ang), s = sin(ang);
+            wpos.xz += dir * (u * c + rel.y * s - u);
+            wpos.y = base.y + rel.y * c - u * s;
+          }
           ${leaves ? `
-          // folhas tremulam em alta frequência
-          float lp = dot(position, vec3(3.1, 2.3, 4.7));
-          wpos.xyz += vec3(sin(uWindTime * 9.0 + lp), sin(uWindTime * 7.0 + lp * 1.3) * 0.6, cos(uWindTime * 8.0 + lp))
-                      * 0.035 * (min(uWindStrength, 2.5) + length(gst) * 2.0);` : ''}
+          // folhas: quanto mais vento (ou rajada/onda), mais elas se agitam
+          float blow = length(gst);
+          float k = clamp(uWindStrength * 0.35 + blow * 0.25, 0.0, 1.5);
+          // fase própria de cada folha e fase do ramo (folhas vizinhas balançam juntas)
+          float lp = dot(aLeaf, vec3(7.3, 5.1, 9.7));
+          float bp = dot(aLeaf, vec3(1.1, 0.8, 0.9)) + ph;
+          // 1) a folha gira inteira em volta do próprio centro (não deforma)
+          vec3 axis = normalize(vec3(sin(lp), cos(lp * 1.7), sin(lp * 2.3 + 1.0)));
+          float flap = (sin(uWindTime * 5.0 + lp) * 0.7 + sin(uWindTime * 8.3 + lp * 1.9) * 0.3) * k
+                     + sin(uWindTime * 14.0 + lp) * min(blow * 0.3, 0.6);
+          vec3 r = transformed - aLeaf;
+          vec3 turned = r * cos(flap) + cross(axis, r) * sin(flap) + axis * dot(axis, r) * (1.0 - cos(flap));
+          // 2) o ramo balança na direção do vento e sobe/desce
+          float wave = sin(uWindTime * 2.3 - bp * 1.6) + sin(uWindTime * 3.7 + bp * 2.4) * 0.5;
+          vec3 bough = vec3(wd.x * wave, sin(uWindTime * 3.1 + bp * 1.3) * 0.7, wd.y * wave) * 0.13 * k;
+          vec3 move = turned - r;
+          #ifdef USE_INSTANCING
+            move = mat3(instanceMatrix) * move;
+          #endif
+          wpos.xyz += move + bough;` : ''}
         }
         vec4 mvPosition = viewMatrix * wpos;
         gl_Position = projectionMatrix * mvPosition;
