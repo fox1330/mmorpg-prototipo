@@ -12,6 +12,7 @@ import { createPlayerSkin } from './skin.js';
 export function createPlayerLooks({ base = () => '' } = {}) {
   let def = normalizePlayerDef(null);
   const bodies = new Map(); // corpo → { opts, skin }
+  let grabBone = '';        // osso do agarrão escolhido no painel dev ('' = o do perfil do jogador)
 
   function apply(ch) {
     const b = bodies.get(ch);
@@ -24,7 +25,7 @@ export function createPlayerLooks({ base = () => '' } = {}) {
       mats.pants.color.set(L.pants);
       if (!b.opts.keepCloth) mats.cloth.color.set(L.cloth);
     }
-    if (L.useModel && L.model) b.skin = createPlayerSkin(ch, def, { base: base(), isDead: b.opts.isDead || (() => false) });
+    if (L.useModel && L.model) b.skin = createPlayerSkin(ch, def, { base: base(), isDead: b.opts.isDead || (() => false), grabBone });
   }
   return {
     get def() { return def; },
@@ -33,6 +34,7 @@ export function createPlayerLooks({ base = () => '' } = {}) {
       applyPlayerDef(def);
       for (const ch of bodies.keys()) apply(ch);
     },
+    setGrabBone(n) { grabBone = n || ''; for (const b of bodies.values()) b.skin?.setGrabBone(grabBone); },
     attach(ch, opts = {}) { bodies.set(ch, { opts, skin: null }); apply(ch); },
     detach(ch) { const b = bodies.get(ch); b?.skin?.dispose(); bodies.delete(ch); },
     skinOf: (ch) => bodies.get(ch)?.skin || null,

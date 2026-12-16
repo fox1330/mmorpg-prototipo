@@ -4,7 +4,7 @@ import { HIGH_JUMP, AIR_DASH } from '../player.js';
 
 // Aba "Combate" do painel dev. ctx: { combat, tpc, dummy, keyguide, player }
 // grow: deixa o limite do slider crescer (mesmo helper do painel)
-export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, grow = (c) => c) {
+export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player, playerLooks }, grow = (c) => c) {
   const s = combat.settings;
 
   const fg = gui.addFolder('Geral');
@@ -27,7 +27,18 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   fg.add(AIR_DASH, 'impact').name('Dash no ar: impacto (efeito e tremor)');
   fg.add(AIR_DASH, 'shake', 0, 2, 0.05).name('Dash no ar: tremor da câmera');
   fg.add(AIR_DASH, 'fx', 0, 3, 0.05).name('Dash no ar: tamanho do efeito (0 = só tremor)');
-  fg.add(AIR_DASH, 'speed', 5, 80, 1).name('Dash no ar: velocidade (m/s)');
+  fg.add(AIR_DASH, 'speed', 5, 80, 1).name('Dash no ar: velocidade somada (m/s)');
+  fg.add(AIR_DASH, 'maxSpeed', 0, 150, 1).name('Dash no ar: teto da velocidade horizontal (0 = sem)');
+  fg.add(AIR_DASH, 'lift', -20, 30, 0.5).name('Dash no ar: impulso vertical somado (m/s)');
+  fg.add(AIR_DASH, 'endSoft', 0, 3, 0.05).name('Dash no ar: suavidade do fim (s) — 0 = para abrupto');
+  fg.add(AIR_DASH, 'glide', 0, 1, 0.05).name('Dash no ar: atrito logo após o dash (0 = desliza, 1 = normal)');
+  fg.add(AIR_DASH, 'brakeForce', 0, 1, 0.05).name('Dash no ar: força do freio (parte do impulso tirada)');
+  fg.add(AIR_DASH, 'brakeTime', 0.02, 3, 0.02).name('Dash no ar: tempo do freio (s)');
+  fg.add(AIR_DASH, 'cooldown', 0, 5, 0.05).name('Dash no ar: espera entre dashes (s)');
+  fg.add(AIR_DASH, 'minHeight', 0, 10, 0.1).name('Dash no ar: altura mínima do chão (m)');
+  fg.add(AIR_DASH, 'timeAgi', 0, 1, 0.05).name('Dash no ar: Agilidade alonga o tempo (x)');
+  fg.add(AIR_DASH, 'faceDir').name('Dash no ar: vira o corpo para a direção');
+  fg.add(AIR_DASH, 'noDir', 0, 1, 1).name('Dash sem direção: 0 = câmera, 1 = para onde olha');
   fg.add(AIR_DASH, 'time', 0.05, 0.8, 0.01).name('Dash no ar: tempo sem frear o impulso (s)');
   fg.add(AIR_DASH, 'count', 1, 5, 1).name('Dash no ar: vezes por salto');
   fg.add(HIGH_JUMP, 'enabled').name('Super pulo (Shift + pular)');
@@ -118,7 +129,34 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   fgr.add(s, 'grabDashArc', 20, 360, 5).name('Dash: ângulo (°)');
   fgr.add(s, 'grabDashCooldown', 0, 5, 0.05).name('Dash: espera se errar (s)');
   grow(fgr.add(s, 'grabMaxHeight', 1, 6, 0.1).name('Altura máx. de quem agarra (m)'));
-  grow(fgr.add(s, 'liftHeight', 0, 2.5, 0.05).name('Pelo pescoço: altura (m)'));
+  grow(fgr.add(s, 'liftHeight', 0, 2.5, 0.05).name('Pelo pescoço: altura (m) (sem ponto no modelo)'));
+  fgr.add(s, 'grabSocket').name('Agarrão: preso no ponto do rig do modelo');
+  // osso onde o oponente fica preso pelo pescoço: lista todos os ossos do modelo do jogador
+  if (playerLooks) {
+    const c = fgr.add(s, 'grabBone').name('Osso do agarrão');
+    const sel = document.createElement('select');
+    sel.style.cssText = 'width:100%;min-width:0;background:#1d2026;color:#dfe3ea;border:1px solid rgba(255,255,255,.12);border-radius:4px;padding:3px';
+    const fill = () => {
+      const list = playerLooks.skinOf(player)?.bones || [], cur = s.grabBone || '';
+      sel.textContent = '';
+      const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+      add('', list.length ? '(o do editor do jogador)' : '(sem modelo importado)');
+      if (cur && !list.includes(cur)) add(cur, cur + ' (não existe neste modelo)');
+      for (const b of list) add(b, b);
+      sel.value = cur;
+    };
+    c.$input.style.display = 'none';
+    c.$widget.appendChild(sel);
+    fill();
+    sel.addEventListener('mousedown', fill); // o modelo carrega depois do painel: atualiza a lista ao abrir
+    sel.addEventListener('focus', fill);
+    sel.addEventListener('change', () => c.setValue(sel.value));
+    c.onChange((v) => playerLooks.setGrabBone(v));
+    const upd = c.updateDisplay.bind(c);
+    c.updateDisplay = () => { upd(); fill(); return c; };
+    playerLooks.setGrabBone(s.grabBone);
+  }
+  fgr.add(s, 'grabNeck', 0, 1.2, 0.01).name('Agarrão: altura do pescoço de quem é preso (fração)');
   fgr.add(s, 'liftWalk').name('Segurando: pode andar');
   grow(fgr.add(s, 'chokeDps', 0, 40, 0.5).name('Pelo pescoço: dano/s'));
   fgr.add(s, 'slamTime', 0.2, 2, 0.01).name('Jogar no chão: duração (s)');
@@ -148,28 +186,7 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player }, 
   grow(fgr.add(s, 'throwUp', 0, 20, 0.5).name('Arremesso: para cima (m/s, na força base)'));
   grow(fgr.add(s, 'throwStun', 0, 4, 0.05).name('Arremesso: caído (s)'));
 
-  const fc = gui.addFolder('Câmera travada no alvo');
-  const L = tpc.lockSettings;
-  grow(fc.add(L, 'shoulder', -3, 3, 0.05).name('Para o lado (m)'));
-  fc.add(L, 'pitch', -0.3, 1.2, 0.01).name('Inclinação');
-  fc.add(L, 'focus', 0, 1, 0.01).name('Olhar para o alvo (1 = no centro)');
-  grow(fc.add(L, 'smooth', 0.5, 30, 0.1).name('Suavidade ao seguir (menor = mais suave)'));
-  grow(fc.add(L, 'turn', 0.5, 30, 0.1).name('Rapidez para virar'));
-  grow(fc.add(L, 'distance', 2, 16, 0.1).name('Distância mínima'));
-  const FS = tpc.followSettings;
-  const ff = gui.addFolder('Câmera: limite da suavização');
-  grow(ff.add(FS, 'lagH', 0, 2, 0.01).name('Atraso horizontal máx. (m, 0 = sem limite)'));
-  grow(ff.add(FS, 'lagV', 0, 2, 0.01).name('Atraso vertical máx. (m, 0 = sem limite)'));
-  grow(ff.add(FS, 'lagLook', 0, 2, 0.01).name('Atraso do olhar máx. (m)'));
-  grow(ff.add(FS, 'distScale', 1, 16, 0.5).name('Limite vertical encolhe abaixo de (m de distância)'));
-  grow(ff.add(FS, 'fovBoost', 0, 60, 1).name('Dash: campo de visão a mais (graus)'));
-  grow(ff.add(FS, 'fovIn', 1, 40, 0.5).name('Dash: rapidez para abrir'));
-  grow(ff.add(FS, 'fovOut', 1, 40, 0.5).name('Dash: rapidez para fechar'));
-  grow(fc.add(L, 'maxTurn', 0, 30, 0.5).name('Giro máximo (rad/s, 0 = sem limite)'));
-  fc.add(L, 'frame', 0, 1, 0.01).name('Manter você na tela (0 = desliga, menor = mais no centro)');
-  fc.add(L, 'mouse', 0, 1, 0.01).name('Mouse ainda mexe (x)');
-  grow(fc.add(combat.lockSettings, 'range', 5, 80, 1).name('Alcance para travar (m)'));
-  fc.add(combat.lockSettings, 'switchOnDeath').name('Próximo alvo ao derrotar');
+  // (a câmera, inclusive a travada no alvo, fica na aba "Câmera": src/camera-panel.js)
 
   // golpes de cada arma (ajuste fino)
   const fm = gui.addFolder('Golpes');

@@ -207,6 +207,7 @@ document.addEventListener('fullscreenchange', () => {
   else navigator.keyboard?.unlock?.();
 });
 const tpc = new ThirdPersonCamera(camera, renderer.domElement);
+tpc.boneResolver = (name) => player.model.root.getObjectByName(name); // pivô da câmera: osso do personagem (painel dev → Câmera)
 // ---------- Teclas (registro central: o guia de teclas lê daqui) ----------
 keybinds.attach(renderer.domElement);
 keybinds.doc('Movimento', 'Andar', ['KeyW', 'KeyA', 'KeyS', 'KeyD']);
@@ -547,7 +548,7 @@ const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, cl
 // celular: começa e fica no Equilibrado (o F3 / botão de gráficos ainda deixa escolher outro)
 if (MOBILE) gfx.applyPreset('Equilibrado');
 const panel = createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
-  combatCtx: { combat, tpc, dummy, keyguide, player } });
+  combatCtx: { combat, tpc, dummy, keyguide, player, playerLooks } });
 
 // ---------- Multiplayer ----------
 if (MP) {

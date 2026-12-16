@@ -11,6 +11,8 @@ import { PLAYER_TUNE } from './tune.js';
 //   look:  boneco (cores) ou modelo importado (arquivo, altura, giro, ossos das mãos, ajuste da arma)
 //   anims: qual animação do modelo é cada estado (parado, andar, correr, pulo, voo, esquivas...)
 //   loops: { 'animação': true | false } (sem entrada = automático)
+//   skills: { idDoPoder: 'animação' }   animação de cada skill (esticada para a duração do poder)
+//   trims: { chave: [início, fim] }      parte da animação que toca (0..1): chave = estado ('run'), 'skill:id' ou 'move:arma:golpe'
 //   stats: velocidades de andar/correr e força do pulo
 //   moves: { arma: { golpe: { anim, dur, dmg, range, ... } } } por cima dos golpes de combat/weapons.js
 //          (só os campos que mudaram; o resto continua o padrão)
@@ -30,6 +32,8 @@ export const PLAYER_LOOK_DEFAULTS = {
   handBoneL: '',       // osso da mão esquerda
   handX: 0, handY: 0, handZ: 0,       // ajuste da arma na mão (m)
   handRX: 0, handRY: 0, handRZ: 0,    // giro da arma na mão (graus)
+  grabBone: '',        // osso onde o oponente fica preso no agarrão pelo pescoço (a mão que segura)
+  grabX: 0, grabY: 0, grabZ: 0,       // ajuste do ponto de agarrão em relação ao osso (m)
 };
 
 // estados de animação do jogador (nome → texto no editor)
@@ -39,12 +43,15 @@ export const PLAYER_ANIM_SLOTS = {
   attack: 'Golpe (sem animação própria)',
   dodgeBack: 'Esquiva para trás', dodgeFwd: 'Esquiva para frente', dodgeLeft: 'Esquiva para a esquerda', dodgeRight: 'Esquiva para a direita',
   hitLight: 'Levando golpe leve', hitHeavy: 'Levando golpe forte', clash: 'Choque de golpes', death: 'Morrendo',
+  landDive: 'Aterrissando (queda rápida)', landJump: 'Aterrissando (super pulo)',
+  jumpCharge: 'Segurando para pulo forte (estica até 100%)',
   parry: 'Aparando', grabReach: 'Tentando agarrar', grabHold: 'Segurando alguém', neckLift: 'Levantando pelo pescoço', neckPunch: 'Socando (segurando pelo pescoço)',
   grabSlam: 'Jogando no chão', grabThrow: 'Arremessando', grabbed: 'Agarrado', chokeHeld: 'Levantado pelo pescoço', knockdown: 'Derrubado',
 };
 export const PLAYER_ANIM_DEFAULTS = {
   ...Object.fromEntries(Object.keys(PLAYER_ANIM_SLOTS).map((k) => [k, ''])),
-  walkSpeed: 1, runSpeed: 1, fade: 0.18,
+  walkSpeed: 1, runSpeed: 1, fade: 0.18, landSpeed: 1, landCancel: 0.5,
+  chargeFromPress: true, // pulo forte: a animação cobre do apertar até a carga cheia (o último quadro = carga 100%); false = só depois do atraso
 };
 export const PLAYER_STATS_DEFAULTS = { walkSpeed: 4.5, runSpeed: 8.5, jump: 9.5 };
 
@@ -120,9 +127,16 @@ export function normalizePlayerDef(d) {
   const anims = pick(PLAYER_ANIM_DEFAULTS, d?.anims);
   const stats = pick(PLAYER_STATS_DEFAULTS, d?.stats);
   stats.walkSpeed = clamp(stats.walkSpeed, [0.5, 30]); stats.runSpeed = clamp(stats.runSpeed, [0.5, 60]); stats.jump = clamp(stats.jump, [0, 40]);
+  const skills = {}, trims = {};
+  if (isObj(d?.skills)) for (const [k, v] of Object.entries(d.skills).slice(0, 300)) if (typeof v === 'string' && v) skills[String(k).slice(0, 80)] = v.slice(0, 120);
+  if (isObj(d?.trims)) for (const [k, v] of Object.entries(d.trims).slice(0, 600)) {
+    if (!Array.isArray(v)) continue;
+    const a = clamp(+v[0], [0, 1]), b = clamp(+v[1], [0, 1]);
+    if (Number.isFinite(a) && Number.isFinite(b) && b - a >= 0.01 && (a > 0 || b < 1)) trims[String(k).slice(0, 100)] = [+a.toFixed(3), +b.toFixed(3)];
+  }
   const loops = {};
   if (isObj(d?.loops)) for (const [k, v] of Object.entries(d.loops).slice(0, 300)) if (typeof v === 'boolean') loops[String(k).slice(0, 120)] = v;
-  return { version: 1, look, anims, stats, loops, moves: normalizeMoves(d?.moves) };
+  return { version: 1, look, anims, stats, loops, skills, trims, moves: normalizeMoves(d?.moves) };
 }
 
 // ---------- aplicar no jogo (golpes e velocidades valem para todos os jogadores) ----------
@@ -162,8 +176,10 @@ export function applyPlayerDef(def) {
 }
 
 // animação do modelo para um clip procedural (golpe 'jab', esquiva 'dodgeBack'...)
-export function animForClip(def, clip) {
+// { name, key }: key identifica o estado para o início/fim (trims)
+export function animFor(def, clip) {
   for (const [w, moves] of Object.entries(def.moves)) for (const [id, o] of Object.entries(moves))
-    if (o.anim && BASE[w]?.[id]?.clip === clip) return o.anim;
-  return def.anims[clip] || '';
+    if (o.anim && BASE[w]?.[id]?.clip === clip) return { name: o.anim, key: `move:${w}:${id}` };
+  return { name: def.anims[clip] || '', key: clip };
 }
+export const animForClip = (def, clip) => animFor(def, clip).name;

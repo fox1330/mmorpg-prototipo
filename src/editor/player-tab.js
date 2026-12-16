@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { el, num, check, select, color, section, button } from './form.js';
-import { Player } from '../player.js';
+import { Player, HIGH_JUMP } from '../player.js';
 import { createWeaponHolder, WEAPONS } from '../combat/weapons.js';
 import { createProceduralAnimator } from '../combat/anim/animator.js';
 import { normalizePlayerDef, PLAYER_ANIM_SLOTS, moveList, flatMove, MOVE_FIELDS } from '../playerdef/defaults.js';
 import { createPlayerSkin } from '../playerdef/skin.js';
 import { loadCreatureAssets, forgetAssets } from '../creatures/view.js';
 import { SUPPORTED } from '../models.js';
+import { combatSettings } from '../combat/core.js';
 
 // ---------------------------------------------------------------------------
 // Editor do jogador: aparência (boneco com cores ou modelo importado), qual animação do modelo
@@ -24,6 +25,8 @@ const AUTO = {
   fly: /fly|hover|voo|voar|float/i, dive: /dive|mergulh/i, cast: /cast|spell|magic|poder|power/i, roar: /roar|rug|shout|taunt|power.?up/i,
   attack: /attack|punch|slash|soco|ataq|golpe|strike/i, dodgeBack: /dodge|roll|esquiv|evade/i, hitLight: /hit|hurt|react|dano|impact/i,
   hitHeavy: /heavy.?hit|stagger/i, knockdown: /knock|derrub|fall.?down|lying/i, parry: /parry|block|guard|apar/i, grabHold: /grab|agarr|hold/i,
+  jumpCharge: /charge|crouch|agach|squat|prepar|windup/i,
+  landDive: /land.*(dive|fast|hard|heavy)|(hard|heavy|crash|slam).?land/i, landJump: /land|aterr/i,
   neckLift: /choke|strangl|neck|pesco/i, grabThrow: /throw|arrem/i, death: /death|die|dead|dying|morr/i,
 };
 const REACT = ['dodgeBack', 'dodgeFwd', 'dodgeLeft', 'dodgeRight', 'hitLight', 'hitHeavy', 'clash',
@@ -77,7 +80,9 @@ export function createPlayerTab(E) {
 
   // ---------- cena ----------
   let renderer = null, scene, camera, orbit, raf = 0, visible = false;
-  let pc = null, holder = null, animator = null, skin = null, area = null, areaKey = '';
+  let pc = null, holder = null, animator = null, skin = null, area = null, areaKey = '', heldDummy = null;
+  const _gv = new THREE.Vector3();
+  const HELD_MODES = ['react:grabHold', 'react:neckLift', 'react:neckPunch', 'react:grabSlam', 'react:grabThrow'];
   const areaMat = new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false });
   const tune = { walk: 4.5, run: 8.5, jump: 9.5 };
   function initScene() {
@@ -86,6 +91,9 @@ export function createPlayerTab(E) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1a222c);
+    // oponente de mentira (1,8 m) preso no ponto de agarrão, só nas poses de agarrão
+    heldDummy = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.2, 4, 12), new THREE.MeshStandardMaterial({ color: 0xd8a060, transparent: true, opacity: 0.55 }));
+    heldDummy.visible = false; scene.add(heldDummy);
     camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
     scene.add(new THREE.HemisphereLight(0xdde8ff, 0x3a3026, 1.3));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -132,7 +140,7 @@ export function createPlayerTab(E) {
   function rebuildSkin() {
     skin?.dispose(); skin = null;
     if (!pc || !draft || !draft.look.useModel || !(pending.model || draft.look.model)) return;
-    skin = createPlayerSkin(pc, draft, { assets: assetsP, isDead: () => prev.mode === 'death' });
+    skin = createPlayerSkin(pc, draft, { assets: assetsP, isDead: () => prev.mode === 'death', marker: true });
     const s = skin;
     Promise.resolve(s.ready).then(() => { if (s === skin) renderForm(true); }).catch(() => {});
   }
@@ -162,10 +170,11 @@ export function createPlayerTab(E) {
     // ossos das mãos pelo nome (Mixamo: mixamorigRightHand)
     // prefere ossos que deformam a malha (Rigify: DEF-, Mixamo: mixamorig)
     const bones = [...(skin?.bones || [])].sort((a, b) => (/^DEF|mixamo/i.test(b) ? 1 : 0) - (/^DEF|mixamo/i.test(a) ? 1 : 0));
-    const before = draft.look.handBoneR + '|' + draft.look.handBoneL;
+    const before = draft.look.handBoneR + '|' + draft.look.handBoneL + '|' + draft.look.grabBone;
     draft.look.handBoneR ||= bones.find((b) => /right.?hand$|hand.?r$|r.?hand$|mao.?d/i.test(b)) || '';
     draft.look.handBoneL ||= bones.find((b) => /left.?hand$|hand.?l$|l.?hand$|mao.?e/i.test(b)) || '';
-    if (before !== draft.look.handBoneR + '|' + draft.look.handBoneL) rebuildSkin(); // a arma vai para o osso novo
+    draft.look.grabBone ||= draft.look.handBoneL || draft.look.handBoneR; // ponto de agarrão: a mão esquerda, até você ajustar
+    if (before !== draft.look.handBoneR + '|' + draft.look.handBoneL + '|' + draft.look.grabBone) rebuildSkin(); // a arma vai para o osso novo
     changed();
   }
   function pickFiles(accept, fn) {
@@ -189,11 +198,30 @@ export function createPlayerTab(E) {
     });
   }
 
+  // início e fim da animação de um estado (fração do clip que toca); chave = estado, 'skill:id' ou 'move:arma:golpe'
+  function trimRow(key) {
+    const d = draft; d.trims ||= {};
+    const t0 = d.trims[key] || [0, 1];
+    const o = { from: Math.round(t0[0] * 100), to: Math.round(t0[1] * 100) };
+    const text = () => (o.from > 0 || o.to < 100 ? `✂ toca de ${o.from}% a ${o.to}%` : '✂ início e fim');
+    const sum = el('span', {}, text());
+    const set = () => {
+      const a = Math.min(o.from, o.to - 1) / 100, b = Math.max(o.to, o.from + 1) / 100;
+      if (a <= 0 && b >= 1) delete d.trims[key]; else d.trims[key] = [+a.toFixed(3), +Math.min(1, b).toFixed(3)];
+      sum.textContent = text(); skin?.restart(); changed();
+    };
+    return el('details', { class: 'ed-trim', style: 'margin:0 0 4px 14px' },
+      el('summary', { style: 'cursor:pointer;opacity:.8;font-size:11px' }, sum),
+      num(o, 'from', 'Começa em (%)', { min: 0, max: 100, step: 1, hint: 'Parte do clip em que a animação começa. Vale só para este estado.', onChange: set }),
+      num(o, 'to', 'Termina em (%)', { min: 0, max: 100, step: 1, hint: 'Parte do clip em que a animação termina (em laço, volta ao começo daqui).', onChange: set }));
+  }
+
   // ---------- modos da pré-visualização ----------
   function fillModes() {
     const opts = [['idle', 'Parado'], ['walk', 'Andando'], ['run', 'Correndo'], ['jump', 'Pulando'], ['fall', 'Caindo'],
-      ['fly', 'Voando parado'], ['flyFast', 'Voando rápido'], ['dive', 'Queda rápida'], ['cast', 'Usando poder'], ['roar', 'Transformando'], ['death', 'Morrendo']];
+      ['fly', 'Voando parado'], ['flyFast', 'Voando rápido'], ['dive', 'Queda rápida'], ['jumpCharge', 'Segurando para pulo forte'], ['landDive', 'Aterrissagem: queda rápida'], ['landJump', 'Aterrissagem: super pulo'], ['cast', 'Usando poder'], ['roar', 'Transformando'], ['death', 'Morrendo']];
     for (const c of REACT) opts.push(['react:' + c, '↯ ' + PLAYER_ANIM_SLOTS[c]]);
+    for (const p of E.powers?.list || []) opts.push(['power:' + p.id, `✨ ${p.name || p.id}`]);
     for (const m of moveList()) opts.push([`move:${m.w}:${m.id}`, `⚔ ${m.icon} ${m.weapon}: ${m.name}`]);
     for (const n of clipNames()) opts.push(['clip:' + n, '🎞 ' + n]);
     modeSel.innerHTML = '';
@@ -245,7 +273,7 @@ export function createPlayerTab(E) {
     if (!pc || !draft) return;
     tune.walk = draft.stats.walkSpeed; tune.run = draft.stats.runSpeed; tune.jump = draft.stats.jump;
     const m = prev.mode, live = prev.playing ? dt : 0;
-    pc.velocity.set(0, 0, 0); pc.grounded = true; pc.flying = false; pc.diving = false;
+    pc.velocity.set(0, 0, 0); pc.grounded = true; pc.flying = false; pc.diving = false; pc.jumpCharge = 0; pc.jumpHold = 0;
     if (skin) skin.force = '';
     const mv = curMove();
     tLabel.textContent = '';
@@ -257,7 +285,21 @@ export function createPlayerTab(E) {
     else if (m === 'flyFast') { pc.flying = true; pc.velocity.z = pc.fly.speed * 1.2; }
     else if (m === 'dive') { pc.grounded = false; pc.diving = true; pc.velocity.y = -20; }
     else if (m.startsWith('clip:')) { if (skin) skin.force = m.slice(5); }
-    else if (m === 'cast' || m === 'roar' || m.startsWith('react:') || mv) {
+    else if (m === 'jumpCharge') {
+      // a carga sobe de 0 a 100% no tempo real do jogo; segura um instante cheia e recomeça
+      prev.t = (prev.t || 0) + live;
+      pc.jumpHold = prev.t % (HIGH_JUMP.holdDelay + HIGH_JUMP.chargeTime + 0.7);
+      pc.jumpCharge = Math.min(1, Math.max(0, (pc.jumpHold - HIGH_JUMP.holdDelay) / HIGH_JUMP.chargeTime));
+      tLabel.textContent = `carga ${Math.round(pc.jumpCharge * 100)}% · ${pc.jumpHold.toFixed(2)} s`;
+    }
+    else if (m === 'landDive' || m === 'landJump') {
+      // aterrissagem: toca, espera um pouco e toca de novo
+      if (skin && !skin.landing) {
+        prev.pause += live;
+        if (prev.pause > 0.6 || !prev.playing) { prev.pause = 0; skin.playLand(m === 'landJump' ? 'jump' : 'dive'); }
+      }
+    }
+    else if (m === 'cast' || m === 'roar' || m.startsWith('react:') || m.startsWith('power:') || mv) {
       // ação que se repete: toca, espera um pouco e toca de novo
       const dur = mv ? mv.f.dur : m.startsWith('react:') ? (REACT_DUR[m.slice(6)] || 0.45) : 1.2;
       if (mv) holder.set(mv.w);
@@ -267,6 +309,7 @@ export function createPlayerTab(E) {
           prev.pause = 0;
           if (mv) animator.play(mv.clip, { dur });
           else if (m.startsWith('react:')) animator.play(m.slice(6), { dur });
+          else if (m.startsWith('power:')) pc.playAction({ dur, power: m.slice(6), pose() {} });
           else pc.playAction({ dur, roar: m === 'roar', pose() {} });
         }
       }
@@ -287,6 +330,15 @@ export function createPlayerTab(E) {
     pc.position.set(0, 0, 0); pc.facing = 0;
     pc.object.position.set(0, 0, 0); pc.object.rotation.y = 0;
     skin?.update(live);
+    if (heldDummy) {
+      const show = !!skin?.hasGrab && HELD_MODES.includes(m);
+      heldDummy.visible = show;
+      if (show) {
+        skin.grabPoint(_gv);
+        const H = 1.8, neck = combatSettings().grabNeck;
+        heldDummy.position.set(_gv.x, _gv.y - (H * neck - H / 2), _gv.z);
+      }
+    }
     drawArea(mv ? mv.f : null, mv && pc.action && prev.u >= mv.f.hitFrom && prev.u <= mv.f.hitTo);
   }
   function loop() {
@@ -323,6 +375,16 @@ export function createPlayerTab(E) {
       const saved = await api.savePlayer(draft);
       if (uploaded) forgetAssets();
       pending = { model: null, anims: [] };
+      // servidor com versão antiga do código (iniciado antes de uma atualização) descarta os campos novos
+      // ao salvar: não joga as suas escolhas fora, avisa para reiniciar o servidor
+      const mine = normalizePlayerDef(draft);
+      if (JSON.stringify(mine) !== JSON.stringify(saved)) {
+        looks?.set(mine);
+        draft = clone(mine);
+        buildChar(); loadAssets(); renderForm();
+        say('O servidor está rodando uma versão antiga e não guardou tudo (ex.: aterrissagem, pulo forte, skills, início/fim, ponto de agarrão). Reinicie o servidor (node server.js) e salve de novo: suas escolhas continuam aqui.', 'err');
+        return false;
+      }
       looks?.set(saved);  // vale na hora aqui (no multiplayer o servidor também manda para todos)
       draft = clone(saved);
       dirty = false;
@@ -398,6 +460,15 @@ export function createPlayerTab(E) {
         N(d.look, 'handRZ', 'Arma: giro Z (°)', { min: -180, max: 180, step: 1 }),
         el('div', { class: 'ed-row' }, button('Ver com a espada', () => { holder.set('sword'); setMode('idle'); })));
       sl.body.append(sh);
+      // ponto de agarrão: onde o oponente fica preso no golpe de segurar pelo pescoço
+      const sg = section('Ponto de agarrão (pescoço)', false);
+      sg.body.append(el('div', { class: 'ed-note' }, 'O oponente é segurado por este ponto do rig: o pescoço dele fica exatamente aqui, em qualquer animação. A bolinha vermelha mostra o ponto; nas poses "Levantando pelo pescoço", "Socando", "Jogando no chão" e "Arremessando" aparece um oponente de teste. Vale no solo; no multiplayer o servidor ainda usa a altura fixa.'),
+        Sel(d.look, 'grabBone', 'Osso que segura', bOpts, { onChange: () => rebuildSkin() }),
+        N(d.look, 'grabX', 'Ajuste X (m)', { min: -0.6, max: 0.6, step: 0.005 }),
+        N(d.look, 'grabY', 'Ajuste Y (m)', { min: -0.6, max: 0.6, step: 0.005 }),
+        N(d.look, 'grabZ', 'Ajuste Z (m)', { min: -0.6, max: 0.6, step: 0.005 }),
+        el('div', { class: 'ed-row' }, button('Ver segurando', () => setMode('react:neckLift'))));
+      sl.body.append(sg);
     }
     form.append(sl);
 
@@ -413,12 +484,34 @@ export function createPlayerTab(E) {
     if (d.look.useModel) {
       const sa = section('Animações de cada estado', true, el('button', { class: 'ed-mini', onclick: (e) => { e.preventDefault(); guess(); renderForm(true); }, title: 'Escolhe pelas palavras no nome (só os vazios)' }, '✨ adivinhar'));
       sa.body.append(el('div', { class: 'ed-note' }, 'Vazio = usa o mais parecido (ou fica parado). Golpes têm a animação própria no cartão de cada golpe, abaixo.'));
-      for (const [slot, label] of Object.entries(PLAYER_ANIM_SLOTS)) sa.body.append(Sel(d.anims, slot, label, clipOpts(), { onChange: () => skin?.restart() }));
+      for (const [slot, label] of Object.entries(PLAYER_ANIM_SLOTS)) {
+        sa.body.append(Sel(d.anims, slot, label, clipOpts(), { onChange: (v) => { if (!v) delete d.trims?.[slot]; skin?.restart(); renderForm(true); } }));
+        if (d.anims[slot]) sa.body.append(trimRow(slot));
+      }
       sa.body.append(
         N(d.anims, 'walkSpeed', 'Velocidade andar (x)', { min: 0.1, max: 4, step: 0.05, hint: 'Ajuste para os pés não escorregarem.' }),
         N(d.anims, 'runSpeed', 'Velocidade correr (x)', { min: 0.1, max: 4, step: 0.05 }),
-        N(d.anims, 'fade', 'Transição (s)', { min: 0, max: 1, step: 0.01 }));
+        N(d.anims, 'fade', 'Transição (s)', { min: 0, max: 1, step: 0.01 }),
+        C(d.anims, 'chargeFromPress', 'Pulo forte: animação desde o apertar', { hint: 'Ligado: a animação cobre do apertar até a carga cheia (inclui o atraso de ' + HIGH_JUMP.holdDelay + ' s) e o último quadro cai exatamente na carga 100%, mais lenta ou mais rápida conforme o tempo. Desligado: começa só quando a carga começa.' }),
+        N(d.anims, 'landSpeed', 'Velocidade da aterrissagem (x)', { min: 0.1, max: 4, step: 0.05, hint: 'Vale para as duas animações de aterrissagem (queda rápida e super pulo).' }),
+        N(d.anims, 'landCancel', 'Pode sair andando a partir de (fração)', { min: 0, max: 1, step: 0.05, hint: 'Depois dessa parte da animação, andar corta a aterrissagem. 1 = sempre toca inteira.' }));
       form.append(sa);
+      // animação de cada skill (poder)
+      const plist = E.powers?.list || [];
+      if (plist.length) {
+        d.skills ||= {};
+        const ss = section('Animação de cada skill', false);
+        ss.body.append(el('div', { class: 'ed-note' }, 'A animação é esticada para durar o tempo que o poder leva para sair. Sem escolha, usa "Usando poder". Use ✂ para escolher onde a animação começa e termina.'));
+        for (const p of plist) {
+          const o = { v: d.skills[p.id] || '' };
+          ss.body.append(Sel(o, 'v', `${p.icon || ''} ${p.name || p.id}`, clipOpts('— sem animação própria —'), { onChange: (v) => {
+            if (v) d.skills[p.id] = v; else { delete d.skills[p.id]; delete d.trims?.['skill:' + p.id]; }
+            skin?.restart(); renderForm(true);
+          } }));
+          if (o.v) ss.body.append(trimRow('skill:' + p.id), el('div', { class: 'ed-row', style: 'margin-left:14px' }, button('▶ ver', () => setMode('power:' + p.id))));
+        }
+        form.append(ss);
+      }
       if (clipNames().length) {
         const sp = section('Loop das animações', loopsOpen);
         sp.addEventListener('toggle', () => { loopsOpen = sp.open; });
@@ -478,6 +571,7 @@ export function createPlayerTab(E) {
         if (v && dur && d.loops[v] !== true) { f.dur = +Math.min(MOVE_FIELDS.dur[1], Math.max(MOVE_FIELDS.dur[0], dur)).toFixed(2); }
         store(); renderForm(true);
       } }));
+      if (f.anim) body.append(trimRow(key));
     }
     body.append(
       N('dur'), N('cancel'),

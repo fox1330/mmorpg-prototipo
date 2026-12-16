@@ -4,6 +4,7 @@ import { PRESETS } from './graphics.js';
 import { ELEMENTS } from './powers/elements.js';
 import { CLOUD_MODES } from './clouds.js';
 import { buildCombatPanel } from './combat/panel.js';
+import { buildCameraPanel } from './camera-panel.js';
 
 // ---------------------------------------------------------------------------
 // Painel dev: abas no topo, busca, visual escuro e compacto.
@@ -15,6 +16,17 @@ style.textContent = `
   #dev { position: fixed; top: 10px; right: 10px; width: 312px; max-height: calc(100vh - 20px); z-index: 20; display: flex; flex-direction: column;
     background: rgba(16,18,22,.86); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.08); border-radius: 12px;
     box-shadow: 0 10px 30px rgba(0,0,0,.45); font-family: system-ui, sans-serif; color: #dfe3ea; overflow: hidden; }
+  #dev .dev-body { flex: 1 1 auto; min-height: 0; }
+  #dev .rz { position: absolute; z-index: 3; touch-action: none; }
+  #dev .rz.l { left: 0; top: 14px; bottom: 14px; width: 7px; cursor: ew-resize; }
+  #dev .rz.r { right: 0; top: 14px; bottom: 14px; width: 7px; cursor: ew-resize; }
+  #dev .rz.b { left: 14px; right: 14px; bottom: 0; height: 7px; cursor: ns-resize; }
+  #dev .rz.bl { left: 0; bottom: 0; width: 16px; height: 16px; cursor: nesw-resize; }
+  #dev .rz.br { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; }
+  #dev .rz.br::after { content: ''; position: absolute; right: 3px; bottom: 3px; width: 8px; height: 8px; border-right: 2px solid rgba(255,255,255,.35); border-bottom: 2px solid rgba(255,255,255,.35); }
+  #dev .rz:hover { background: rgba(106,168,255,.25); }
+  #dev.min .rz.b, #dev.min .rz.bl, #dev.min .rz.br { display: none; }
+  #dev.min.sized { height: auto !important; }
   #dev.min .dev-body, #dev.min .dev-tabs, #dev.min .dev-search { display: none; }
   #dev .dev-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px 7px 14px; cursor: move; user-select: none; }
   #dev .dev-head b { font: 700 12px system-ui, sans-serif; letter-spacing: .6px; text-transform: uppercase; opacity: .8; flex: 1; }
@@ -24,7 +36,7 @@ style.textContent = `
   #dev .dev-search input { width: 100%; box-sizing: border-box; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); border-radius: 8px;
     color: #eef; padding: 6px 10px; font: 13px system-ui, sans-serif; outline: none; }
   #dev .dev-search input:focus { border-color: #6aa8ff; background: rgba(255,255,255,.09); }
-  #dev .dev-tabs { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; padding: 0 8px 8px; }
+  #dev .dev-tabs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; padding: 0 8px 8px; }
   #dev .dev-tabs button { background: transparent; border: 0; border-radius: 8px; color: #9aa3b2; cursor: pointer; padding: 5px 0 4px; font: 600 10px system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 1px; }
   #dev .dev-tabs button span { font-size: 16px; line-height: 18px; filter: grayscale(.6); }
   #dev .dev-tabs button:hover { background: rgba(255,255,255,.06); color: #dde; }
@@ -59,7 +71,7 @@ document.head.appendChild(style);
 
 const TABS = [
   ['visual', '🎨', 'Visual'], ['world', '🌍', 'Mundo'], ['beings', '🐺', 'Seres'],
-  ['life', '❤️', 'Vida'], ['combat', '⚔️', 'Combate'], ['powers', '✨', 'Poderes'], ['tools', '🛠', 'Extras'],
+  ['life', '❤️', 'Vida'], ['combat', '⚔️', 'Combate'], ['camera', '📷', 'Câmera'], ['powers', '✨', 'Poderes'], ['tools', '🛠', 'Extras'],
 ];
 const SAVE = 'devpanel.v2';
 const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE)) || {}; } catch { return {}; } })();
@@ -223,6 +235,31 @@ function createShell() {
   root.querySelector('[data-a=save]').onclick = save;
   root.querySelector('[data-a=reset]').onclick = reset;
 
+  // esticar o painel: bordas esquerda/direita (largura), de baixo (altura) e os cantos
+  const MINW = 260, MINH = 160;
+  const applySize = (w, h) => {
+    if (w) root.style.width = Math.max(MINW, Math.min(innerWidth - 10, w)) + 'px';
+    if (h) { root.style.height = Math.max(MINH, Math.min(innerHeight - 10, h)) + 'px'; root.style.maxHeight = 'none'; root.classList.add('sized'); }
+  };
+  for (const side of ['l', 'r', 'b', 'bl', 'br']) {
+    const h = document.createElement('div'); h.className = 'rz ' + side; root.appendChild(h);
+    h.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const r = root.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+      root.style.left = r.left + 'px'; root.style.top = r.top + 'px'; root.style.right = 'auto';
+      const move = (ev) => {
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        if (side.includes('l')) { const w = Math.max(MINW, Math.min(r.right, r.width - dx)); root.style.left = (r.right - w) + 'px'; applySize(w, 0); }
+        if (side.includes('r')) applySize(r.width + dx, 0);
+        if (side.includes('b')) applySize(0, r.height + dy);
+        const b = root.getBoundingClientRect(); saved.pos = [b.left, b.top]; saved.size = [b.width, root.classList.contains('sized') ? b.height : 0];
+      };
+      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); persist(); };
+      addEventListener('pointermove', move); addEventListener('pointerup', up);
+    });
+  }
+  if (saved.size) applySize(saved.size[0], saved.size[1]);
+
   if (saved.pos) { root.style.left = saved.pos[0] + 'px'; root.style.top = saved.pos[1] + 'px'; root.style.right = 'auto'; }
   if (saved.min) root.classList.add('min');
   if (saved.hidden) root.style.display = 'none';
@@ -281,6 +318,20 @@ function expandable(ctrl) {
   ctrl.domElement.addEventListener('blur', grow, true);
   return ctrl;
 }
+
+// SEM LIMITE MÁXIMO em nenhum parâmetro: todo controle numérico do painel (de qualquer aba, pasta ou
+// painel de outros módulos) passa por aqui. O máximo do slider é só a escala visual: digitar um valor maior
+// aumenta o slider, e soltar o slider no fim da barra estica a escala (dobra) para dar mais espaço.
+const _add = GUI.prototype.add;
+GUI.prototype.add = function (...a) {
+  const c = _add.apply(this, a);
+  if (c && c.$input && typeof c.max === 'function' && c._hasSlider && !c._unlimited) {
+    c._unlimited = true;
+    expandable(c);
+    c.domElement.addEventListener('pointerup', () => { if (c.getValue() >= c._max && c._max > 0) c.max(c._max * 2); }, true);
+  }
+  return c;
+};
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
 export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
@@ -949,6 +1000,7 @@ export function createDevPanel({ wind, shake, leaves, grass, werewolf, player, d
 
   // ================= COMBATE =================
   if (combatCtx) buildCombatPanel(T('combat'), combatCtx, expandable);
+  if (combatCtx) buildCameraPanel(T('camera'), combatCtx, expandable);
 
   shell.finish();
   addEventListener('keydown', (e) => {

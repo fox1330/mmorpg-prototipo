@@ -29,6 +29,7 @@ import { terrainHeight } from '../terrain.js';
 // ---------------------------------------------------------------------------
 
 const V = new THREE.Vector3();
+const _gp = new THREE.Vector3(); // ponto de agarrão do rig (holdPoint)
 const angTo = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -525,6 +526,12 @@ export function createFighter({ name, character, life, animator, weapons, world,
     holdPoint(out, L) {
       const g = this.grab, p = character.position, f = character.facing;
       const half = (L.height || 1.8) * 0.5, d = (L.radius || 0.4) + 0.42;
+      // modelo importado com ponto de agarrão: o pescoço de quem é preso fica exatamente no ponto marcado no rig
+      const sk = character.model?.skinGrab;
+      if (sk && S.grabSocket && g && g.phase !== 'reach') {
+        sk(_gp);
+        return out.set(_gp.x, _gp.y - ((L.height || 1.8) * S.grabNeck - half), _gp.z);
+      }
       let up = 0, fw = d;
       if (g) {
         const u = g.dur ? g.t / g.dur : 0;

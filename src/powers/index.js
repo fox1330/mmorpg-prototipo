@@ -284,6 +284,8 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       return v.lengthSq() > 1e-4 ? v.normalize() : camera.getWorldDirection(v);
     },
   };
+  // marca o corpo por 0,6 s: a ação (playAction) criada pelo poder leva o id da skill
+  function tagPower(body, id) { if (body && body.playAction && body.update) body.powerTag = { id, t: 0.6 }; }
   function use(id) {
     const p = typeof id === 'string' ? registry.find((x) => x.id === id) : id;
     if (!p || !settings.enabled) return false;
@@ -301,6 +303,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     // multiplayer: avisa antes de lançar (mira e direção da câmera no momento)
     if (world.onCast) world.onCast(p, { aim: aim(), dir: castCam.getWorldDirection(new THREE.Vector3()), from: player.position.clone(), ray: aimRay() });
     // Power Up, Técnica...: o poder sai maior e mais forte
+    tagPower(player, p.id);
     const inst = p.cast({ ...ctx, camera: castCam, self: world.playerLife, net: (d) => world.onPowerNet?.(player, p.id, d) }, scaleSettings(p.settings, scaleOf(player)));
     if (inst) active.push({ update: (dt) => inst.update(dt), inst, body: player, id: p.id });
     stowFor(p, player, p.settings);
@@ -327,6 +330,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife, spare }),
       aimRay: ray, damage: (e, n, o) => (spare?.(e) ? { killed: false } : damageLife(e, n, o, casterLife)), self: casterLife, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
     const s = scaleSettings(p.settings, scale);
+    tagPower(caster, p.id);
     const inst = wrap(() => p.cast(ctxR, s));
     stowFor(p, caster, p.settings);
     if (inst) active.push({ update: (dt) => wrap(() => inst.update(dt)), inst, body: caster, id: p.id, wrap });

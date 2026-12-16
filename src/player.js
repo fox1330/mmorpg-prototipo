@@ -17,7 +17,11 @@ export { PLAYER_TUNE } from './playerdef/tune.js'; // velocidades dos jogadores 
 // Quanto mais carregado, mais alto e maior o impacto ao cair (impactMin..impactMax = velocidade usada no impacto da queda rápida)
 // dash no ar: apertar Shift no ar SOMA um impulso à velocidade atual (dashMul vem da Agilidade).
 // time: por esse tempo o controle do ar não freia o impulso (depois a velocidade volta ao normal aos poucos)
-export const AIR_DASH = { enabled: true, speed: 24, time: 0.22, count: 1, impact: true, shake: 0.35, fx: 1 }; // impact: efeito do impacto ao dar o dash (tremor leve + onda de ar + faíscas)
+// cooldown: espera entre dashes (s) · minHeight: altura mínima do chão (m) · lift: impulso vertical somado (m/s)
+// maxSpeed: teto da velocidade horizontal depois de somar (0 = sem teto)
+// endSoft: tempo (s) que o atrito do ar leva para voltar ao normal depois do dash (0 = volta de uma vez = para abrupto) · glide: atrito logo que o dash acaba (0 = nenhum, desliza livre; 1 = já normal)
+// brakeForce: força do freio (0..1 = parte do impulso do dash que é tirada; 0 = sem freio) · brakeTime: em quanto tempo o freio tira isso (s) — força/tempo = desaceleração · timeAgi: o quanto a Agilidade também alonga o tempo (0 = nada) · faceDir: vira o corpo para a direção · noDir: sem direção usa 0 = câmera, 1 = para onde olha
+export const AIR_DASH = { enabled: true, speed: 24, time: 0.22, count: 1, cooldown: 0, minHeight: 0, lift: 0, maxSpeed: 0, endSoft: 0.45, glide: 0.1, brakeForce: 0, brakeTime: 0.3, timeAgi: 0, faceDir: true, noDir: 0, impact: true, shake: 0.35, fx: 1 }; // impact: efeito do impacto ao dar o dash (tremor leve + onda de ar + faíscas)
 export const HIGH_JUMP = { enabled: true, mul: 1.6, charge: true, chargeTime: 1.2, chargeMul: 2.4, impactMin: 16, impactMax: 52, impactFrom: 0.15, takeoff: 0.5, slow: 0.15, holdDelay: 0.2 };
 // takeoff: força do impacto na saída do chão (x da força da queda); slow: velocidade enquanto carrega (x)
 const BASE_TUNE = { walk: WALK_SPEED, run: RUN_SPEED, jump: JUMP_VEL };
@@ -53,6 +57,7 @@ export function buildModel({ skinColor = 0xf0c9a0, clothColor = 0x2f5fa8, pantsC
 
   // Cabeça
   const head = new THREE.Group(); head.position.y = 0.9; torso.add(head);
+  torso.name = 'torso'; head.name = 'head';
   mk(new THREE.SphereGeometry(0.22, 20, 16), skin, head, 0, 0.12, 0);
   mk(new THREE.SphereGeometry(0.035, 8, 8), dark, head, -0.08, 0.15, 0.19);
   mk(new THREE.SphereGeometry(0.035, 8, 8), dark, head, 0.08, 0.15, 0.19);
@@ -99,6 +104,7 @@ export class Player {
     this.dive = null;         // configurações (dive.settings) ou null = desligado
     this.diving = false;
     this.onDiveLand = null;   // (corpo, velocidade da queda)
+    this.landEvent = null;    // { kind: 'dive' | 'jump', n, speed }: última aterrissagem forte (o modelo importado toca a animação)
     this.object.position.copy(this.position);
     // Ação em andamento (poderes, golpes): pose por cima da animação normal
     // { dur, pose(model, t, w), lockMove, face (ângulo ou função), drive(t) -> velocidade {x,z} no mundo,
@@ -129,7 +135,10 @@ export class Player {
     if (this.action && this.action.drive) this.action.drive = () => ({ x: 0, z: 0, accel: 60 });
   }
 
-  playAction(a) { this.action = { t: 0, ...a }; }
+  playAction(a) {
+    this.action = { t: 0, ...a };
+    if (!a.power && this.powerTag) this.action.power = this.powerTag.id; // qual skill está sendo usada (o modelo importado toca a animação dela)
+  }
 
   // Posição da mão no mundo (side: 'L' ou 'R')
   handPos(side = 'R', out = new THREE.Vector3()) {
@@ -198,13 +207,28 @@ export class Player {
 
     // dash no ar: Shift apertado (não segurado) com o corpo solto no ar
     if (this.grounded) this.airDashes = 0;
-    if (this.dashT > 0) this.dashT -= dt;
-    if (AIR_DASH.enabled && !this.grounded && input.run && !this._runPrev && !input.walkOnly && (this.airDashes || 0) < AIR_DASH.count && !(this.action && this.action.lockMove) && !(this.jumpCharge > 0)) {
-      const dx = len > 1e-4 ? mx : fx, dz = len > 1e-4 ? mz : fz, dl = Math.hypot(dx, dz) || 1;
+    // freio: quando o dash acaba, tira brakeForce (0..1) do impulso somado, ao longo de brakeTime segundos
+    if (this.dashT > 0) { this.dashT -= dt; if (this.dashT <= 0 && this.dashAdd && AIR_DASH.brakeForce > 0) this.dashBrake = { x: this.dashAdd.x * AIR_DASH.brakeForce, z: this.dashAdd.z * AIR_DASH.brakeForce, left: Math.max(0.02, AIR_DASH.brakeTime) }; if (this.dashT <= 0) { this.dashAdd = null; this.dashSince = 0; } }
+    if (this.grounded) this.dashSince = null; else if (this.dashSince != null) this.dashSince += dt;
+    this.dashCd = Math.max(0, (this.dashCd || 0) - dt);
+    if (this.powerTag && (this.powerTag.t -= dt) <= 0) this.powerTag = null;
+    const bk = this.dashBrake;
+    if (bk) {
+      if (this.grounded) this.dashBrake = null;
+      else { const k = Math.min(1, dt / bk.left); this.velocity.x -= bk.x * k; this.velocity.z -= bk.z * k; bk.x *= 1 - k; bk.z *= 1 - k; bk.left -= dt; if (bk.left <= 1e-4) this.dashBrake = null; }
+    }
+    if (AIR_DASH.enabled && !this.grounded && this.dashCd <= 0 && this.heightAboveGround >= AIR_DASH.minHeight && input.run && !this._runPrev && !input.walkOnly && (this.airDashes || 0) < AIR_DASH.count && !(this.action && this.action.lockMove) && !(this.jumpCharge > 0)) {
+      const ff = AIR_DASH.noDir >= 0.5 ? Math.sin(this.facing) : fx, fz2 = AIR_DASH.noDir >= 0.5 ? Math.cos(this.facing) : fz;
+      const dx = len > 1e-4 ? mx : ff, dz = len > 1e-4 ? mz : fz2, dl = Math.hypot(dx, dz) || 1;
       const sp = AIR_DASH.speed * (this.dashMul || 1);
-      this.velocity.x += dx / dl * sp; this.velocity.z += dz / dl * sp; // soma; a vertical não muda
-      this.dashT = AIR_DASH.time; this.airDashes = (this.airDashes || 0) + 1;
-      this.facing = Math.atan2(dx, dz);
+      const ox = this.velocity.x, oz = this.velocity.z;
+      this.velocity.x += dx / dl * sp; this.velocity.z += dz / dl * sp; // soma à velocidade atual
+      if (AIR_DASH.maxSpeed > 0) { const hs = Math.hypot(this.velocity.x, this.velocity.z); if (hs > AIR_DASH.maxSpeed) { this.velocity.x *= AIR_DASH.maxSpeed / hs; this.velocity.z *= AIR_DASH.maxSpeed / hs; } }
+      this.dashAdd = { x: this.velocity.x - ox, z: this.velocity.z - oz };
+      if (AIR_DASH.lift) this.velocity.y += AIR_DASH.lift * (this.dashMul || 1);
+      this.dashT = AIR_DASH.time * (1 + (Math.max(1, this.dashMul || 1) - 1) * AIR_DASH.timeAgi);
+      this.dashCd = AIR_DASH.cooldown; this.airDashes = (this.airDashes || 0) + 1;
+      if (AIR_DASH.faceDir) this.facing = Math.atan2(dx, dz);
       this.onAirDash?.(this, { x: dx / dl, z: dz / dl, speed: sp });
     }
     this._runPrev = !!input.run;
@@ -220,7 +244,13 @@ export class Player {
     const dashing = this.dashT > 0 && !this.grounded;
 
     // Aproximação exponencial (independente de framerate)
-    const k = dashing ? 0 : 1 - Math.exp(-acc * (this.grounded || drv ? 1 : AIR_CONTROL) * dt); // dash: o impulso não é freado
+    // depois do dash o atrito do ar volta aos poucos (rampa suave), em vez de voltar de uma vez
+    let soft = 1;
+    if (!this.grounded && !drv && this.dashSince != null && AIR_DASH.endSoft > 0) {
+      const u = Math.min(1, this.dashSince / AIR_DASH.endSoft), s = u * u * (3 - 2 * u);
+      soft = AIR_DASH.glide + (1 - AIR_DASH.glide) * s;
+    }
+    const k = dashing ? 0 : 1 - Math.exp(-acc * (this.grounded || drv ? 1 : AIR_CONTROL) * soft * dt); // dash: o impulso não é freado
     this.velocity.x += (tx - this.velocity.x) * k;
     this.velocity.z += (tz - this.velocity.z) * k;
 
@@ -314,10 +344,11 @@ export class Player {
       }
       this.velocity.y = 0;
       this.grounded = true;
-      if (this.diving) { this.diving = false; this.jumpSlam = 0; this.onDiveLand?.(this, fallSpeed); }
+      if (this.diving) { this.diving = false; this.jumpSlam = 0; this.landEvent = { kind: 'dive', n: (this.landEvent?.n || 0) + 1, speed: fallSpeed }; this.onDiveLand?.(this, fallSpeed); }
       else if (this.jumpSlam > 0 && this.slamAir > 0.15) {
         // pulo carregado: ao cair, impacto proporcional à carga (mesmo código da queda rápida)
         const c = this.jumpSlam; this.jumpSlam = 0;
+        if (c >= HIGH_JUMP.impactFrom) this.landEvent = { kind: 'jump', n: (this.landEvent?.n || 0) + 1, speed: c };
         if (c >= HIGH_JUMP.impactFrom) this.onDiveLand?.(this, HIGH_JUMP.impactMin + (HIGH_JUMP.impactMax - HIGH_JUMP.impactMin) * c);
       }
     } else {

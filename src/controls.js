@@ -68,6 +68,22 @@ export class ThirdPersonCamera {
     this.followSettings = { lagH: 0.3, lagV: 0.35, lagLook: 0.35, distScale: 7, fovBoost: 12, fovIn: 14, fovOut: 6 };
     this.fovBoost = 0; // 0..1: quanto do aumento de campo de visão aplicar (dash)
     this.baseFov = camera.fov; this._fovExtra = 0;
+    // Câmera (painel dev, aba Câmera). Rapidez: maior = mais firme; menor = mais suave.
+    this.settings = {
+      sensX: 1, sensY: 1, invertX: false, invertY: false,    // sensibilidade do mouse (x multiplica o padrão)
+      zoomMin: 2.5, zoomMax: 16, zoomStep: 0.8, zoomSmooth: 10, // zoom (m) e rapidez para chegar na distância
+      pitchMin: -0.35, pitchMax: 1.35,                       // inclinação mínima e máxima (rad)
+      followH: 20, followV: 8, lookSmooth: 14,               // rapidez de seguir (horizontal, vertical) e do olhar
+      shoulder: 0, lookX: 0, lookY: 0,                       // câmera para o lado (m); olhar deslocado (m)
+      fov: camera.fov, groundMin: 0.4,                       // campo de visão (graus); folga do chão (m)
+    };
+    // Pivô: o ponto em volta do qual a câmera gira.
+    //   body  = o corpo (pés + deslocamento); bone = um osso do personagem (+ deslocamento); world = ponto fixo no mundo.
+    //   x = para a direita da câmera, y = para cima, z = para a frente da câmera.
+    this.pivot = { mode: 'body', offX: 0, offY: 1.55, offZ: 0, bone: '', boneX: 0, boneY: 0, boneZ: 0, worldX: 0, worldY: 3, worldZ: 0 };
+    this.boneResolver = null;   // (nome) => objeto 3D do osso (main.js liga no corpo do jogador)
+    this.pivotState = 'corpo';  // texto para o painel: o que está sendo seguido
+    this._boneObj = null; this._boneName = ''; this._boneRetry = 0;
     this._focusPt = null; // ponto olhado no alvo (segue o alvo suavemente, inclusive ao trocar de alvo)
     this._lockBlend = 0;  // 0..1: entra e sai do foco aos poucos
     this._shoulder = 0;  // deslocamento atual (suave ao entrar/sair)
@@ -90,32 +106,51 @@ export class ThirdPersonCamera {
     });
     this._sens = sens;
     dom.addEventListener('wheel', (e) => {
-      this.zoom(Math.sign(e.deltaY) * 0.8);
+      this.zoom(Math.sign(e.deltaY) * this.settings.zoomStep);
       e.preventDefault();
     }, { passive: false });
   }
 
   // girar (pixels de mouse / dedo). Travado no alvo: só ajusta um pouco (a câmera segue o alvo)
   rotate(dx, dy) {
-    const k = (this.lock ? this.lockSettings.mouse : 1) * this._sens;
-    this.yaw -= dx * k;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * k, -0.35, 1.35);
+    const k = (this.lock ? this.lockSettings.mouse : 1) * this._sens, S = this.settings;
+    this.yaw -= dx * k * S.sensX * (S.invertX ? -1 : 1);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * k * S.sensY * (S.invertY ? -1 : 1), S.pitchMin, S.pitchMax);
   }
   // centro do alvo travado (para a câmera e para a mira dos poderes)
   lockCenter(out = new THREE.Vector3()) {
     if (!this.lock) return null;
     return out.copy(this.lock.pos).setY(this.lock.pos.y + (this.lock.height || 1.7) * 0.62);
   }
-  zoom(d) { this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + d, 2.5, 16); }
+  zoom(d) { this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + d, this.settings.zoomMin, this.settings.zoomMax); }
+  // ponto que a câmera segue (pivô): corpo, osso ou ponto fixo. yaw dá os eixos de "direita" e "frente".
+  pivotPoint(playerPos, out) {
+    const P = this.pivot, sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const rx = cy, rz = -sy, fx = -sy, fz = -cy; // direita e frente da câmera (no plano)
+    if (P.mode === 'world') { this.pivotState = 'ponto fixo'; return out.set(P.worldX, P.worldY, P.worldZ); }
+    if (P.mode === 'bone' && P.bone && this.boneResolver) {
+      if (this._boneName !== P.bone || (this._boneObj && !this._boneObj.parent)) { this._boneObj = null; this._boneName = P.bone; this._boneRetry = 0; }
+      if (!this._boneObj && (this._boneRetry -= 1) <= 0) { this._boneObj = this.boneResolver(P.bone) || null; this._boneRetry = 30; }
+      if (this._boneObj) {
+        this._boneObj.updateWorldMatrix(true, false);
+        this._boneObj.getWorldPosition(out);
+        this.pivotState = 'osso: ' + P.bone;
+        return out.set(out.x + rx * P.boneX + fx * P.boneZ, out.y + P.boneY, out.z + rz * P.boneX + fz * P.boneZ);
+      }
+      this.pivotState = 'osso não encontrado (usando o corpo)';
+    } else this.pivotState = 'corpo';
+    return out.set(playerPos.x + rx * P.offX + fx * P.offZ, playerPos.y + P.offY, playerPos.z + rz * P.offX + fz * P.offZ);
+  }
 
   update(dt, playerPos) {
     // câmera livre (editor de mapa): quem manda é ela; ao sair, volta a seguir o jogador
     if (this.freeCam) { this.freeCam.update(dt); return; }
-    const desired = new THREE.Vector3(playerPos.x, playerPos.y + 1.55, playerPos.z);
+    const desired = this.pivotPoint(playerPos, this._desired || (this._desired = new THREE.Vector3()));
+    const S = this.settings;
     if (!this.initialized) { this.target.copy(desired); this.initialized = true; this._lookSm = null; }
     // Segue rápido na horizontal, um pouco mais suave na vertical (suaviza pulos)
-    const kh = 1 - Math.exp(-20 * dt);
-    const kv = 1 - Math.exp(-8 * dt);
+    const kh = 1 - Math.exp(-S.followH * dt);
+    const kv = 1 - Math.exp(-S.followV * dt);
     this.target.x += (desired.x - this.target.x) * kh;
     this.target.z += (desired.z - this.target.z) * kh;
     this.target.y += (desired.y - this.target.y) * kv;
@@ -148,7 +183,7 @@ export class ThirdPersonCamera {
       // um no alto e o outro no chão: afasta para caberem os dois na tela
       if (L.frame > 0) wantDist += Math.min(8, Math.max(0, Math.abs(this.lock.pos.y - playerPos.y) - 3) * 0.5);
     }
-    this.distance += (wantDist - this.distance) * (1 - Math.exp(-10 * dt));
+    this.distance += (wantDist - this.distance) * (1 - Math.exp(-S.zoomSmooth * dt));
     this._shoulder += ((this.lock ? L.shoulder : 0) - this._shoulder) * (1 - Math.exp(-6 * dt));
     const ks = 1 - Math.exp(-Math.max(0.5, L.smooth) * dt);
     this._lockBlend += ((this.lock ? 1 : 0) - this._lockBlend) * ks;
@@ -163,21 +198,21 @@ export class ThirdPersonCamera {
     const pos = this.camera.position;
     // direita da câmera (o jogador fica à esquerda da tela, o alvo à direita)
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
-    const sx = rx * this._shoulder, sz = rz * this._shoulder;
+    const sh = this._shoulder + S.shoulder, sx = rx * sh, sz = rz * sh;
     pos.set(
       this.target.x + Math.sin(this.yaw) * cp * this.distance + sx,
       this.target.y + Math.sin(this.pitch) * this.distance,
       this.target.z + Math.cos(this.yaw) * cp * this.distance + sz,
     );
     // Não deixa a câmera entrar no chão
-    const minY = terrainHeight(pos.x, pos.z) + 0.4;
+    const minY = terrainHeight(pos.x, pos.z) + S.groundMin;
     if (pos.y < minY) pos.y = minY;
     // olha um pouco na direção do alvo (o alvo fica bem enquadrado)
-    const look = this._lookAt.set(this.target.x + sx, this.target.y, this.target.z + sz);
+    const look = this._lookAt.set(this.target.x + sx + rx * S.lookX, this.target.y + S.lookY, this.target.z + sz + rz * S.lookX);
     // travado: olha para o alvo (focus 1 = alvo bem no centro da tela)
     if (this._focusPt) look.lerp(this._focusPt, L.focus * this._lockBlend);
     this._lookSm = this._lookSm || look.clone();
-    this._lookSm.lerp(look, 1 - Math.exp(-14 * dt));
+    this._lookSm.lerp(look, 1 - Math.exp(-S.lookSmooth * dt));
     if (FS.lagLook > 0) {
       const ml = FS.lagLook * Math.min(1, this.distance / Math.max(1, FS.distScale)), d = this._lookSm.distanceTo(look);
       if (d > ml) this._lookSm.lerp(look, 1 - ml / d);
@@ -185,7 +220,8 @@ export class ThirdPersonCamera {
     // campo de visão maior durante o dash (entra rápido, sai devagar)
     const wantF = FS.fovBoost * THREE.MathUtils.clamp(this.fovBoost, 0, 1);
     this._fovExtra += (wantF - this._fovExtra) * (1 - Math.exp(-(wantF > this._fovExtra ? FS.fovIn : FS.fovOut) * dt));
-    const fov = this.baseFov + this._fovExtra;
+    this.baseFov = S.fov;
+    const fov = S.fov + this._fovExtra;
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     // travado: o giro tem velocidade máxima (passar por cima do alvo não vira a tela de uma vez)
     const q = this._prevQ || (this._prevQ = this.camera.quaternion.clone());

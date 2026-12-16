@@ -99,7 +99,10 @@ export function combatSettings() {
     grabCooldown: 0.8,   // espera depois de agarrar (s)
     grabHoldMax: 4,      // segura no máximo (s), depois solta
     grabMaxHeight: 2.6,  // não agarra seres maiores que isso (m)
-    liftHeight: 0.95,    // pelo pescoço: altura que levanta (m)
+    liftHeight: 0.95,    // pelo pescoço: altura que levanta (m) (sem ponto de agarrão no modelo)
+    grabSocket: true,    // modelo importado com ponto de agarrão (editor do jogador): o oponente fica preso nele
+    grabBone: '',        // osso do corpo onde o oponente fica preso (painel dev; '' = o do perfil do jogador no editor)
+    grabNeck: 0.86,      // altura do pescoço de quem é segurado, em fração da altura dele (0 = pés, 1 = topo)
     chokeDps: 4,
     liftWalk: true,      // segurando (gola ou pescoço): pode andar (devagar)         // pelo pescoço: dano por segundo
     slamTime: 0.6, slamAt: 0.5,   // jogar no chão: duração (s) e momento do impacto (fração)
