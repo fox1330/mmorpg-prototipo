@@ -52,6 +52,7 @@ const OBJ_TYPES = ['kill', 'talk', 'goto', 'collect', 'action'];
 export const ACTIONS = {
   light: 'Acertar golpes leves', heavy: 'Acertar golpes pesados', dodge: 'Esquivar', evade: 'Desviar de um ataque',
   parry: 'Contra-atacar', block: 'Defender um golpe', grab: 'Agarrar alguém', power: 'Usar um poder',
+  launch: 'Lançar para o alto', weapon: 'Sacar a espada', powerup: 'Carregar o Power Up',
 };
 const num = (v, d) => (Number.isFinite(+v) ? +v : d);
 const str = (v, d = '') => (v == null ? d : String(v));
@@ -59,6 +60,7 @@ const str = (v, d = '') => (v == null ? d : String(v));
 function normObjective(o) {
   const out = normBase(o);
   for (const k of ['tip', 'praise', 'scene']) if (o?.[k]) out[k] = str(o[k]).slice(0, 400);
+  if (o?.with) out.with = true; // vale ao mesmo tempo que o anterior (quest em ordem)
   return out;
 }
 function normBase(o) {
@@ -167,13 +169,30 @@ export function currentObjective(st, def) {
   return a ? def.objectives.findIndex((o, i) => (a.c[i] | 0) < o.count) : -1;
 }
 
+// Objetivos que valem agora. Em ordem (ordered): o da vez e os ligados a ele (with: true = "junto com o anterior").
+export const groupStart = (def, i) => { while (i > 0 && def.objectives[i].with) i--; return i; };
+export const groupOf = (def, i) => { const s = groupStart(def, i), out = [s]; while (def.objectives[s + out.length]?.with) out.push(s + out.length); return out; };
+export function activeObjectives(st, def) {
+  const a = st.active[def.id];
+  if (!a) return [];
+  const cur = currentObjective(st, def);
+  if (cur < 0) return [];
+  return (def.ordered ? groupOf(def, cur) : def.objectives.map((_, i) => i)).filter((i) => (a.c[i] | 0) < def.objectives[i].count);
+}
+// luta com o adversário de treino (src/training/rival.js): 0 não é agora · 1 treinando golpes nele · 2 hora de derrotar
+export const RIVAL_TARGET = 'training:rival';
+export function rivalStage(st, defs) {
+  let s = 0;
+  if (st) for (const d of defs) if (st.active[d.id]) for (const i of activeObjectives(st, d)) if (d.objectives[i].target === RIVAL_TARGET) s = Math.max(s, d.objectives[i].type === 'kill' ? 2 : 1);
+  return s;
+}
+
 const each = (st, defs, fn) => {
   let changed = false;
   for (const d of defs) {
     const a = st.active[d.id];
     if (!a) continue;
-    const cur = d.ordered ? currentObjective(st, d) : -1; // em ordem: só o da vez conta
-    d.objectives.forEach((o, i) => { if ((!d.ordered || i === cur) && (a.c[i] | 0) < o.count && fn(o, a, i)) changed = true; });
+    for (const i of activeObjectives(st, d)) if (fn(d.objectives[i], a, i)) changed = true; // em ordem: só os da vez contam
   }
   return changed;
 };

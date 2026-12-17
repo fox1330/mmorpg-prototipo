@@ -56,6 +56,7 @@ import { dummySettings } from './combat/dummy.js';
 import { openLobby } from './ui/lobby.js';
 import { createMultiplayer } from './net/mp-game.js';
 import { ECONOMY, addMoney } from './economy/index.js';
+import { rivalStage } from './quests/core.js';
 import { createQuestGame } from './quests/game.js';
 import { createQuestGuide } from './quests/guide.js';
 import { bindQuestActions } from './quests/actions.js';
@@ -65,6 +66,7 @@ import { createCutsceneAudio } from './cutscene/sound.js';
 import { createPlayerLooks } from './playerdef/index.js';
 import { PLAYER_TUNE } from './playerdef/tune.js';
 import { createTrainingSim } from './training/sim.js';
+import { createRival } from './training/rival.js';
 import { animateTraining } from './training/view.js';
 import { groundPatches } from './map/defaults.js';
 import { createMapObjects } from './map/index.js';
@@ -369,9 +371,12 @@ const playerLooks = createPlayerLooks({ base: () => assetBase });
 // ---------- Objetos do mapa (editor → Mapa → Editar no mundo, src/map/): greybox e modelos ----------
 // equipamentos de treino (src/training/): sacos de pancada e bonecos que atacam, postos no editor de mapa
 const training = createTrainingSim({ health, core: combat.core, authority: !MP, canTarget: () => !cutscenes?.playing });
+// adversário da luta de treino: solo simula aqui; no multiplayer ele vive no servidor
+const rival = MP ? null : createRival({ scene, colliders, health, combat, settings: training.settings,
+  opponents: () => [{ fighter: playerFighter, stage: cutscenes?.playing ? 0 : rivalStage(quests.state, quests.defs), wait: 2.5 }] });
 powers.ctx.training = training; // efeitos das cutscenes mexem neles
 const mapObjects = createMapObjects({ scene, colliders, base: () => assetBase,
-  onChange: (objects) => { training.sync(objects); grass.setPatches(groundPatches(objects)); } });
+  onChange: (objects) => { training.sync(objects); rival?.sync(objects); grass.setPatches(groundPatches(objects)); } });
 if (!MP) fetch('assets/map/map.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && mapObjects.set(d));
 playerLooks.attach(player, { isDead: () => !me.alive });
 // solo: lê da pasta do jogo (multiplayer: vem do servidor ao entrar)
@@ -464,6 +469,7 @@ keybinds.on('powers.powerup', (e) => {
   puTap = now;
   if (!powers.settings.enabled || !me.alive || npcs.talking || keyguide.open || progressUI.open || player.action) return;
   powerUp.start(player, { element: powers.settings.element });
+  if (!MP) quests.action('powerup');
 });
 keybinds.onUp('powers.powerup', () => { if (powerUp.chargeOf(player)) powerUp.release(player); });
 
@@ -581,6 +587,7 @@ const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, cl
 if (MOBILE) gfx.applyPreset('Equilibrado');
 // ---------- Cutscenes (src/cutscene/): cenas com linha do tempo feitas no editor F4; dados em assets/cutscenes/cutscenes.json ----------
 cutscenes = createCutscenes({ MP, assetBase, scene, camera, tpc, keyboard, keybinds, player, me, health, npcs, creatures, bosses, kheigars, khView, werewolf, animals, dummy,
+  rivalBody: () => (MP ? mp?.remotes?.get('rival')?.ch.object : rival.character?.object),
   powers, powerUp, forms, playerLooks, dayNight, wind, clouds, gfx, shake, destruction, progress, quests,
   isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || !!editor?.isOpen });
 cutscenes.hooks.onEnd.push((s) => quests.sceneEnded(s.id)); // a cena de abertura começa a quest ligada a ela
@@ -661,6 +668,7 @@ function frame() {
   if (!frozen) {
     player.update(dt, input, yaw);
     dummy.update(dt);
+    rival?.update(dt);
     combat.update(dt);
     bosses.update(dt);
     if (kheigars) kheigars.update(dt); else khView.update(dt);
@@ -768,4 +776,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { training, questGuide, cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { training, rival, questGuide, cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

@@ -1,4 +1,4 @@
-import { currentObjective } from './core.js';
+import { currentObjective, groupStart, groupOf } from './core.js';
 import { keyParts } from '../ui/keytext.js';
 
 // ---------------------------------------------------------------------------
@@ -20,6 +20,11 @@ css.textContent = `
   #qguide .p { display: flex; gap: 7px; justify-content: center; margin-top: 8px; }
   #qguide .p i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid #c9a86a; transition: background .15s, transform .25s; }
   #qguide .p i.ok { background: #9fe58a; border-color: #9fe58a; transform: scale(1.15); }
+  #qguide .l { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 20px; font-size: 13px; text-align: left; }
+  #qguide .l > div { display: flex; justify-content: space-between; gap: 8px; }
+  #qguide .l b { color: #ffe2a0; }
+  #qguide .l .ok { opacity: .5; } #qguide .l .ok b { color: #9fe58a; }
+  #qguide .l kbd { padding: 0 5px; font-size: 11px; }
   #qguide.good { border-color: #9fe58a; }
   #qguide.good .n { color: #b6f2a4; }
   body.cs-nohud #qguide { display: none; }
@@ -34,9 +39,24 @@ export function createQuestGuide({ getDefs, getState, settings, cutscenes = () =
   let sig = '', t = 0;
 
   const add = (cls, text, parent = el, tag = 'div') => { const d = document.createElement(tag); if (cls) d.className = cls; if (text != null) d.textContent = text; parent.append(d); return d; };
+  // vários objetivos ao mesmo tempo: lista com as teclas, riscando o que já foi feito
+  function drawList(q, i, c) {
+    el.innerHTML = '';
+    const list = q.objectives.map((_, k) => k).filter((k) => q.objectives[k].tip && !q.objectives[k].with), at = list.indexOf(i);
+    add('h', list.length > 1 ? `${q.title} · lição ${at + 1} de ${list.length}` : q.title);
+    add('n', 'Use tudo o que aprendeu');
+    const box = add('l', null);
+    for (const k of groupOf(q, i)) {
+      const o = q.objectives[k], have = Math.min(o.count, c[k] | 0), row = add(have >= o.count ? 'ok' : '', null, box);
+      const tip = add('', null, row, 'span');
+      for (const p of keyParts(o.tip || o.label)) if (p.key) add('', p.key, tip, 'kbd'); else tip.append(p);
+      add('', have >= o.count ? '✔' : `${have}/${o.count}`, row, 'b');
+    }
+    el.classList.remove('good');
+  }
   function draw(q, i, have) {
     el.innerHTML = '';
-    const o = q.objectives[i] || { label: `Fale com ${q.turnIn}`, tip: 'Chegue perto e aperte {talk} para terminar.', count: 1 }, list = q.objectives.filter((x) => x.tip), at = list.indexOf(o);
+    const o = q.objectives[i] || { label: `Fale com ${q.turnIn}`, tip: 'Chegue perto e aperte {talk} para terminar.', count: 1 }, list = q.objectives.filter((x) => x.tip && !x.with), at = list.indexOf(o);
     add('h', at >= 0 && list.length > 1 ? `${q.title} · lição ${at + 1} de ${list.length}` : q.title);
     if (o.label) add('n', o.label);
     const tip = add('', null);
@@ -60,7 +80,7 @@ export function createQuestGuide({ getDefs, getState, settings, cutscenes = () =
       let show = null;
       for (const q of defs) {
         if (!q.ordered || !st.active[q.id]) { last.delete(q.id); continue; }
-        const i = currentObjective(st, q);
+        const cur = currentObjective(st, q), i = cur < 0 ? -1 : groupStart(q, cur); // começo do grupo da vez
         const was = last.get(q.id);
         if (was !== undefined && was !== i) {
           const done = q.objectives[was];
@@ -69,17 +89,17 @@ export function createQuestGuide({ getDefs, getState, settings, cutscenes = () =
         }
         last.set(q.id, i);
         if (!show) {
-          if (i >= 0 && q.objectives[i].tip) show = { q, i, have: st.active[q.id].c[i] | 0 };
+          if (i >= 0 && q.objectives[i].tip) show = { q, i, have: st.active[q.id].c[i] | 0, c: groupOf(q, i).length > 1 ? st.active[q.id].c.slice() : null };
           else if (i < 0 && q.objectives.some((o) => o.tip)) show = { q, i, have: 0 }; // acabou: falta entregar
         }
       }
       const on = settings.enabled && settings.guide !== false && (praise || show);
       el.classList.toggle('on', !!on);
       if (!on) { sig = ''; return; }
-      const s = praise ? 'p' + praise.text : show.q.id + show.i + '|' + show.have;
+      const s = praise ? 'p' + praise.text : show.q.id + show.i + '|' + (show.c || show.have);
       if (s === sig) return;
       sig = s;
-      if (praise) drawPraise(praise.text); else draw(show.q, show.i, show.have);
+      if (praise) drawPraise(praise.text); else if (show.c) drawList(show.q, show.i, show.c); else draw(show.q, show.i, show.have);
     },
   };
 }

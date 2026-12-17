@@ -130,7 +130,8 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
       const t = player.target;
       if (t && (!t.alive || !t.active() || t.pos.distanceTo(player.character.position) > lockSettings.range * 1.3)) {
         setLock(null);
-        if (lockSettings.switchOnDeath && !t.alive) { const c = candidates(); if (c.length) setLock(c[0].e); }
+        if (lockSettings.switchOnDeath && !t.alive) { const c = candidates().filter(({ e }) => e.kind !== 'bag' && e.kind !== 'striker'); // não pula sozinho para um saco de pancada
+          if (c.length) setLock(c[0].e); }
       }
       core.faceLocked(player);
     },

@@ -213,6 +213,7 @@ export function createQuestTab(E) {
       ...(ob.type === 'goto' ? [] : [text(ob, 'label', 'Título da lição', { maxlength: 60, onChange: re, hint: 'Vazio = texto automático' })]),
       text(ob, 'tip', 'Instrução na tela', { maxlength: 400, onChange: re, hint: 'Aparece enquanto este é o objetivo da vez (quest em ordem). Teclas: {light} {heavy} {dodge} {parry} {grab} {lock} {power1} {move} {guide}' }),
       text(ob, 'praise', 'Ao cumprir', { maxlength: 80, onChange: re, hint: 'Vazio = "Muito bem!"' }),
+      check(ob, 'with', 'Junto com o anterior', { onChange: re, hint: 'Vale ao mesmo tempo que o objetivo de cima: vira uma lista na tela' }),
       select(ob, 'scene', 'Cutscene antes dele', sceneOptions('(nenhuma)'), { onChange: re }),
     ];
   }
@@ -238,7 +239,7 @@ export function createQuestTab(E) {
           button('📍 Escolher no mapa (câmera livre)', () => pick(`Lugar: ${ob.label}`, ob.r, ({ x, z }) => { ob.x = x; ob.z = z; mark(); }), 'go'))));
     } else if (ob.type === 'action') {
       card.append(select(ob, 'action', 'Ação', Object.entries(ACTIONS), { onChange: re }),
-        select(ob, 'target', 'Em quem', [['', '(qualquer um)'], ['training:bag', 'Sacos de pancada'], ['training:striker', 'Bonecos que atacam'], ['training:*', 'Qualquer equipamento de treino'], ...Object.entries(TARGET_GROUPS)], { onChange: re }),
+        select(ob, 'target', 'Em quem', [['', '(qualquer um)'], ['training:bag', 'Sacos de pancada'], ['training:striker', 'Bonecos que atacam'], ['training:rival', 'Adversário de treino'], ['training:*', 'Qualquer equipamento de treino'], ...Object.entries(TARGET_GROUPS)], { onChange: re }),
         num(ob, 'count', 'Quantas vezes', { min: 1, max: 100, step: 1, onChange: re }));
     } else {
       const spots = el('div');

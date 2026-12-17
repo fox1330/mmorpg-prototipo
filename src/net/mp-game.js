@@ -1,3 +1,4 @@
+import { RIVAL_ID, RIVAL_LOOK, dressRival } from '../training/rival.js';
 import { deathAction as khDeath, jumpAction as khJump, landAction as khLand } from '../bosses/kheigar.js';
 import * as THREE from 'three';
 import { applyCustomPowers } from '../powers/custom/index.js';
@@ -206,11 +207,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (s.k === 'k') return makeKheigar(s);
     const ch = new Player(colliders, {
       position: { x: s.x, z: s.z }, tune: isDummy ? undefined : PLAYER_TUNE,
-      model: isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
+      model: s.id === RIVAL_ID ? RIVAL_LOOK : isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
     });
     ch.position.set(s.x, s.y, s.z);
     scene.add(ch.object);
-    if (isDummy) {
+    if (s.id === RIVAL_ID) dressRival(ch.model);
+    else if (isDummy) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.14, 20), new THREE.MeshBasicMaterial({ color: 0xc0392b, side: THREE.DoubleSide }));
       ring.position.set(0, 0.42, 0.27);
       ch.model.torso.add(ring);
@@ -226,7 +228,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       get alive() { return r.life.alive; },
     };
     r.life = health.register({
-      kind: isDummy ? 'dummy' : 'rplayer', name: s.n, maxHp: s.mh, pos: ch.position, height: 1.8, radius: isDummy ? 0.45 : 0.4,
+      kind: isDummy ? 'dummy' : 'rplayer', ...(s.id === RIVAL_ID ? { typeId: 'training:rival' } : {}), name: s.n, maxHp: s.mh, pos: ch.position, height: 1.8, radius: isDummy ? 0.45 : 0.4,
       getRoot: () => ch.object, ownFall: true,
       knock() {}, // empurrão: o servidor calcula
       onDeath() {

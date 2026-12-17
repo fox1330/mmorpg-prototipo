@@ -367,7 +367,8 @@
         "Esqueceu alguma tecla? {guide} abre o guia completo. Pode treinar aqui quando quiser."
       ],
       "quests": [
-        "primeiros-passos"
+        "primeiros-passos",
+        "luta-treino"
       ]
     }
   ]

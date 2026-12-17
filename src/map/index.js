@@ -99,6 +99,11 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
       const mesh = g.userData.ground = groundMesh(o);
       mesh.userData.mapId = o.id; mesh.userData.own = true;
       g.add(mesh);
+    } else if (o.type === 'rival') {
+      // marca no chão onde o adversário espera (o corpo dele é de src/training/rival.js)
+      const m = new THREE.Mesh(new THREE.RingGeometry(o.w * 0.4, o.w * 0.5, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: o.color, roughness: 0.9 }));
+      m.position.y = o.h; m.receiveShadow = true; m.userData.mapId = o.id; m.userData.own = m.userData.ownGeo = true;
+      g.add(m);
     } else if (TRAINING_TYPES.includes(o.type)) {
       const t = buildTraining(o);
       g.userData.training = t.userData.training;
@@ -129,7 +134,7 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
     return g;
   }
 
-  const special = (o) => o.type === 'ground' || TRAINING_TYPES.includes(o.type);
+  const special = (o) => ['ground', 'rival'].includes(o.type) || TRAINING_TYPES.includes(o.type);
 
   return {
     root,

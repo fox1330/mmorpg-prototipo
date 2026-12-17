@@ -23,21 +23,23 @@ export function dummySettings() {
   };
 }
 
-export function createDummy({ scene, colliders, health, combat, position = { x: 0, z: 8 }, enemy, name = 'Boneco de treino' }) {
+export function createDummy({ scene, colliders, health, combat, position = { x: 0, z: 8 }, enemy, name = 'Boneco de treino',
+  typeId = undefined, look = { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 }, mark = true, team = 'dummy',
+  drive = null /* (dt) → { input, camYaw } no lugar da IA, ou null */ }) {
   const settings = dummySettings();
   const character = new Player(colliders, {
-    position, model: { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 },
+    position, model: look,
   });
   character.facing = Math.PI;
   scene.add(character.object);
   // marquinhas de alvo no peito (é um boneco de treino)
   const target = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.14, 20), new THREE.MeshBasicMaterial({ color: 0xc0392b, side: THREE.DoubleSide }));
   target.position.set(0, 0.42, 0.27);
-  character.model.torso.add(target);
+  if (mark) character.model.torso.add(target);
 
   const spawn = new THREE.Vector3(position.x, 0, position.z);
   const life = health.register({
-    kind: 'dummy', name, maxHp: settings.hp, getMaxHp: () => settings.hp,
+    kind: 'dummy', ...(typeId ? { typeId } : {}), name, maxHp: settings.hp, getMaxHp: () => settings.hp,
     pos: character.position, height: 1.8, radius: 0.45, body: character,
     getRoot: () => character.object, ownFall: true,
     immortal: () => settings.immortal,
@@ -56,12 +58,12 @@ export function createDummy({ scene, colliders, health, combat, position = { x: 
       character.velocity.set(0, 0, 0);
     },
   });
-  const fighter = combat.addFighter({ name, character, life, team: 'dummy', weapon: settings.weapon });
+  const fighter = combat.addFighter({ name, character, life, team, weapon: settings.weapon });
   const brain = createFighterBrain(fighter, settings, enemy);
   let deadT = 0;
 
   return {
-    settings, character, life, fighter, brain,
+    settings, character, life, fighter, brain, home: spawn,
     // traz o boneco para perto (na frente de uma posição/ângulo)
     bringTo(pos, facing, dist = 5) {
       const x = pos.x + Math.sin(facing) * dist, z = pos.z + Math.cos(facing) * dist;
@@ -85,7 +87,7 @@ export function createDummy({ scene, colliders, health, combat, position = { x: 
       deadT = 0;
       // vida volta a encher depois de um tempo sem apanhar
       if (life.hp < life.maxHp && health.clock - life.lastHit > settings.regenDelay) health.heal(life, life.maxHp * dt * 0.8);
-      const { input, camYaw } = brain.update(dt);
+      const { input, camYaw } = drive?.(dt) || brain.update(dt);
       character.update(dt, input, camYaw);
     },
   };

@@ -249,12 +249,222 @@
           "tip": "Mire num saco e aperte {power1}, {power2} ou {power3}. Poderes gastam essência.",
           "praise": "Impressionante!",
           "scene": "treino-poder"
+        },
+        {
+          "type": "action",
+          "action": "light",
+          "target": "training:rival",
+          "count": 6,
+          "label": "Golpes leves",
+          "tip": "Golpe leve {light}",
+          "praise": "Você mostrou tudo!",
+          "scene": "treino-luta"
+        },
+        {
+          "type": "action",
+          "action": "heavy",
+          "target": "training:rival",
+          "count": 3,
+          "label": "Golpes pesados",
+          "tip": "Golpe pesado {heavy}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "evade",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Esquiva",
+          "tip": "Esquivar de um golpe {dodge}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "parry",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Contra-ataque",
+          "tip": "Contra-atacar {parry}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "grab",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Agarrão",
+          "tip": "Agarrar de perto {grab}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "launch",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Soco ascendente",
+          "tip": "Lançar {jump} + {heavy} segurados",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "weapon",
+          "target": "",
+          "count": 1,
+          "label": "Espada",
+          "tip": "Sacar a espada {weapon}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "power",
+          "target": "",
+          "count": 2,
+          "label": "Poderes",
+          "tip": "Poderes {power1} {power2} {power3}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "powerup",
+          "target": "",
+          "count": 1,
+          "label": "Power Up",
+          "tip": "Segurar Power Up {powerup}",
+          "with": true
+        },
+        {
+          "type": "kill",
+          "target": "training:rival",
+          "kind": "animal",
+          "name": "Kenzo",
+          "count": 1,
+          "label": "Derrube o Kenzo",
+          "tip": "Agora ele pode cair. Acabe a luta do jeito que quiser!",
+          "praise": "Vitória!"
         }
       ],
       "rewards": {
-        "xp": 120,
+        "xp": 200,
         "points": 0,
-        "money": 50,
+        "money": 80,
+        "heal": true,
+        "essence": true
+      }
+    },
+    {
+      "id": "luta-treino",
+      "title": "Luta de treino",
+      "giver": "Mestre Baltar",
+      "turnIn": "Mestre Baltar",
+      "level": 1,
+      "requires": [
+        "primeiros-passos"
+      ],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": true,
+      "skippable": true,
+      "startScene": "",
+      "offer": "Quer testar seus golpes de novo? O Kenzo está sempre pronto.",
+      "progress": "O Kenzo está esperando no ringue.",
+      "done": "Boa luta. Volte quando quiser.",
+      "objectives": [
+        {
+          "type": "action",
+          "action": "light",
+          "target": "training:rival",
+          "count": 6,
+          "label": "Golpes leves",
+          "tip": "Golpe leve {light}",
+          "praise": "Você mostrou tudo!"
+        },
+        {
+          "type": "action",
+          "action": "heavy",
+          "target": "training:rival",
+          "count": 3,
+          "label": "Golpes pesados",
+          "tip": "Golpe pesado {heavy}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "evade",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Esquiva",
+          "tip": "Esquivar de um golpe {dodge}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "parry",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Contra-ataque",
+          "tip": "Contra-atacar {parry}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "grab",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Agarrão",
+          "tip": "Agarrar de perto {grab}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "launch",
+          "target": "training:rival",
+          "count": 1,
+          "label": "Soco ascendente",
+          "tip": "Lançar {jump} + {heavy} segurados",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "weapon",
+          "target": "",
+          "count": 1,
+          "label": "Espada",
+          "tip": "Sacar a espada {weapon}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "power",
+          "target": "",
+          "count": 2,
+          "label": "Poderes",
+          "tip": "Poderes {power1} {power2} {power3}",
+          "with": true
+        },
+        {
+          "type": "action",
+          "action": "powerup",
+          "target": "",
+          "count": 1,
+          "label": "Power Up",
+          "tip": "Segurar Power Up {powerup}",
+          "with": true
+        },
+        {
+          "type": "kill",
+          "target": "training:rival",
+          "kind": "animal",
+          "name": "Kenzo",
+          "count": 1,
+          "label": "Derrube o Kenzo",
+          "tip": "Agora ele pode cair. Acabe a luta do jeito que quiser!",
+          "praise": "Vitória!"
+        }
+      ],
+      "rewards": {
+        "xp": 0,
+        "points": 0,
+        "money": 0,
         "heal": true,
         "essence": true
       }

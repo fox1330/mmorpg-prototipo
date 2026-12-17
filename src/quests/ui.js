@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { npcQuestIds, currentObjective, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests } from './core.js';
+import { npcQuestIds, activeObjectives, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests } from './core.js';
 import { terrainHeight } from '../terrain.js';
 
 // ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
       const a = st.active[q.id];
       if (!a) continue;
       q.objectives.forEach((o, i) => {
-        if ((a.c[i] | 0) >= o.count || (q.ordered && i !== currentObjective(st, q))) return;
+        if ((a.c[i] | 0) >= o.count || !activeObjectives(st, q).includes(i)) return;
         if (o.type === 'goto') {
           const y = terrainHeight(o.x, o.z);
           const ring = new THREE.Mesh(ringGeo, ringMat); ring.rotation.x = -Math.PI / 2; ring.scale.setScalar(o.r); ring.position.set(o.x, y + 0.15, o.z);
@@ -139,10 +139,10 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
       if (isComplete(st, q)) {
         const r = document.createElement('div'); r.className = 'ready'; r.textContent = `➜ Entregar a ${q.turnIn}`; box.append(r);
       }
-      const cur = q.ordered ? currentObjective(st, q) : -1;
+      const now = activeObjectives(st, q);
       q.objectives.forEach((o, i) => {
         const have = a.c[i] | 0;
-        const d = document.createElement('div'); d.className = 'o' + (have >= o.count ? ' ok' : q.ordered && i !== cur ? ' later' : '');
+        const d = document.createElement('div'); d.className = 'o' + (have >= o.count ? ' ok' : q.ordered && !now.includes(i) ? ' later' : '');
         d.textContent = (have >= o.count ? '✔ ' : '• ') + objectiveText(o, have);
         box.append(d);
       });

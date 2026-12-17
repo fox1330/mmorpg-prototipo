@@ -6,7 +6,7 @@ import { invalidate } from '../collision.js';
 //
 // Arquivo: assets/map/map.json   { version: 1, objects: [ objeto, ... ] }
 // Objeto:
-//   id, name, type: 'box' | 'cylinder' | 'sphere' | 'ramp' | 'floor' | 'ground' | 'bag' | 'striker' | 'model'
+//   id, name, type: 'box' | 'cylinder' | 'sphere' | 'ramp' | 'floor' | 'ground' | 'bag' | 'striker' | 'rival' | 'model'
 //   x, z (m), y (base acima do chão, m), ry (giro, graus)
 //   w, h, d: tamanho (m). Formas simples: o próprio tamanho. Modelo: tamanho da COLISÃO.
 //   model (arquivo em assets/creatures/models/), size (altura do modelo, m)
@@ -23,6 +23,7 @@ export const MAP_TYPES = {
   // equipamentos de treino: viram seres vivos que não morrem (src/training/)
   bag: { name: 'Saco de pancada', icon: '🥊', w: 0.6, h: 1.8, d: 0.6, color: '#9c3b2e' },
   striker: { name: 'Boneco que ataca', icon: '🤺', w: 0.7, h: 1.9, d: 0.7, color: '#46566b' },
+  rival: { name: 'Adversário de treino', icon: '🥋', w: 1.8, h: 0.05, d: 1.8, color: '#b3261e' }, // lugar dele (só o primeiro do mapa vale)
   model: { name: 'Modelo importado', icon: '🧊', w: 2, h: 2, d: 2, color: '#ffffff' },
 };
 export const MAP_OBJECT_DEFAULTS = {
@@ -72,7 +73,7 @@ export function newMapObject(type, x, z, ids = new Set()) {
   const T = MAP_TYPES[type] || MAP_TYPES.box;
   let n = ids.size + 1, id;
   do { id = 'o' + n++; } while (ids.has(id));
-  return normalizeMapObject({ id, type, name: T.name, x: +x.toFixed(2), z: +z.toFixed(2), w: T.w, h: T.h, d: T.d, color: T.color, grid: !['model', 'ground', 'bag', 'striker'].includes(type) });
+  return normalizeMapObject({ id, type, name: T.name, x: +x.toFixed(2), z: +z.toFixed(2), w: T.w, h: T.h, d: T.d, color: T.color, grid: !['model', 'ground', 'bag', 'striker', 'rival'].includes(type) });
 }
 
 // retângulos sem grama (objetos 'ground'): [{ x, z, hx, hz, rot }]
@@ -81,7 +82,7 @@ export const groundPatches = (objects = []) => objects.filter((o) => o.type === 
 
 // formato da colisão de um objeto (auto: esfera/cilindro = círculo, resto = caixa)
 export function shapeOf(o) {
-  if (!o.solid || o.shape === 'none' || o.type === 'ground') return 'none';
+  if (!o.solid || o.shape === 'none' || o.type === 'ground' || o.type === 'rival') return 'none';
   if (o.shape !== 'auto') return o.shape;
   return ['sphere', 'cylinder', 'bag', 'striker'].includes(o.type) ? 'circle' : 'box';
 }

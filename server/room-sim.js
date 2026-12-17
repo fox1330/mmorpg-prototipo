@@ -22,6 +22,8 @@ import { newQuestState, packQuests } from '../src/quests/core.js';
 import { applyMapColliders } from '../src/map/defaults.js';
 import { bindQuestActions } from '../src/quests/actions.js';
 import { createTrainingSim } from '../src/training/sim.js';
+import { createRival } from '../src/training/rival.js';
+import { rivalStage } from '../src/quests/core.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -69,6 +71,10 @@ export class RoomSim {
     // sacos de pancada e bonecos que atacam (objetos do mapa, src/training/)
     this.training = createTrainingSim({ health: this.health, core: this.core, emit: (e) => this.emit(e) });
     this.training.sync(creatures?.map?.objects);
+    // adversário da luta de treino: enfrenta quem estiver nessa parte da quest (espera a cutscene da pessoa)
+    this.rival = createRival({ scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core, settings: this.training.settings, stepFighter: true,
+      opponents: () => [...this.players.values()].map((p) => ({ fighter: p.fighter, stage: rivalStage(p.quests, this.quests.defs), wait: 9 })) });
+    this.rival.sync(creatures?.map?.objects);
 
     // mundo vivo e poderes
     const plist = () => [...this.players.values()];
@@ -262,7 +268,7 @@ export class RoomSim {
       case 'qx': this.quests.abandon(p, String(c.id)); break;
       case 'qk': this.quests.skip(p, String(c.id)); break; // pular o tutorial
       case 'qs': this.quests.sceneEnded(p, String(c.id)); break; // viu a cutscene que abre a quest
-      case 'pu': this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
+      case 'pu': if (c.on && p.life.alive) this.quests.action(p, 'powerup'); this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
     }
@@ -270,6 +276,7 @@ export class RoomSim {
 
   lifeById(id) {
     if (id === 'dummy') return this.dummy.life;
+    if (id === 'rival') return this.rival.life;
     if (typeof id === 'string' && id[0] === 'T') return this.training.lifeById(id) || this.players.get(id)?.life || null;
     if (typeof id === 'string' && id[0] === 'K') return this.kheigars.byNetId(id)?.life || null;
     return this.players.get(id)?.life || this.world.lifeById(id);
@@ -299,6 +306,7 @@ export class RoomSim {
     this.dummy.update(dt);
     this.dummy.fighter.update(dt);
     this.kheigars.update(dt);
+    this.rival.update(dt);
     this.training.update(dt);
     this.world.update(dt, { day: this.day });
     this.powers.update(dt);
@@ -337,6 +345,8 @@ export class RoomSim {
     for (const p of this.players.values()) e.push(packCharacter(p.id, 'p', p.name, p.character, p.fighter, p.life));
     const d = this.dummy;
     e.push(packCharacter('dummy', 'd', d.life.name, d.character, d.fighter, d.life));
+    const rv = this.rival;
+    if (rv.active) e.push(packCharacter('rival', 'd', rv.life.name, rv.character, rv.fighter, rv.life));
     for (const k of this.kheigars.list) e.push({ ...packCharacter(k.netId, 'k', k.life.name, k.character, k.fighter, k.life), ...(k.enraged ? { rg: 1 } : {}) });
     useRoomGlobals(this.globals);
     const w = this.world.snapshot();
@@ -387,7 +397,7 @@ export class RoomSim {
     if (what === 'npcs') this.world.npcs.setDefs(data.npcs);
     else if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
     else if (what === 'spawns') this.world.creatures.setSpawns(data.spawns);
-    else if (what === 'map') { applyMapColliders(this.colliders, data.map); this.training.sync(data.map?.objects); }
+    else if (what === 'map') { applyMapColliders(this.colliders, data.map); this.training.sync(data.map?.objects); this.rival.sync(data.map?.objects); }
     else if (what === 'powers') applyCustomPowers(this.powers.powers, data.powers); // Criador de poder
     // 'player': já aplicado no server.js (golpes e velocidades são do módulo, valem para todas as salas)
   }

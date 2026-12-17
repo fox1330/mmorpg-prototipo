@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../terrain.js';
 import { WEAPONS } from '../combat/weapons.js';
+import { rivalSettings } from './rival.js';
 
 // ---------------------------------------------------------------------------
 // Equipamentos de treino (sem navegador: o servidor roda igual no multiplayer).
@@ -35,6 +36,7 @@ export function trainingSettings() {
     strikeTime: 0.16,   // s do golpe saindo
     pause: 1.3,         // s parado entre um golpe e outro
     stun: 1.6,          // s tonto depois de ser aparado
+    ...rivalSettings(), // adversário da luta de treino (rival.js)
   };
 }
 

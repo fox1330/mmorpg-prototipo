@@ -712,6 +712,15 @@ export function createDevPanel({ training, cutscenes, wind, shake, leaves, grass
     f.add(s, 'damping', 0.2, 15, 0.1).name('Freio do balanço');
     f.add(s, 'maxTilt', 5, 80, 1).name('Inclinação máxima (°)');
     f.add(s, 'hp', 10, 5000, 10).name('Vida (só a barra)');
+    f.add(s, 'rivalHp', 50, 5000, 10).name('Adversário: vida');
+    f.add(s, 'rivalDamage', 0, 5, 0.05).name('Adversário: dano (x)');
+    f.add(s, 'rivalAggression', 0, 1, 0.05).name('Adversário: agressividade');
+    f.add(s, 'rivalCombo', 1, 8, 1).name('Adversário: golpes seguidos');
+    f.add(s, 'rivalRespawn', 1, 60, 1).name('Adversário: volta depois de (s)');
+    f.add(s, 'rivalDodge', 0, 1, 0.05).name('Adversário: esquiva');
+    f.add(s, 'rivalParry', 0, 1, 0.05).name('Adversário: contra-ataque');
+    f.add(s, 'rivalEscape', 0, 1, 0.05).name('Adversário: escapar');
+    f.add(s, 'rivalGrab', 0, 1, 0.05).name('Adversário: agarrar');
     f.add(s, 'regenDelay', 0, 20, 0.5).name('Enche a vida depois de (s)');
     f.close();
   }

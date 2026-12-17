@@ -52,6 +52,7 @@ export function createCutscenes(env) {
       for (const b of bosses?.list || []) also(b.model?.root || b.st?.model?.root);
       for (const ch of khView?.bodies?.keys?.() || []) also(ch.object);
       also(dummy?.character?.object); // boneco de treino
+      also(env.rivalBody?.());         // adversário de treino
       also(werewolf?.state?.root);
     }
     for (const [o, v] of hidden) if (!want.has(o)) { o.visible = v; hidden.delete(o); }
