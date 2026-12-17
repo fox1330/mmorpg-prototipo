@@ -6,7 +6,7 @@ import { invalidate } from '../collision.js';
 //
 // Arquivo: assets/map/map.json   { version: 1, objects: [ objeto, ... ] }
 // Objeto:
-//   id, name, type: 'box' | 'cylinder' | 'sphere' | 'ramp' | 'floor' | 'model'
+//   id, name, type: 'box' | 'cylinder' | 'sphere' | 'ramp' | 'floor' | 'ground' | 'bag' | 'striker' | 'model'
 //   x, z (m), y (base acima do chão, m), ry (giro, graus)
 //   w, h, d: tamanho (m). Formas simples: o próprio tamanho. Modelo: tamanho da COLISÃO.
 //   model (arquivo em assets/creatures/models/), size (altura do modelo, m)
@@ -19,6 +19,10 @@ export const MAP_TYPES = {
   sphere: { name: 'Esfera', icon: '⚪', w: 2, h: 2, d: 2, color: '#a3948f' },
   ramp: { name: 'Rampa', icon: '◿', w: 3, h: 1.5, d: 5, color: '#8f9aa3' },
   floor: { name: 'Chão / plataforma', icon: '▭', w: 6, h: 0.25, d: 6, color: '#7f8894' },
+  ground: { name: 'Terra batida (sem grama)', icon: '🟫', w: 10, h: 0.05, d: 10, color: '#8a6f4d' }, // acompanha o relevo
+  // equipamentos de treino: viram seres vivos que não morrem (src/training/)
+  bag: { name: 'Saco de pancada', icon: '🥊', w: 0.6, h: 1.8, d: 0.6, color: '#9c3b2e' },
+  striker: { name: 'Boneco que ataca', icon: '🤺', w: 0.7, h: 1.9, d: 0.7, color: '#46566b' },
   model: { name: 'Modelo importado', icon: '🧊', w: 2, h: 2, d: 2, color: '#ffffff' },
 };
 export const MAP_OBJECT_DEFAULTS = {
@@ -68,14 +72,18 @@ export function newMapObject(type, x, z, ids = new Set()) {
   const T = MAP_TYPES[type] || MAP_TYPES.box;
   let n = ids.size + 1, id;
   do { id = 'o' + n++; } while (ids.has(id));
-  return normalizeMapObject({ id, type, name: T.name, x: +x.toFixed(2), z: +z.toFixed(2), w: T.w, h: T.h, d: T.d, color: T.color, grid: type !== 'model' });
+  return normalizeMapObject({ id, type, name: T.name, x: +x.toFixed(2), z: +z.toFixed(2), w: T.w, h: T.h, d: T.d, color: T.color, grid: !['model', 'ground', 'bag', 'striker'].includes(type) });
 }
+
+// retângulos sem grama (objetos 'ground'): [{ x, z, hx, hz, rot }]
+export const groundPatches = (objects = []) => objects.filter((o) => o.type === 'ground')
+  .map((o) => ({ x: o.x, z: o.z, hx: o.w / 2, hz: o.d / 2, rot: (o.ry * Math.PI) / 180 }));
 
 // formato da colisão de um objeto (auto: esfera/cilindro = círculo, resto = caixa)
 export function shapeOf(o) {
-  if (!o.solid || o.shape === 'none') return 'none';
+  if (!o.solid || o.shape === 'none' || o.type === 'ground') return 'none';
   if (o.shape !== 'auto') return o.shape;
-  return o.type === 'sphere' || o.type === 'cylinder' ? 'circle' : 'box';
+  return ['sphere', 'cylinder', 'bag', 'striker'].includes(o.type) ? 'circle' : 'box';
 }
 // colisores do objeto (formato de src/collision.js)
 export function collidersFor(o) {

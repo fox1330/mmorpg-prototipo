@@ -1,3 +1,4 @@
+import { keyText } from './ui/keytext.js';
 import * as THREE from 'three';
 import { terrainHeight } from './terrain.js';
 import { pushOut, nearby, invalidate, topOf } from './collision.js';
@@ -118,12 +119,15 @@ export function createNPCs({ scene, village, colliders }) {
       kind: 'npc', typeId: 'npc:' + (n.def?.id || n.name), name: n.name, maxHp: health.baseHp('npc'), pos: n.pos, height: 1.8 * n.scale, radius: 0.35,
       getRoot: () => n.object, active: () => !n.hidden, ownFall: true,
       // arremessado por um lutador: voa em arco como o boneco de treino (sem o vento segurar)
+      fixed: !!n.def?.firm, immortal: () => !!n.def?.firm, // firme: não sai do lugar nem morre
       fling(vx, vy, vz) {
+        if (n.def?.firm) return;
         launch(n, settings.windLift + 1);
         n.vel.set(vx, 0, vz);
         n.air.vy = vy; n.air.fling = true;
       },
       knock(vx, vy, vz) {
+        if (n.def?.firm) return;
         launch(n, settings.windLift + 1);
         n.vel.set(vx, 0, vz);
         n.air.vy = vy;
@@ -265,7 +269,7 @@ export function createNPCs({ scene, village, colliders }) {
     const b = document.createElement('b'); b.textContent = talking.name;
     dialogEl.append(b);
     if (pg.title) { const t = document.createElement('div'); t.className = 'ttl'; t.textContent = pg.title; dialogEl.append(t); }
-    const p = document.createElement('div'); p.textContent = pg.text;
+    const p = document.createElement('div'); p.textContent = keyText(pg.text); // {light}, {dodge}... viram as teclas
     dialogEl.append(p);
     if (pg.sub) { const t = document.createElement('div'); t.className = 'sub'; t.textContent = pg.sub; dialogEl.append(t); }
     if (pg.choices?.length) {
@@ -561,7 +565,7 @@ export function createNPCs({ scene, village, colliders }) {
       const vill = n.mode === 'village';
       const sleepy = vill && settings.sleepAtNight && world.night > 0.6 && !n.nightOwl;
       if (werewolfPos) world.werewolfDist = Math.min(world.werewolfDist, Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z));
-      const eff = windAt(n.pos, wv);
+      const eff = n.def?.firm ? 0 : windAt(n.pos, wv);
       const bracing = !n.hidden && eff > settings.windReact * n.resist;
       const danger = vill && (wolfNear(n.pos) || bracing);
 
@@ -773,6 +777,7 @@ export function createNPCs({ scene, village, colliders }) {
         if (d > radius || d < minR) continue;
         const nx = d > 0.01 ? dx / d : 1, nz = d > 0.01 ? dz / d : 0;
         if (dir && coneCos > -1.5 && d > 1 && nx * dir.x + nz * dir.z < coneCos) continue;
+        if (n.def?.firm) continue;
         const f = 1 - (d / radius) * 0.6;
         launch(n, settings.windLift + 1);
         const ox = dir ? dir.x * 0.6 + nx * 0.4 : nx, oz = dir ? dir.z * 0.6 + nz * 0.4 : nz;

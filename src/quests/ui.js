@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { npcQuestIds, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests } from './core.js';
+import { npcQuestIds, currentObjective, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests } from './core.js';
 import { terrainHeight } from '../terrain.js';
 
 // ---------------------------------------------------------------------------
@@ -18,6 +18,7 @@ css.textContent = `
   #qtrack .t button:hover { opacity: 1; }
   #qtrack .o { padding-left: 10px; opacity: .92; }
   #qtrack .o.ok { color: #9fe58a; opacity: .8; }
+  #qtrack .o.later { opacity: .5; }
   #qtrack .ready { padding-left: 10px; color: #ffe86a; font-weight: 600; }
   #qtoast { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); z-index: 8; pointer-events: none; text-align: center;
     font: 700 22px Georgia, serif; color: #ffe2a0; text-shadow: 0 2px 8px #000, 0 0 3px #000; opacity: 0; transition: opacity .35s; }
@@ -58,7 +59,8 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
             { label: 'Entregar', act: () => { actions.turnIn(q.id, npc); return [{ text: q.done, sub: `Recebeu: ${rewardText(q.rewards, settings.xpMul)}` }]; } },
             { label: 'Depois', act: () => {} },
           ] });
-      } else pages.push({ title: q.title, text: q.progress, sub: objLines(q, st) });
+      } else pages.push({ title: q.title, text: q.progress, sub: objLines(q, st),
+        ...(q.skippable ? { choices: [{ label: 'Continuar', act: () => {} }, { label: 'Pular (sem recompensa)', act: () => { actions.skip(q.id); return [{ text: 'Tudo bem. Se quiser treinar, estou sempre aqui.' }]; } }] } : {}) });
     }
     for (const q of offers(defs, st, npc.name, getLevel(), npcQuestIds(npc))) {
       pages.push({ title: '❗ ' + q.title, text: q.offer, sub: `${objLines(q, st)}\nRecompensa: ${rewardText(q.rewards, settings.xpMul)}`,
@@ -99,7 +101,7 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
       const a = st.active[q.id];
       if (!a) continue;
       q.objectives.forEach((o, i) => {
-        if ((a.c[i] | 0) >= o.count) return;
+        if ((a.c[i] | 0) >= o.count || (q.ordered && i !== currentObjective(st, q))) return;
         if (o.type === 'goto') {
           const y = terrainHeight(o.x, o.z);
           const ring = new THREE.Mesh(ringGeo, ringMat); ring.rotation.x = -Math.PI / 2; ring.scale.setScalar(o.r); ring.position.set(o.x, y + 0.15, o.z);
@@ -120,7 +122,7 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
   }
 
   // ---------- lista no canto e avisos (comparando com o estado anterior) ----------
-  let lastSig = '', prev = null, t = 0;
+  let lastSig = '', prev = null, t = 0, skipId = null;
   function render() {
     track.innerHTML = '';
     track.style.display = settings.enabled && settings.tracker ? 'block' : 'none';
@@ -137,9 +139,10 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
       if (isComplete(st, q)) {
         const r = document.createElement('div'); r.className = 'ready'; r.textContent = `➜ Entregar a ${q.turnIn}`; box.append(r);
       }
+      const cur = q.ordered ? currentObjective(st, q) : -1;
       q.objectives.forEach((o, i) => {
         const have = a.c[i] | 0;
-        const d = document.createElement('div'); d.className = 'o' + (have >= o.count ? ' ok' : '');
+        const d = document.createElement('div'); d.className = 'o' + (have >= o.count ? ' ok' : q.ordered && i !== cur ? ' later' : '');
         d.textContent = (have >= o.count ? '✔ ' : '• ') + objectiveText(o, have);
         box.append(d);
       });
@@ -152,11 +155,12 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
     for (const q of defs) {
       const was = before.active[q.id], now = st.active[q.id];
       if (!was && now) toast('Quest aceita', q.title);
+      else if (was && !now && (st.done[q.id] | 0) > (before.done[q.id] | 0) && skipId === q.id) { skipId = null; toast('Treino pulado', q.title); }
       else if (was && !now && (st.done[q.id] | 0) > (before.done[q.id] | 0)) toast('Quest concluída!', `${q.title} · ${rewardText(q.rewards, settings.xpMul)}`);
       else if (was && now) {
         const wasDone = q.objectives.every((o, i) => (was.c[i] | 0) >= o.count);
         if (!wasDone && isComplete(st, q)) toast('Objetivos cumpridos', `Volte para ${q.turnIn}`);
-        else q.objectives.forEach((o, i) => { if ((now.c[i] | 0) > (was.c[i] | 0)) toast(objectiveText(o, now.c[i] | 0), q.title); });
+        else if (!q.ordered) q.objectives.forEach((o, i) => { if ((now.c[i] | 0) > (was.c[i] | 0)) toast(objectiveText(o, now.c[i] | 0), q.title); });
       }
     }
   }
@@ -198,8 +202,9 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
 
   return {
     update, toast,
+    skipping(id) { skipId = id; }, // a quest vai sumir porque foi pulada
     refresh() { defsVersion++; lastSig = ''; },
     // abre o editor com o JSON atual; onApply(data, salvar) → mensagem
-    openEditor(data, onApply) { edCb = onApply; ta.value = JSON.stringify(data, null, 2); msg.className = ''; msg.textContent = 'Edite e aplique. Tipos de objetivo: kill, talk, goto, collect (veja src/quests/core.js).'; ed.style.display = 'flex'; ta.focus(); },
+    openEditor(data, onApply) { edCb = onApply; ta.value = JSON.stringify(data, null, 2); msg.className = ''; msg.textContent = 'Edite e aplique. Tipos de objetivo: kill, talk, goto, collect, action (veja src/quests/core.js).'; ed.style.display = 'flex'; ta.focus(); },
   };
 }

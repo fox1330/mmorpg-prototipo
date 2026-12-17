@@ -44,7 +44,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -181,6 +181,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (!world) return null;
     if (id === 'w') return world.wolfLife;
     if (id[0] === 'B') return world.bosses?.lifeById(id) || null;
+    if (id[0] === 'T') return training?.lifeById(id) || null;
     if (id[0] === 'C') return world.creatures?.lifeById(id) || null;
     const i = +String(id).slice(1);
     if (id[0] === 'n') return world.npcs.list[i]?.life || null;
@@ -340,6 +341,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         });
       }
     }
+    training?.applySnapshot(m.tr);
     // ambiente: hora do dia e vento
     if (m.env) {
       envDay = m.env.day; envTm = m.tm;
@@ -425,15 +427,16 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   }
   function onEvent(ev) {
     switch (ev.k) {
+      case 'tr': training?.onEvent(ev); break; // sacos de pancada / boneco que ataca
       case 'hit': {
-        const att = fighterOf(ev.a), tl = lifeOf(ev.t);
+        const att = fighterOf(ev.a) || training?.attacker(ev.a), tl = lifeOf(ev.t);
         let h = WEAPONS[ev.w]?.moves[ev.mv]?.hits[ev.hi];
         if (!att || !tl || !h) return;
         if (h.launch && ev.u) h = { ...h, up: +ev.u, knock: ev.kn ?? h.knock, decay: 1.2, stun: +ev.st || h.stun }; // força da carga
         const tf = fighterOf(ev.t);
         combat.view.hit({ attacker: att, target: tl, fighter: tf, hit: h, res: ev.r, nx: ev.nx, nz: ev.nz });
         if ((ev.r === 'hit' || ev.r === 'chit') && remotes.get(ev.a)?.kind === 'k') KH?.view.hit(tl); // golpe do Kheigar: chamas
-        if (h.launch && ev.a === myId && (ev.r === 'hit' || ev.r === 'chit')) playerFighter.followLaunch(h.up, ev.nx * h.knock * combat.settings.knock * 0.95, ev.nz * h.knock * combat.settings.knock * 0.95, tl); // subo junto
+        if (h.launch && ev.a === myId && !tl.fixed && (ev.r === 'hit' || ev.r === 'chit')) playerFighter.followLaunch(h.up, ev.nx * h.knock * combat.settings.knock * 0.95, ev.nz * h.knock * combat.settings.knock * 0.95, tl); // subo junto
         // o meu corpo reage igual ao do servidor (a correção cuida do resto)
         const CS = combat.settings;
         if (ev.t === myId && me.alive) {

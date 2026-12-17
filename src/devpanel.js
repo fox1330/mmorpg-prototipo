@@ -335,7 +335,7 @@ GUI.prototype.add = function (...a) {
 };
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -698,6 +698,24 @@ export function createDevPanel({ cutscenes, wind, shake, leaves, grass, werewolf
     ft.add(touch, 'joyRadius', 30, 120, 1).name('Joystick: raio (px)');
   }
 
+  // ----- Equipamentos de treino (src/training/): sacos de pancada e bonecos que atacam -----
+  if (training) {
+    const s = training.settings, f = world.addFolder('Treino (sacos e bonecos)');
+    f.add(s, 'attack').name('Bonecos atacam');
+    f.add(s, 'strikeDamage', 0, 100, 1).name('Dano do golpe');
+    f.add(s, 'strikeRange', 1, 8, 0.1).name('Alcance (m)');
+    f.add(s, 'windup', 0.2, 3, 0.05).name('Aviso antes do golpe (s)');
+    f.add(s, 'pause', 0, 6, 0.1).name('Pausa entre golpes (s)');
+    f.add(s, 'stun', 0, 6, 0.1).name('Tonto ao ser aparado (s)');
+    f.add(s, 'swing', 0, 4, 0.05).name('Balanço (x)');
+    f.add(s, 'stiffness', 5, 200, 1).name('Força da mola');
+    f.add(s, 'damping', 0.2, 15, 0.1).name('Freio do balanço');
+    f.add(s, 'maxTilt', 5, 80, 1).name('Inclinação máxima (°)');
+    f.add(s, 'hp', 10, 5000, 10).name('Vida (só a barra)');
+    f.add(s, 'regenDelay', 0, 20, 0.5).name('Enche a vida depois de (s)');
+    f.close();
+  }
+
   // ----- Quests (src/quests/): definições em assets/quests/quests.json -----
   if (quests) {
     const fq = world.addFolder('Quests'), qs = quests.settings;
@@ -705,6 +723,7 @@ export function createDevPanel({ cutscenes, wind, shake, leaves, grass, werewolf
     fq.add(qs, 'enabled').name('Ativo');
     fq.add({ e: () => act.edit() }, 'e').name('📝 Editar quests (JSON)');
     fq.add(qs, 'tracker').name('Lista na tela');
+    fq.add(qs, 'guide').name('Cartão de lição (tutorial)');
     fq.add(qs, 'markers').name('Sinais ! ? e marcadores');
     expandable(fq.add(qs, 'killRange', 5, 200, 1).name('Morte conta até (m)'));
     fq.add(qs, 'giveRange', 2, 20, 0.5).name('Aceitar/entregar até (m)');

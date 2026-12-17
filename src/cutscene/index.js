@@ -173,7 +173,7 @@ export function createCutscenes(env) {
     if ((questT += dt) > 0.4) {
       questT = 0;
       const d = quests?.state?.done || {};
-      if (doneKeys) for (const k of Object.keys(d)) if ((d[k] || 0) > (doneKeys[k] || 0)) trigger('quest', (T) => T.ref === k);
+      if (doneKeys) for (const k of Object.keys(d)) if ((d[k] || 0) > (doneKeys[k] || 0) && !quests.skipped?.has(k)) trigger('quest', (T) => T.ref === k);
       doneKeys = { ...d };
     }
     for (let i = waitingList.length - 1; i >= 0; i--) {

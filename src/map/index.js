@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { terrainHeight } from '../terrain.js';
 import { loadCreatureAssets } from '../creatures/view.js';
+import { TRAINING_TYPES } from '../training/sim.js';
+import { buildTraining } from '../training/view.js';
+import { groundMesh, drapeGround } from './ground.js';
 import { normalizeMap, applyMapColliders, updateObjectColliders } from './defaults.js';
 
 // ---------------------------------------------------------------------------
@@ -55,7 +58,8 @@ function greyMaterial(color, grid) {
   return m;
 }
 
-export function createMapObjects({ scene = null, colliders, base = () => '' }) {
+// onChange(objetos): chamado quando mudam os que outros sistemas usam (sacos de pancada, clareiras na grama)
+export function createMapObjects({ scene = null, colliders, base = () => '', onChange = () => {} }) {
   let data = normalizeMap(null), key = '';
   const root = new THREE.Group();
   root.name = 'mapa';
@@ -65,6 +69,7 @@ export function createMapObjects({ scene = null, colliders, base = () => '' }) {
   function place(g, o) {
     g.position.set(o.x, terrainHeight(o.x, o.z) + o.y, o.z);
     g.rotation.set(0, THREE.MathUtils.degToRad(o.ry), 0);
+    if (g.userData.ground) drapeGround(g.userData.ground, g, o);
   }
   function build(o) {
     const g = new THREE.Group();
@@ -90,6 +95,14 @@ export function createMapObjects({ scene = null, colliders, base = () => '' }) {
           g.userData.model = m;
         }).catch((e) => console.warn('[mapa] modelo', o.model, e));
       }
+    } else if (o.type === 'ground') {
+      const mesh = g.userData.ground = groundMesh(o);
+      mesh.userData.mapId = o.id; mesh.userData.own = true;
+      g.add(mesh);
+    } else if (TRAINING_TYPES.includes(o.type)) {
+      const t = buildTraining(o);
+      g.userData.training = t.userData.training;
+      g.add(...t.children);
     } else {
       const mesh = new THREE.Mesh(GEO[o.type] || GEO.box, greyMaterial(o.color, o.grid));
       mesh.scale.set(o.w, o.h, o.d);
@@ -103,7 +116,7 @@ export function createMapObjects({ scene = null, colliders, base = () => '' }) {
   function disposeGroup(g) {
     root.remove(g);
     // só materiais próprios (os do modelo sem cor por cima são do cache e servem a outros)
-    g.traverse((x) => { if (x.isMesh && x.userData.own) for (const m of [].concat(x.material)) m.dispose(); });
+    g.traverse((x) => { if (!x.isMesh || !x.userData.own) return; for (const m of [].concat(x.material)) m.dispose(); if (x.userData.ownGeo) x.geometry.dispose(); });
   }
   function refresh(o, { colliders: col = true } = {}) {
     const old = groups.get(o.id);
@@ -112,8 +125,11 @@ export function createMapObjects({ scene = null, colliders, base = () => '' }) {
     groups.set(o.id, g);
     root.add(g);
     if (col) updateObjectColliders(colliders, o);
+    if (special(o)) onChange(data.objects);
     return g;
   }
+
+  const special = (o) => o.type === 'ground' || TRAINING_TYPES.includes(o.type);
 
   return {
     root,
@@ -126,15 +142,16 @@ export function createMapObjects({ scene = null, colliders, base = () => '' }) {
       groups.clear();
       for (const o of data.objects) { const g = build(o); groups.set(o.id, g); root.add(g); }
       applyMapColliders(colliders, data);
+      onChange(data.objects);
       return true;
     },
     // o editor mexe em data.objects direto e chama estes
     refresh,
-    place: (o) => { const g = groups.get(o.id); if (g) place(g, o); },
+    place: (o) => { const g = groups.get(o.id); if (!g) return; place(g, o); if (special(o)) onChange(data.objects); },
     add(o) { data.objects.push(o); return refresh(o); },
     remove(id) {
       const i = data.objects.findIndex((o) => o.id === id);
-      if (i >= 0) { const [o] = data.objects.splice(i, 1); updateObjectColliders(colliders, o, true); }
+      if (i >= 0) { const [o] = data.objects.splice(i, 1); updateObjectColliders(colliders, o, true); if (special(o)) onChange(data.objects); }
       const g = groups.get(id);
       if (g) { disposeGroup(g); groups.delete(id); }
     },

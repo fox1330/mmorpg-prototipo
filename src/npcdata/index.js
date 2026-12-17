@@ -9,6 +9,7 @@
 //                            | 'fixed'   (sempre parado no ponto x,z olhando para facing)
 //                            | 'roam'    (anda por aí, sempre perto do ponto x,z, até radius metros),
 //                      x, z, facing, radius, speed (m/s andando),
+//           firm: true = nunca sai do lugar com vento/golpes e nunca morre (instrutor, vendedor importante)
 //           falas: lines: [texto, ...],
 //           quests: [id, ...]  quais quests ele dá e recebe (se ausente: as quests cujo "giver" é o nome dele) }
 //
@@ -40,6 +41,7 @@ export function normalizeNpc(n, i = 0) {
     hair: hexStr(n?.hair), beard: hexStr(n?.beard), hood: hexStr(n?.hood),
     hat: HATS.some(([h]) => h === n?.hat) ? n.hat : '',
     skirt: !!n?.skirt, apron: !!n?.apron,
+    firm: !!n?.firm, // firme: o vento e os golpes não tiram do lugar e ele nunca morre
     build, scale: Math.max(0.4, Math.min(2.5, num(n?.scale, 1))),
     mode,
     x: num(n?.x, 0), z: num(n?.z, 0), facing: num(n?.facing, 0),

@@ -20,6 +20,8 @@ import { ECONOMY, addMoney } from '../src/economy/index.js';
 import { createQuestSystem } from '../src/quests/index.js';
 import { newQuestState, packQuests } from '../src/quests/core.js';
 import { applyMapColliders } from '../src/map/defaults.js';
+import { bindQuestActions } from '../src/quests/actions.js';
+import { createTrainingSim } from '../src/training/sim.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -64,6 +66,9 @@ export class RoomSim {
     });
     this.dummy.life.netId = 'dummy';
     this.dummy.fighter.netId = 'dummy';
+    // sacos de pancada e bonecos que atacam (objetos do mapa, src/training/)
+    this.training = createTrainingSim({ health: this.health, core: this.core, emit: (e) => this.emit(e) });
+    this.training.sync(creatures?.map?.objects);
 
     // mundo vivo e poderes
     const plist = () => [...this.players.values()];
@@ -101,6 +106,7 @@ export class RoomSim {
     this.sync.register('combat', this.core.settings);
     this.sync.register('health', this.health.settings);
     this.sync.register('dummy', this.dummy.settings);
+    this.sync.register('training', this.training.settings);
     this.sync.register('weapons', WEAPONS);
     this.sync.register('day', this.day);
     this.sync.register('wind', wind, WIND_KEYS);
@@ -123,6 +129,8 @@ export class RoomSim {
     this.questData = quests?.data || null;
     this.quests.setDefs(this.questData);
     this.sync.register('quests', this.quests.settings);
+    // golpes, esquivas e contra-ataques contam nas quests (tutorial)
+    bindQuestActions(this.core, (f, kind, life) => { const p = plist().find((x) => x.fighter === f); if (p) this.quests.action(p, kind, life); });
     this.store = createSettingsStore();
     this.store.merge(this.sync.snapshot());
 
@@ -239,7 +247,7 @@ export class RoomSim {
       case 'parryUp': f.parryRelease(); break;
       case 'grab': f.grabKey(); break;
       case 'lock': f.target = c.id == null ? null : this.lifeById(c.id); break;
-      case 'cast': this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir, ray: c.ray }); break;
+      case 'cast': if (this.powers.cast(p, { id: String(c.id), aim: c.aim, dir: c.dir, ray: c.ray })) this.quests.action(p, 'power'); break;
       case 'aim': this.powers.aim(p, c); break;
       case 'recast': this.powers.recast(p, String(c.id)); break;
       case 'release': this.powers.release(p, String(c.id)); break;
@@ -252,6 +260,8 @@ export class RoomSim {
         break;
       }
       case 'qx': this.quests.abandon(p, String(c.id)); break;
+      case 'qk': this.quests.skip(p, String(c.id)); break; // pular o tutorial
+      case 'qs': this.quests.sceneEnded(p, String(c.id)); break; // viu a cutscene que abre a quest
       case 'pu': this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
@@ -260,6 +270,7 @@ export class RoomSim {
 
   lifeById(id) {
     if (id === 'dummy') return this.dummy.life;
+    if (typeof id === 'string' && id[0] === 'T') return this.training.lifeById(id) || this.players.get(id)?.life || null;
     if (typeof id === 'string' && id[0] === 'K') return this.kheigars.byNetId(id)?.life || null;
     return this.players.get(id)?.life || this.world.lifeById(id);
   }
@@ -288,6 +299,7 @@ export class RoomSim {
     this.dummy.update(dt);
     this.dummy.fighter.update(dt);
     this.kheigars.update(dt);
+    this.training.update(dt);
     this.world.update(dt, { day: this.day });
     this.powers.update(dt);
     this.quests.update(dt);
@@ -328,7 +340,8 @@ export class RoomSim {
     for (const k of this.kheigars.list) e.push({ ...packCharacter(k.netId, 'k', k.life.name, k.character, k.fighter, k.life), ...(k.enraged ? { rg: 1 } : {}) });
     useRoomGlobals(this.globals);
     const w = this.world.snapshot();
-    return { e, ...w, env: { day: +this.day.time.toFixed(4), wt: w.ws.w, wo: w.ws.o, wb: w.ws.b } };
+    const tr = this.training.snapshot();
+    return { e, ...w, ...(tr.length ? { tr } : {}), env: { day: +this.day.time.toFixed(4), wt: w.ws.w, wo: w.ws.o, wb: w.ws.b } };
   }
 
   // configurações vindas do host/admin
@@ -374,7 +387,7 @@ export class RoomSim {
     if (what === 'npcs') this.world.npcs.setDefs(data.npcs);
     else if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
     else if (what === 'spawns') this.world.creatures.setSpawns(data.spawns);
-    else if (what === 'map') applyMapColliders(this.colliders, data.map);
+    else if (what === 'map') { applyMapColliders(this.colliders, data.map); this.training.sync(data.map?.objects); }
     else if (what === 'powers') applyCustomPowers(this.powers.powers, data.powers); // Criador de poder
     // 'player': já aplicado no server.js (golpes e velocidades são do módulo, valem para todas as salas)
   }

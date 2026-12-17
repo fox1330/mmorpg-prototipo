@@ -18,7 +18,16 @@
 //       (formato antigo, sem target: kind 'animal'|'npc'|'werewolf'|'creature'|'boss' + name)
 //   { type: 'talk',    npc: 'Seu Joaquim' }
 //   { type: 'goto',    x, z, r: 6, label: 'Portão do vilarejo' }
+//   { type: 'action',  action: 'light', target: 'training:bag' (opcional: em quem), count: 4 }   fazer algo no combate (ver ACTIONS)
 //   { type: 'collect', item: 'Erva', spots: [{ x, z }, ...], count (opcional = todos), r: 1.6 }
+//
+// Campos extras de qualquer objetivo (tutoriais, src/quests/guide.js):
+//   tip    instrução que aparece num cartão enquanto ele é o objetivo da vez ({light}, {dodge}... viram as teclas)
+//   praise frase ao cumprir     scene  id da cutscene que toca quando ele vira o objetivo da vez
+// Campos extras da quest:
+//   ordered: true      um objetivo de cada vez, na ordem (só o da vez conta)
+//   startScene: 'id'   ao acabar essa cutscene a quest é aceita sozinha
+//   skippable: true    dá para pular falando com o aldeão (conta como feita, sem recompensa)
 //
 // Estado de um jogador:  { active: { id: { c: [contagens], got: [[pontos pegos]] } }, done: { id: vezes } }
 //   newQuestState() · offers(defs, st, giver, level) · accept(st, def) · abandon(st, id)
@@ -34,18 +43,30 @@ export const QUEST_DEFAULTS = {
   giveRange: 4,       // m: distância do aldeão para aceitar/entregar (servidor confere)
   xpMul: 1,           // multiplica o XP de todas as recompensas
   tracker: true,      // lista de quests no canto da tela
+  guide: true,        // cartão de lição dos tutoriais (instrução com as teclas)
   markers: true,      // ! e ? sobre os aldeões, itens para coletar, destino no mapa
 };
 
-const OBJ_TYPES = ['kill', 'talk', 'goto', 'collect'];
+const OBJ_TYPES = ['kill', 'talk', 'goto', 'collect', 'action'];
+// ações de combate que uma quest pode pedir (contadas por src/quests/actions.js)
+export const ACTIONS = {
+  light: 'Acertar golpes leves', heavy: 'Acertar golpes pesados', dodge: 'Esquivar', evade: 'Desviar de um ataque',
+  parry: 'Contra-atacar', block: 'Defender um golpe', grab: 'Agarrar alguém', power: 'Usar um poder',
+};
 const num = (v, d) => (Number.isFinite(+v) ? +v : d);
 const str = (v, d = '') => (v == null ? d : String(v));
 
 function normObjective(o) {
+  const out = normBase(o);
+  for (const k of ['tip', 'praise', 'scene']) if (o?.[k]) out[k] = str(o[k]).slice(0, 400);
+  return out;
+}
+function normBase(o) {
   const type = OBJ_TYPES.includes(o?.type) ? o.type : 'kill';
   if (type === 'kill') return { type, target: str(o.target), kind: str(o.kind, 'animal'), name: str(o.name), count: Math.max(1, num(o.count, 1) | 0), label: str(o.label) };
   if (type === 'talk') return { type, npc: str(o.npc, 'Seu Joaquim'), count: 1, label: str(o.label) };
   if (type === 'goto') return { type, x: num(o.x, 0), z: num(o.z, 0), r: Math.max(0.5, num(o.r, 6)), count: 1, label: str(o.label, 'Lugar marcado') };
+  if (type === 'action') return { type, action: ACTIONS[o.action] ? o.action : 'light', target: str(o.target), count: Math.max(1, num(o.count, 1) | 0), label: str(o.label) };
   const spots = (Array.isArray(o.spots) ? o.spots : []).map((s) => ({ x: num(s.x, 0), z: num(s.z, 0) }));
   return { type, item: str(o.item, 'Item'), spots, r: Math.max(0.5, num(o.r, 1.6)),
     count: Math.max(1, Math.min(spots.length || 1, num(o.count, spots.length) | 0)), label: str(o.label) };
@@ -62,6 +83,7 @@ export function normalizeQuest(q, i = 0) {
     requires: Array.isArray(q?.requires) ? q.requires.map(String) : [],
     repeatable: !!q?.repeatable,
     enabled: q?.enabled !== false,
+    ordered: !!q?.ordered, skippable: !!q?.skippable, startScene: str(q?.startScene),
     offer: str(q?.offer, 'Preciso da sua ajuda.'),
     progress: str(q?.progress, 'Ainda não terminou? Estou esperando.'),
     done: str(q?.done, 'Muito obrigado!'),
@@ -84,6 +106,7 @@ export function objectiveText(o, have = 0) {
   if (o.type === 'kill') return `Derrotar ${o.name || TARGET_GROUPS[o.target] || KIND_NAMES[o.kind] || o.kind} ${n}`;
   if (o.type === 'talk') return `Falar com ${o.npc}`;
   if (o.type === 'goto') return `Ir até: ${o.label}`;
+  if (o.type === 'action') return `${ACTIONS[o.action]} ${n}`;
   return `Coletar ${o.item} ${n}`;
 }
 const KIND_NAMES = { animal: 'animais', npc: 'aldeões', werewolf: 'Lobisomem', creature: 'criaturas', boss: 'boss' };
@@ -138,12 +161,19 @@ export function abandon(st, id) {
   return true;
 }
 
+// objetivo da vez (o primeiro que falta); -1 = nenhum
+export function currentObjective(st, def) {
+  const a = st.active[def.id];
+  return a ? def.objectives.findIndex((o, i) => (a.c[i] | 0) < o.count) : -1;
+}
+
 const each = (st, defs, fn) => {
   let changed = false;
   for (const d of defs) {
     const a = st.active[d.id];
     if (!a) continue;
-    d.objectives.forEach((o, i) => { if ((a.c[i] | 0) < o.count && fn(o, a, i)) changed = true; });
+    const cur = d.ordered ? currentObjective(st, d) : -1; // em ordem: só o da vez conta
+    d.objectives.forEach((o, i) => { if ((!d.ordered || i === cur) && (a.c[i] | 0) < o.count && fn(o, a, i)) changed = true; });
   }
   return changed;
 };
@@ -167,6 +197,10 @@ export function killMatches(o, life) {
 }
 export function onKill(st, defs, life) {
   return each(st, defs, (o, a, i) => (killMatches(o, life) ? (a.c[i] = (a.c[i] | 0) + 1, true) : false));
+}
+// fez uma ação de combate (life: em quem, se houver)
+export function onAction(st, defs, action, life = null) {
+  return each(st, defs, (o, a, i) => (o.type === 'action' && o.action === action && (!o.target || (life && targetMatches(o.target, life))) ? (a.c[i] = (a.c[i] | 0) + 1, true) : false));
 }
 export function onTalk(st, defs, npcName) {
   return each(st, defs, (o, a, i) => (o.type === 'talk' && sameName(o.npc, baseName(npcName)) ? (a.c[i] = 1, true) : false));
@@ -200,6 +234,14 @@ export function turnIn(st, def) {
   delete st.active[def.id];
   st.done[def.id] = (st.done[def.id] | 0) + 1;
   return def.rewards;
+}
+
+// pular (quests com skippable): conta como feita, sem recompensa
+export function skipQuest(st, def) {
+  if (!def?.skippable || !st.active[def.id]) return false;
+  delete st.active[def.id];
+  st.done[def.id] = (st.done[def.id] | 0) + 1;
+  return true;
 }
 
 // aplica as recompensas num personagem (progress.js addXp é passado por quem chama, sem import circular)

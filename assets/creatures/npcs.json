@@ -336,6 +336,39 @@
       "lines": [
         "Olá, viajante!"
       ]
+    },
+    {
+      "id": "npc-mestre",
+      "name": "Mestre Baltar",
+      "skin": "#c98f62",
+      "cloth": "#7d2b24",
+      "pants": "#23252e",
+      "hair": "#d9d9d9",
+      "beard": "#d9d9d9",
+      "hood": "",
+      "hat": "",
+      "skirt": false,
+      "apron": false,
+      "firm": true,
+      "build": "big",
+      "scale": 1.02,
+      "mode": "fixed",
+      "x": 45,
+      "z": 34,
+      "facing": -1.5707963267948966,
+      "radius": 8,
+      "speed": 1.45,
+      "lines": [
+        "Golpe leve é {light}: rápido, e cada aperto continua o combo. Golpe pesado é {heavy}: lento e forte. Misture os dois.",
+        "{dodge} com uma direção esquiva. No tempo certo, o golpe passa por você sem machucar.",
+        "{parry} na hora do golpe apara e contra-ataca. Segurando, você defende e só sente parte do impacto.",
+        "{lock} trava a mira num inimigo. Com ele na mira, você anda em volta sem perder de vista.",
+        "{grab} agarra quem estiver perto. Os sacos são presos no chão, mas gente de carne e osso voa longe.",
+        "Esqueceu alguma tecla? {guide} abre o guia completo. Pode treinar aqui quando quiser."
+      ],
+      "quests": [
+        "primeiros-passos"
+      ]
     }
   ]
 }

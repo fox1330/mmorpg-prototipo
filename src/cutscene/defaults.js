@@ -87,6 +87,7 @@ export const FX_KINDS = [
   ['light', '💡 Luz'], ['fire', '🔥 Pegar fogo'], ['groundfire', '🔥 Focos de fogo no chão'], ['shock', '⚡ Eletrocutar'], ['electric', '⚡ Explosão elétrica'],
   ['bolt', '🌩️ Raio (do ponto até o alvo)'], ['sky', '🌩️ Relâmpago do céu'], ['arcs', '⚡ Arcos no chão'], ['charge', '⚡ Carga elétrica no lugar'], ['sparks', '🎇 Faíscas'],
   ['scorch', '⚫ Marca de queimado'], ['dust', '🌫️ Poeira'], ['wind', '💨 Onda de vento (grama e árvores)'],
+  ['bag', '🥊 Balançar saco de pancada perto'], ['striker', '🤺 Boneco de treino ataca o ponto'],
 ];
 const fxIs = (...a) => (o) => a.includes(o.kind);
 const fxNot = (...a) => (o) => !a.includes(o.kind);
@@ -212,7 +213,7 @@ export const TRACKS = {
       { k: 'element', label: 'Elemento', type: 'element', def: 'fire', show: fxIs('explosion') },
       ...WHERE,
       n('radius', 'Tamanho / raio (m)', 5, 0.1, 80, 0.1, { show: fxNot('bolt', 'sparks') }),
-      n('power', 'Força (x)', 1, 0.05, 10, 0.05, { show: fxIs('explosion', 'light', 'electric', 'sparks', 'dust', 'wind', 'bolt', 'sky') }),
+      n('power', 'Força (x)', 1, 0.05, 10, 0.05, { show: fxIs('explosion', 'light', 'electric', 'sparks', 'dust', 'wind', 'bolt', 'sky', 'bag') }),
       n('time', 'Duração (s)', 0.6, 0.05, 60, 0.05, { show: fxIs('flash', 'ring', 'shell', 'implode', 'light', 'fire', 'groundfire', 'shock', 'bolt', 'sky', 'charge', 'scorch') }),
       c('color', 'Cor', '#ff9a50', { show: fxIs('flash', 'ring', 'shell', 'implode', 'light', 'bolt', 'sky') }),
       actorF('to', 'Raio vai até', { none: 'Ponto abaixo', show: fxIs('bolt') }),

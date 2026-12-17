@@ -142,6 +142,21 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       uniform float uClearSW[MAX_CLEAR];  // meia-largura do caminho
       uniform int uClearCN;
       uniform int uClearSN;
+      // retângulos sem grama postos no editor de mapa (terra batida)
+      #define MAX_PATCH 12
+      uniform vec4 uPatch[MAX_PATCH];     // x, z, meia-largura, meia-profundidade
+      uniform vec2 uPatchR[MAX_PATCH];    // cos, sen do giro
+      uniform int uPatchN;
+      float patchMask(vec2 p) {
+        float m = 1.0;
+        for (int i = 0; i < MAX_PATCH; i++) {
+          if (i >= uPatchN) break;
+          vec2 d = p - uPatch[i].xy, r = uPatchR[i];
+          vec2 q = abs(vec2(d.x * r.x - d.y * r.y, d.x * r.y + d.y * r.x)) - uPatch[i].zw;
+          m = min(m, smoothstep(-0.9, 0.1, max(q.x, q.y)));
+        }
+        return m;
+      }
       float clearMask(vec2 p) {
         if (length(p - uClearArea.xy) > uClearArea.z) return 1.0;
         float m = 1.0;
@@ -181,7 +196,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         float dist = length(rel);
         float fade = 1.0 - smoothstep(hs * 0.7, hs * 0.98, dist);
         float rnd = hash(aOffset.xy * 1000.0);
-        float hgt = aOffset.w * uHeight * fade * clearMask(wp) * lakeMask(wp) * (1.0 - cityK(wp)); // sem grama na cidade
+        float hgt = aOffset.w * uHeight * fade * clearMask(wp) * patchMask(wp) * lakeMask(wp) * (1.0 - cityK(wp)); // sem grama na cidade
         // queimado: grama baixa e preta; brasas logo depois do fogo
         float sc = 0.0, heat = 0.0;
         for (int i = 0; i < 12; i++) {
@@ -364,6 +379,18 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
   uniforms.uClearSW = { value: new Array(MAX_CLEAR).fill(0) };
   uniforms.uClearCN = { value: 0 };
   uniforms.uClearSN = { value: 0 };
+  const MAX_PATCH = 12;
+  uniforms.uPatch = { value: Array.from({ length: MAX_PATCH }, () => new THREE.Vector4()) };
+  uniforms.uPatchR = { value: Array.from({ length: MAX_PATCH }, () => new THREE.Vector2(1, 0)) };
+  uniforms.uPatchN = { value: 0 };
+  // clareiras do mapa: [{ x, z, hx, hz, rot }]
+  function setPatches(list = []) {
+    list.slice(0, MAX_PATCH).forEach((p, i) => {
+      uniforms.uPatch.value[i].set(p.x, p.z, p.hx, p.hz);
+      uniforms.uPatchR.value[i].set(Math.cos(p.rot || 0), Math.sin(p.rot || 0));
+    });
+    uniforms.uPatchN.value = Math.min(list.length, MAX_PATCH);
+  }
   function setClearings({ area, circles = [], segments = [] }) {
     if (circles.length > MAX_CLEAR || segments.length > MAX_CLEAR) console.warn('Grama: clareiras demais, excedentes ignoradas');
     uniforms.uClearArea.value.set(area.x, area.z, area.r, 0);
@@ -438,6 +465,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       }
     },
     setClearings,
+    setPatches,
     addScorch,
     setSun(dir) { uniforms.uSunDir.value.copy(dir); },
     // liga a grama à luz principal (sombra + cor do SSS)

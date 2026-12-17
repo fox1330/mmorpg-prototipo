@@ -48,6 +48,8 @@ export function fireEffect(powers, k, pos, to = null) {
       }
       break;
     }
+    case 'bag': ctx.training?.nudge(pos, R, P); break;          // equipamentos de treino (src/training/)
+    case 'striker': ctx.training?.demoStrike(pos, R); break;
     case 'wind': ctx.blast({ x: pos.x, z: pos.z, y: pos.y, radius: R, strength: 5 * P, speed: 40 }); break;
     default:
   }

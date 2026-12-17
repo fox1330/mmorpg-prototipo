@@ -1,4 +1,4 @@
-import { QUEST_DEFAULTS, normalizeQuests, newQuestState, canTake, accept, abandon, onKill, onTalk, onPos, isComplete, turnIn, applyRewards, baseName } from './core.js';
+import { QUEST_DEFAULTS, normalizeQuests, newQuestState, canTake, accept, abandon, skipQuest, onAction, onKill, onTalk, onPos, isComplete, turnIn, applyRewards, baseName } from './core.js';
 import { addXp } from '../progress.js';
 
 // ---------------------------------------------------------------------------
@@ -70,6 +70,19 @@ export function createQuestSystem({ health, players, onChange = () => {}, onRewa
       onChange(p);
       return true;
     },
+    // ação de combate (src/quests/actions.js)
+    action(p, kind, life = null) { if (settings.enabled && p?.quests && onAction(p.quests, defs, kind, life)) onChange(p); },
+    // acabou uma cutscene: começa as quests ligadas a ela (sem precisar falar com o aldeão)
+    sceneEnded(p, sceneId) {
+      let any = false;
+      for (const d of defs) {
+        if (!settings.enabled || !d.startScene || d.startScene !== sceneId || !p.quests || !canTake(p.quests, d, p.progress?.level || 1)) continue;
+        if (accept(p.quests, d)) { any = true; onPos(p.quests, defs, p.pos); }
+      }
+      if (any) onChange(p);
+      return any;
+    },
+    skip(p, id) { if (p.quests && skipQuest(p.quests, byId(id))) { onChange(p); return true; } return false; },
     abandon(p, id) { if (p.quests && abandon(p.quests, id)) { onChange(p); return true; } return false; },
     talk(p, npcName) { if (settings.enabled && p.quests && onTalk(p.quests, defs, npcName)) onChange(p); },
     // painel (teste): completa os objetivos das quests ativas

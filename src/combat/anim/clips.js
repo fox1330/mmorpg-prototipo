@@ -198,8 +198,7 @@ export const CLIPS = {
   // ---------- aparar e contra-atacar ----------
   // braços cruzados na frente do rosto, corpo um pouco para trás
   parry: { keys: [
-    k(0, g()),
-    k(0.12, g({ armL: [-2.25, 0, 0.75], armR: [-2.2, 0, -0.75], torso: [-0.1, 0.05, 0], legL: [-0.1, 0, 0], legR: [0.35, 0, 0], lift: -0.05 })),
+    k(0, g({ armL: [-2.25, 0, 0.75], armR: [-2.2, 0, -0.75], torso: [-0.1, 0.05, 0], legL: [-0.1, 0, 0], legR: [0.35, 0, 0], lift: -0.05 })),
     k(0.5, g({ armL: [-2.2, 0, 0.7], armR: [-2.15, 0, -0.7], torso: [-0.08, 0.05, 0], legR: [0.3, 0, 0], lift: -0.04 })),
     k(1, g()),
   ] },

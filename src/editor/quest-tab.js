@@ -1,5 +1,5 @@
 import { el, num, check, select, text, section, button } from './form.js';
-import { normalizeQuest, objectiveText, rewardText } from '../quests/core.js';
+import { normalizeQuest, objectiveText, rewardText, ACTIONS, TARGET_GROUPS } from '../quests/core.js';
 import { ECONOMY } from '../economy/index.js';
 import { createPlacer } from './placer.js';
 import { listTargets, targetName, legacyTarget } from '../quests/targets.js';
@@ -14,7 +14,7 @@ import { listTargets, targetName, legacyTarget } from '../quests/targets.js';
 //   • Recompensas: XP, pontos de atributo, dinheiro, vida e essência cheias.
 // "Salvar quests" grava assets/quests/quests.json (o mesmo arquivo do editor de JSON do painel dev).
 // ---------------------------------------------------------------------------
-const TYPES = [['kill', '⚔ Derrotar'], ['talk', '💬 Falar com alguém'], ['goto', '🚩 Ir até um lugar'], ['collect', '🌿 Coletar itens']];
+const TYPES = [['kill', '⚔ Derrotar'], ['talk', '💬 Falar com alguém'], ['goto', '🚩 Ir até um lugar'], ['collect', '🌿 Coletar itens'], ['action', '🥊 Fazer uma ação de combate']];
 const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'quest';
 
 export function createQuestTab(E) {
@@ -123,7 +123,10 @@ export function createQuestTab(E) {
       warn,
       num(q, 'level', 'Nível mínimo', { min: 1, max: 100, step: 1, onChange: touch }),
       check(q, 'repeatable', 'Pode repetir', { onChange: touch }),
-      check(q, 'enabled', 'Ativa', { onChange: () => { mark(); renderListSoft(); }, hint: 'Desligada: ninguém consegue pegar' }));
+      check(q, 'enabled', 'Ativa', { onChange: () => { mark(); renderListSoft(); }, hint: 'Desligada: ninguém consegue pegar' }),
+      check(q, 'ordered', 'Em ordem (tutorial)', { onChange: () => { mark(); renderForm(); }, hint: 'Um objetivo de cada vez: só o da vez conta. Objetivos com instrução mostram o cartão de lição na tela.' }),
+      check(q, 'skippable', 'Dá para pular', { onChange: touch, hint: 'Falando com o aldeão a pessoa pode pular: conta como feita, sem recompensa.' }),
+      select(q, 'startScene', 'Começa depois da cutscene', sceneOptions('(nenhuma: só falando com o aldeão)'), { onChange: touch }));
     drawWarn();
     // quests que precisam vir antes
     const others = list.filter((o) => o !== q);
@@ -143,7 +146,7 @@ export function createQuestTab(E) {
     t.body.append(field('Ao oferecer a quest', area(q, 'offer')), field('Enquanto não terminou', area(q, 'progress', 2)), field('Ao entregar', area(q, 'done')));
 
     // Objetivos
-    const o = section('Objetivos (todos precisam ser cumpridos, em qualquer ordem)', true);
+    const o = section('Objetivos (todos precisam ser cumpridos)', true);
     const objBox = el('div');
     const drawObjs = () => {
       objBox.innerHTML = '';
@@ -155,6 +158,7 @@ export function createQuestTab(E) {
           q.objectives.push(type === 'kill' ? { type, target: 'animal:sheep', kind: 'animal', name: 'Ovelha', count: 3, label: '' }
             : type === 'talk' ? { type, npc: npcNames()[0] || '', count: 1, label: '' }
             : type === 'goto' ? { type, x: 0, z: 0, r: 6, count: 1, label: 'Lugar marcado' }
+            : type === 'action' ? { type, action: 'light', target: '', count: 3, label: '' }
             : { type, item: 'Item', spots: [], r: 1.6, count: 1, label: '' });
           mark(); drawObjs();
         }, 'go')));
@@ -201,6 +205,17 @@ export function createQuestTab(E) {
     return el('div', { class: 'ed-row' }, el('span', { class: 'ed-lbl' }, 'Derrotar'), el('div', { class: 'ed-ctl', style: 'flex-direction:column;align-items:stretch;gap:4px' }, s, hint));
   }
 
+  const sceneOptions = (none) => [['', none], ...(E.cutscenes?.data?.scenes || []).map((s) => [s.id, s.name])];
+  // campos de tutorial (valem para qualquer tipo de objetivo)
+  function lessonFields(ob, re) {
+    for (const k of ['tip', 'praise', 'scene']) ob[k] ??= '';
+    return [
+      ...(ob.type === 'goto' ? [] : [text(ob, 'label', 'Título da lição', { maxlength: 60, onChange: re, hint: 'Vazio = texto automático' })]),
+      text(ob, 'tip', 'Instrução na tela', { maxlength: 400, onChange: re, hint: 'Aparece enquanto este é o objetivo da vez (quest em ordem). Teclas: {light} {heavy} {dodge} {parry} {grab} {lock} {power1} {move} {guide}' }),
+      text(ob, 'praise', 'Ao cumprir', { maxlength: 80, onChange: re, hint: 'Vazio = "Muito bem!"' }),
+      select(ob, 'scene', 'Cutscene antes dele', sceneOptions('(nenhuma)'), { onChange: re }),
+    ];
+  }
   // um objetivo
   function objCard(q, ob, i, redraw) {
     const touch = () => mark();
@@ -221,6 +236,10 @@ export function createQuestTab(E) {
         num(ob, 'r', 'Raio (m)', { min: 1, max: 60, step: 0.5, onChange: touch }),
         el('div', { class: 'ed-row' }, el('span', { class: 'ed-lbl' }), el('div', { class: 'ed-ctl' },
           button('📍 Escolher no mapa (câmera livre)', () => pick(`Lugar: ${ob.label}`, ob.r, ({ x, z }) => { ob.x = x; ob.z = z; mark(); }), 'go'))));
+    } else if (ob.type === 'action') {
+      card.append(select(ob, 'action', 'Ação', Object.entries(ACTIONS), { onChange: re }),
+        select(ob, 'target', 'Em quem', [['', '(qualquer um)'], ['training:bag', 'Sacos de pancada'], ['training:striker', 'Bonecos que atacam'], ['training:*', 'Qualquer equipamento de treino'], ...Object.entries(TARGET_GROUPS)], { onChange: re }),
+        num(ob, 'count', 'Quantas vezes', { min: 1, max: 100, step: 1, onChange: re }));
     } else {
       const spots = el('div');
       const drawSpots = () => {
@@ -236,6 +255,7 @@ export function createQuestTab(E) {
         el('div', { class: 'ed-row' }, button('📍 Adicionar lugar clicando no mapa', () => pick(`Item: ${ob.item}`, ob.r, ({ x, z }) => { ob.spots.push({ x, z }); ob.count = Math.max(1, Math.min(ob.count, ob.spots.length)); mark(); }), 'go')));
       drawSpots();
     }
+    if (q.ordered) card.append(...lessonFields(ob, re));
     return card;
   }
 

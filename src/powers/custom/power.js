@@ -706,7 +706,7 @@ function castCustom(def, ctx, s0) {
     function pick() {
       const r = ctx.aimRay();
       const start = Math.max(0, tmp.subVectors(body.position, r.origin).dot(r.dir));
-      const list = H ? H.entities.filter((e) => e !== ctx.self && e.alive && (!e.active || e.active()) && !e.held && !e.body?.heldBy && (!e.boss || def.bosses)).map(cand)
+      const list = H ? H.entities.filter((e) => e !== ctx.self && e.alive && (!e.active || e.active()) && !e.held && !e.fixed && !e.body?.heldBy && (!e.boss || def.bosses)).map(cand)
         : (ctx.world.targets?.() || []).map((q) => ({ e: null, h: 1.8, r: 0.4, p: new THREE.Vector3(q.x, q.y + 0.9, q.z) }));
       let best = null, bestA = Infinity;
       for (const c of list) {

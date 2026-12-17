@@ -57,10 +57,16 @@ import { openLobby } from './ui/lobby.js';
 import { createMultiplayer } from './net/mp-game.js';
 import { ECONOMY, addMoney } from './economy/index.js';
 import { createQuestGame } from './quests/game.js';
+import { createQuestGuide } from './quests/guide.js';
+import { bindQuestActions } from './quests/actions.js';
+import { setKeybinds } from './ui/keytext.js';
 import { createCutscenes } from './cutscene/index.js';
 import { createCutsceneAudio } from './cutscene/sound.js';
 import { createPlayerLooks } from './playerdef/index.js';
 import { PLAYER_TUNE } from './playerdef/tune.js';
+import { createTrainingSim } from './training/sim.js';
+import { animateTraining } from './training/view.js';
+import { groundPatches } from './map/defaults.js';
 import { createMapObjects } from './map/index.js';
 
 // ---------- Tela inicial: sozinho ou multiplayer ----------
@@ -361,7 +367,11 @@ const assetBase = MP ? httpBaseOf(session.net.url) + '/' : '';
 // ---------- Perfil do jogador (editor → Jogador, src/playerdef/): modelo, animações, golpes ----------
 const playerLooks = createPlayerLooks({ base: () => assetBase });
 // ---------- Objetos do mapa (editor → Mapa → Editar no mundo, src/map/): greybox e modelos ----------
-const mapObjects = createMapObjects({ scene, colliders, base: () => assetBase });
+// equipamentos de treino (src/training/): sacos de pancada e bonecos que atacam, postos no editor de mapa
+const training = createTrainingSim({ health, core: combat.core, authority: !MP, canTarget: () => !cutscenes?.playing });
+powers.ctx.training = training; // efeitos das cutscenes mexem neles
+const mapObjects = createMapObjects({ scene, colliders, base: () => assetBase,
+  onChange: (objects) => { training.sync(objects); grass.setPatches(groundPatches(objects)); } });
 if (!MP) fetch('assets/map/map.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && mapObjects.set(d));
 playerLooks.attach(player, { isDead: () => !me.alive });
 // solo: lê da pasta do jogo (multiplayer: vem do servidor ao entrar)
@@ -543,6 +553,14 @@ progress.actions = {
 // solo: conta aqui e salva neste navegador. Multiplayer: o servidor conta e dá a recompensa.
 const quests = createQuestGame({ MP, health, me, player, progress, saveProgress, npcs, scene,
   panel: { post: (...a) => panel.post(...a) } });
+// tutoriais: ações de combate contam nas quests (no multiplayer quem conta é o servidor) e o cartão de lição
+setKeybinds(keybinds);
+if (!MP) {
+  bindQuestActions(combat.core, (f, kind, life) => { if (f === playerFighter) quests.action(kind, life); });
+  powers.ctx.world.onCast = () => { if (!cutscenes?.playing) quests.action('power'); };
+}
+const questGuide = createQuestGuide({ getDefs: () => quests.defs, getState: () => quests.state, settings: quests.settings, cutscenes: () => cutscenes,
+  ready: () => me.alive && player.grounded && !player.action && playerFighter.state === 'free' && !npcs.talking && !editor?.isOpen });
 const progressUI = createProgressUI({ getState: () => progress.state, settings: progress.settings, keybinds,
   actions: { spend: (id) => progress.actions.spend(id) } });
 // ---------- Celular: controles de toque (src/input/touch.js) ----------
@@ -565,8 +583,9 @@ if (MOBILE) gfx.applyPreset('Equilibrado');
 cutscenes = createCutscenes({ MP, assetBase, scene, camera, tpc, keyboard, keybinds, player, me, health, npcs, creatures, bosses, kheigars, khView, werewolf, animals, dummy,
   powers, powerUp, forms, playerLooks, dayNight, wind, clouds, gfx, shake, destruction, progress, quests,
   isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || !!editor?.isOpen });
+cutscenes.hooks.onEnd.push((s) => quests.sceneEnded(s.id)); // a cena de abertura começa a quest ligada a ela
 if (!MP) fetch('assets/cutscenes/cutscenes.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && cutscenes.setData(d));
-const panel = createDevPanel({ cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
+const panel = createDevPanel({ training, cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
   combatCtx: { combat, tpc, dummy, keyguide, player, playerLooks } });
 
 // ---------- Multiplayer ----------
@@ -595,6 +614,7 @@ if (MP) {
     ['clouds', clouds.settings, Object.keys(clouds.settings).filter((k) => !CLOUD_QUALITY.includes(k))],
     ['werewolf', werewolf.settings],
     ['windstorm', windstorm.settings],
+    ['training', training.settings],
     ['animals', animals.settings],
     ['npcs', npcs.settings],
     ['destruction', destruction.settings, Object.keys(destruction.settings).filter((k) => k !== 'destroyed' && k !== 'debris')],
@@ -602,7 +622,7 @@ if (MP) {
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures, kheigar: { view: khView, settings: khSettings } }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
@@ -646,6 +666,9 @@ function frame() {
     if (kheigars) kheigars.update(dt); else khView.update(dt);
     creatures.update(dt);
   }
+  // equipamentos de treino: balançam também nas cenas (quem bate neles é o ator)
+  training.update(frozen ? cdt : dt);
+  for (const u of training.units.values()) animateTraining(mapObjects.groupOf(u.id), u, training.settings);
   cutscenes.update(cdt); // atores, efeitos e clima da cena
   const focus = cutscenes.focus || player.position; // centro do que é desenhado em volta (sombra, folhas, poeira)
   wind.update(dt);
@@ -702,6 +725,7 @@ function frame() {
   applyEffects(progress.state, progress.settings, { life: me, fighter: playerFighter, character: player });
   progressUI.update();
   quests.update(dt);
+  questGuide.update(dt);
   touch?.update();
   health.applyMax();
   if (!frozen) health.update(dt);
@@ -744,4 +768,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { training, questGuide, cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

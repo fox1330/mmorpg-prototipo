@@ -1,3 +1,5 @@
+import { keyText } from '../ui/keytext.js';
+
 // ---------------------------------------------------------------------------
 // O que fica por cima da imagem durante uma cutscene: faixas pretas, tela escurecida, falas,
 // legendas, letreiros e o aviso de pular. Enquanto a cena toca, o HUD do jogo some.
@@ -80,8 +82,9 @@ export function createCutsceneOverlay({ onSkip = () => {} } = {}) {
         n.b.textContent = k.style === 'dialogue' ? k.who : '';
         n.b.style.display = n.b.textContent ? '' : 'none';
         const typing = k.type && (k.style === 'dialogue' || k.style === 'subtitle');
-        const len = typing ? Math.min(k.text.length, Math.floor(Math.max(0, local - 0.15) * Math.max(28, k.text.length / Math.max(0.3, k.d * 0.75)))) : k.text.length;
-        if (n.dataset.len !== len + '|' + k.text) { n.dataset.len = len + '|' + k.text; n.s.textContent = k.text.slice(0, len); n.r.textContent = k.text.slice(len); }
+        const text = keyText(k.text); // {light}, {dodge}... viram as teclas
+        const len = typing ? Math.min(text.length, Math.floor(Math.max(0, local - 0.15) * Math.max(28, text.length / Math.max(0.3, k.d * 0.75)))) : text.length;
+        if (n.dataset.len !== len + '|' + text) { n.dataset.len = len + '|' + text; n.s.textContent = text.slice(0, len); n.r.textContent = text.slice(len); }
         n.m.textContent = k.style === 'title' || k.style === 'caption' ? k.sub : '';
         n.m.style.display = n.m.textContent ? '' : 'none';
       }

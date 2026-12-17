@@ -137,7 +137,8 @@ export function createNpcTab(E) {
       select(n, 'hat', 'Chapéu', HATS, { onChange: look }),
       select(n, 'build', 'Corpo', BUILDS, { onChange: look }),
       num(n, 'scale', 'Tamanho (×)', { min: 0.5, max: 2, step: 0.05, onChange: look }),
-      check(n, 'skirt', 'Saia', { onChange: look }), check(n, 'apron', 'Avental', { onChange: look }));
+      check(n, 'skirt', 'Saia', { onChange: look }), check(n, 'apron', 'Avental', { onChange: look }),
+      check(n, 'firm', 'Firme (não voa nem morre)', { onChange: touch, hint: 'O vento, os golpes e os poderes não tiram ele do lugar, e a vida nunca acaba. Bom para instrutores.' }));
 
     const sMove = section('Movimento', true);
     const spotRows = el('div');

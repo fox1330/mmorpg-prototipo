@@ -174,6 +174,90 @@
         "heal": false,
         "essence": false
       }
+    },
+    {
+      "id": "primeiros-passos",
+      "title": "Primeiros passos",
+      "giver": "Mestre Baltar",
+      "turnIn": "Mestre Baltar",
+      "level": 1,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": true,
+      "skippable": true,
+      "startScene": "intro-treino",
+      "offer": "Quer aprender a lutar direito? Eu te mostro o básico: bater, desviar e devolver.",
+      "progress": "Ainda não acabou. Um passo de cada vez.",
+      "done": "Nada mal para o primeiro dia. Agora vá até o vilarejo: o povo de lá vive precisando de ajuda.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": 46,
+          "z": 34,
+          "r": 11,
+          "count": 1,
+          "label": "Campo de treinamento",
+          "tip": "Siga o caminho de terra até o portal vermelho.",
+          "praise": "Chegou!"
+        },
+        {
+          "type": "action",
+          "action": "light",
+          "target": "training:bag",
+          "count": 5,
+          "label": "Golpe leve",
+          "tip": "Chegue perto de um saco e aperte {light} várias vezes para emendar os golpes.",
+          "praise": "Isso! Boa sequência."
+        },
+        {
+          "type": "action",
+          "action": "heavy",
+          "target": "training:bag",
+          "count": 3,
+          "label": "Golpe pesado",
+          "tip": "{heavy} bate devagar e forte. Experimente {light} {light} {heavy} no saco.",
+          "praise": "Que pancada!",
+          "scene": "treino-pesado"
+        },
+        {
+          "type": "action",
+          "action": "evade",
+          "target": "",
+          "count": 2,
+          "label": "Esquiva",
+          "tip": "Chegue perto do boneco de ataque. Quando os olhos acenderem, aperte {dodge} com uma direção ({move}).",
+          "praise": "Nem encostou em você!",
+          "scene": "treino-esquiva"
+        },
+        {
+          "type": "action",
+          "action": "parry",
+          "target": "",
+          "count": 2,
+          "label": "Contra-ataque",
+          "tip": "Espere o golpe do boneco e aperte {parry} bem na hora de ser atingido.",
+          "praise": "Reflexo de mestre!",
+          "scene": "treino-aparar"
+        },
+        {
+          "type": "action",
+          "action": "power",
+          "target": "",
+          "count": 1,
+          "label": "Poder",
+          "tip": "Mire num saco e aperte {power1}, {power2} ou {power3}. Poderes gastam essência.",
+          "praise": "Impressionante!",
+          "scene": "treino-poder"
+        }
+      ],
+      "rewards": {
+        "xp": 120,
+        "points": 0,
+        "money": 50,
+        "heal": true,
+        "essence": true
+      }
     }
   ]
 }

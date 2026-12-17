@@ -27,7 +27,7 @@ export function createHold({ point, follow = 9, pose = undefined, onTake = null,
     vel: new THREE.Vector3(),
     follow,
     take(life) {
-      if (h.life || !life || !life.alive || life.held || life.body?.heldBy) return false;
+      if (h.life || !life || !life.alive || life.held || life.fixed || life.body?.heldBy) return false;
       h.life = life;
       h.center.copy(life.pos).y += (life.height || 1.8) * 0.5;
       h.vel.set(0, 0, 0);

@@ -29,9 +29,12 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
   const defs = () => (MP ? mpDefs : system.defs);
   const npcRef = (n) => ({ name: n.name, pos: n.pos, quests: n.def?.quests });
 
+  const skipped = new Set();
   const actions = {
     accept: (id, n) => (send ? send({ t: 'qa', id, i: npcs.list.indexOf(n) }) : system.accept(self, id, npcRef(n))),
     turnIn: (id, n) => (send ? send({ t: 'qt', id, i: npcs.list.indexOf(n) }) : system.turnIn(self, id, npcRef(n))),
+    skip: (id) => { skipped.add(id); ui.skipping(id); return send ? send({ t: 'qk', id }) : system.skip(self, id); },
+    sceneEnded: (id) => (send ? defs().some((d) => d.startScene === id) && send({ t: 'qs', id }) : system.sceneEnded(self, id)),
     abandon: (id) => (send ? send({ t: 'qx', id }) : system.abandon(self, id)),
   };
   // solo: falar com o aldeão conta para os objetivos "falar com" (multiplayer: o servidor vê a conversa)
@@ -76,6 +79,8 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
 
   return {
     settings, state, ui, system, actions: panelActions,
+    sceneEnded: actions.sceneEnded, skip: actions.skip, skipped, // puladas nesta sessão: não disparam cena de quest feita
+    action: (kind, life) => { if (!MP) system.action(self, kind, life); }, // multiplayer: o servidor conta
     get defs() { return defs(); },
     get raw() { return raw; },
     setData, // editor visual (aba Quests) aplica o que salvou

@@ -129,7 +129,7 @@ export function orbKind(P) {
       if (held) continue;
       const resist = resistanceOf(e, def.element), heavy = resist >= s.resistMin || (e.boss && !def.bosses);
       if (heavy) P.slow(e, s.slowK, 0.5);
-      if (e.held || e.body?.heldBy) continue;
+      if (e.held || e.fixed || e.body?.heldBy) continue;
       if (!heavy && s.capture && holds.length < s.maxHeld && d < size() * s.coreK + (e.radius || 0.4) + 0.4 && swallow(e)) continue;
       // puxão para o centro (mais forte perto); quem resiste sente só uma parte
       const pullK = s.pull * k * (0.35 + 0.65 * f) * (heavy ? Math.max(0.25, 0.6 * (1 - resist)) : 1);

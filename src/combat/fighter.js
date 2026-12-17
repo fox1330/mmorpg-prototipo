@@ -431,15 +431,25 @@ export function createFighter({ name, character, life, animator, weapons, world,
       if (!this.canAct() || character.flying || !S.parry || this.parryCd > 0 || this.state !== 'free') return false;
       if (character.action && !character.action.combat) return false;
       this.state = 'parry'; this.parryT = 0; this.parryHeld = hold; this.guarding = false; this.buffered = null; this.combatT = 0;
-      const a = animator.play('parry', { dur: S.parryWindow + S.parryRecover, lockMove: true, blendIn: 0.03, blendOut: 0.08, face: () => this.aimAngle(), turn: 30 });
-      if (a) a.combat = true;
-      this.moveAct = a;
+      this.guardAnim(hold && S.guard ? 'guard' : 'parry');
       world.events?.emit('parry', this);
       return true;
+    },
+    // braços cruzados já no primeiro quadro: 'guard' fica parada (segurando), 'parry' baixa sozinha (toque)
+    guardAnim(clip) {
+      const dur = clip === 'guard' ? S.guardMax + 1 : S.parryWindow + S.parryRecover;
+      const a = animator.play(clip, { dur, lockMove: true, blendIn: 0.001, blendOut: 0.08, face: () => this.aimAngle(), turn: 30 });
+      if (a) a.combat = true;
+      this.moveAct = a;
     },
     // soltou o botão de aparar: sai da defesa
     parryRelease() {
       this.parryHeld = false;
+      // soltou ainda na janela do contra-ataque: termina como um toque (baixa os braços)
+      if (this.state === 'parry' && !this.guarding && this.moveAct?.clip === 'guard' && character.action === this.moveAct) {
+        this.guardAnim('parry');
+        if (this.moveAct) this.moveAct.t = this.parryT;
+      }
       return true;
     },
     // contra-ataque depois de aparar (também chamado no navegador quando o servidor avisa)
@@ -554,7 +564,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
       let best = null, bd = 1e9;
       for (const t of world.targets(this)) {
         const e = t.life;
-        if (!e.alive || e.held || e.body?.heldBy || e.boss || (e.height || 1.8) > S.grabMaxHeight) continue;
+        if (!e.alive || e.held || e.fixed || e.body?.heldBy || e.boss || (e.height || 1.8) > S.grabMaxHeight) continue;
         if (t.fighter && (t.fighter.iframes > 0 || t.fighter.grabbedBy)) continue;
         const dx = e.pos.x - p.x, dz = e.pos.z - p.z, dist = Math.hypot(dx, dz);
         if (dist - (e.radius || 0.4) > (g.dash ? S.grabDashRange : S.grabRange) * (this.reachMul || 1)) continue;
@@ -770,11 +780,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         this.parryT += dt;
         // segurando: passada a janela do contra-ataque, fica em guarda até soltar (ou até o tempo máximo)
         if (this.parryHeld && S.guard && this.parryT >= S.parryWindow && this.parryT < S.guardMax && character.action === this.moveAct) {
-          if (!this.guarding) {
-            this.guarding = true;
-            const a = animator.play('guard', { dur: S.guardMax + 1, lockMove: true, blendIn: 0.05, blendOut: 0.1, face: () => this.aimAngle(), turn: 30 });
-            if (a) { a.combat = true; this.moveAct = a; }
-          }
+          this.guarding = true;
         } else if (this.guarding && !this.parryHeld) {
           // soltou: sai da guarda
           if (character.action === this.moveAct) character.action = null;
@@ -935,7 +941,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         }
         if (res === 'hit' || res === 'armor' || res === 'chit') { this.hitStreak++; this.streakT = 0; }
         if (res === 'hit' || res === 'chit') {
-          if (h.launch && e.alive) this.followLaunch(h.up, nx * h.knock * S.knock * 0.95, nz * h.knock * S.knock * 0.95, e);
+          if (h.launch && e.alive && !e.fixed) this.followLaunch(h.up, nx * h.knock * S.knock * 0.95, nz * h.knock * S.knock * 0.95, e);
           // arremessado: se bater forte na parede ou no chão, sofre o impacto
           const b = t.fighter?.character || e.body;
           if (h.crash && S.crash && b && e.alive) { b.thrown = 3; b.crashMin = S.crashSpeed; b.onCrash = (c) => this.crashImpact(c, e); }
