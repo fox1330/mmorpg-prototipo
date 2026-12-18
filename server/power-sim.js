@@ -21,7 +21,7 @@ import { createPowerUp } from '../src/powers/powerup.js';
 // ---------------------------------------------------------------------------
 const MAX_AIM = 450; // mira mais longe que isso é puxada para perto
 
-export function createPowerSim({ health, destruction, colliders, emit, onRelease = null }) {
+export function createPowerSim({ health, destruction, colliders, emit, onRelease = null, canUse = null }) {
   const bodyOwner = new Map(); // corpo → jogador (quem lançou)
   const powers = createPowerSystem({
     scene: fakeScene, camera: new THREE.PerspectiveCamera(), player: { position: new THREE.Vector3() },
@@ -71,6 +71,7 @@ export function createPowerSim({ health, destruction, colliders, emit, onRelease
   function cast(p, c) {
     const def = powers.list.find((x) => x.id === c.id);
     if (!def || !powers.settings.enabled || !p.life.alive || p.character.heldBy) return false; // agarrado não lança
+    if (canUse && p.progress && !canUse(p, def)) return deny(p, def, 'locked'); // ainda bloqueado (src/unlocks.js)
     // tempo de recarga (com folga para o atraso da rede)
     const mine = last.get(p.id) || {};
     if (!powers.settings.noCooldown && time - (mine[def.id] ?? -1e9) < (def.settings.cooldown || 0) - 0.25) return deny(p, def);

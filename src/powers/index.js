@@ -280,8 +280,15 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
 
   function cycleElement(step = 1) {
     if (!elementOrder.length) return;
-    const i = elementOrder.indexOf(settings.element);
-    settings.element = elementOrder[(i + step + elementOrder.length) % elementOrder.length];
+    // pula elementos sem nenhum poder liberado (se algum elemento tiver)
+    const open = (el) => registry.some((p) => p.element === el && (!world.canUse || world.canUse(p)));
+    const anyOpen = elementOrder.some(open);
+    let i = elementOrder.indexOf(settings.element);
+    for (let n = 0; n < elementOrder.length; n++) {
+      i = (i + step + elementOrder.length) % elementOrder.length;
+      if (!anyOpen || open(elementOrder[i])) break;
+    }
+    settings.element = elementOrder[i];
     hud.flashElement();
   }
 
@@ -307,6 +314,8 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     const live = active.find((a) => a.body === player && a.id === p.id && a.inst.recast);
     if (live) { live.inst.recast(); world.onRecast?.(p); return true; }
     if (p.cooldownLeft > 0 && !settings.noCooldown) { hud.deny(p); return false; }
+    // ainda bloqueado (unlocks.js: level e quests)
+    if (world.canUse && !world.canUse(p)) { hud.deny(p); world.onLocked?.(p); return false; }
     if (player.action) return false; // ainda terminando outra ação
     const me = world.playerLife;
     if (me && !me.alive) return false;
@@ -428,6 +437,10 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       #powerbar .slot.ready { border-color: rgba(255,190,90,.95); }
       #powerbar .slot.fire { transform: scale(1.12); border-color: #fff3c0; }
       #powerbar .slot.deny { border-color: #ff4a3a; }
+      #powerbar .slot.locked { filter: grayscale(1) brightness(.55); }
+      #powerbar .slot .lk { position: absolute; inset: 0; display: none; place-items: center; font: 800 11px system-ui, sans-serif; color: #ffd9a8; text-shadow: 0 1px 3px #000; padding-top: 22px; }
+      #powerbar .slot.locked .lk { display: grid; }
+      #powerbar .slot.locked .lk::before { content: '🔒'; position: absolute; top: 12px; font-size: 18px; filter: none; }
       #powerel { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 5; pointer-events: none; font: 700 12px system-ui, sans-serif; color: #ffe6c8; text-shadow: 0 1px 3px #000; padding: 3px 10px; border-radius: 10px; background: rgba(20,12,8,.5); transition: transform .15s; }
       #powerel.pop { transform: translateX(-50%) scale(1.2); }
       #crosshair { position: fixed; left: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255,230,200,.9); box-shadow: 0 0 0 2px rgba(0,0,0,.35); z-index: 5; pointer-events: none; }
@@ -460,9 +473,9 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       add(p) {
         const el = document.createElement('div');
         el.className = 'slot ' + p.element;
-        el.innerHTML = `<div class="ic">${p.icon || '✦'}</div><div class="cd"></div><div class="t"></div><div class="key">${p.slot}</div><div class="nm">${p.name}</div>`;
+        el.innerHTML = `<div class="ic">${p.icon || '✦'}</div><div class="cd"></div><div class="t"></div><div class="key">${p.slot}</div><div class="nm">${p.name}</div><div class="lk"></div>`;
         bar.appendChild(el);
-        slots.set(p, { el, cd: el.querySelector('.cd'), t: el.querySelector('.t') });
+        slots.set(p, { el, cd: el.querySelector('.cd'), t: el.querySelector('.t'), lk: el.querySelector('.lk') });
       },
       flash(p) { const s = slots.get(p); if (!s) return; s.el.classList.add('fire'); setTimeout(() => s.el.classList.remove('fire'), 160); },
       deny(p) { const s = slots.get(p); if (!s) return; s.el.classList.add('deny'); setTimeout(() => s.el.classList.remove('deny'), 200); },
@@ -483,7 +496,10 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
           const k = p.settings.cooldown > 0 ? left / p.settings.cooldown : 0;
           s.cd.style.setProperty('--p', `${k * 100}%`);
           s.t.textContent = left > 0.05 ? left.toFixed(left < 1 ? 1 : 0) : '';
-          s.el.classList.toggle('ready', left <= 0);
+          const locked = !!world.canUse && !world.canUse(p);
+          s.el.classList.toggle('ready', left <= 0 && !locked);
+          if (s.el.classList.contains('locked') !== locked) s.el.classList.toggle('locked', locked);
+          if (locked) { const t = world.lockLabel?.(p) || ''; if (s.lk.textContent !== t) s.lk.textContent = t; }
         }
       },
     };

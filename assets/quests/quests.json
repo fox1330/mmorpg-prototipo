@@ -468,6 +468,227 @@
         "heal": true,
         "essence": true
       }
+    },
+    {
+      "id": "chama-interior",
+      "title": "A chama interior",
+      "giver": "Mestre Baltar",
+      "level": 4,
+      "requires": [
+        "luta-treino"
+      ],
+      "offer": "Sua Bola de Fogo ainda é faísca. Lance seus poderes dez vezes, carregue o Power Up e caça três animais selvagens. Aí te ensino a Aura de Fogo.",
+      "progress": "O fogo só cresce com prática. Continue.",
+      "done": "Sinta a chama em volta do corpo. Esta é a Aura de Fogo (tecla 3 do fogo).",
+      "objectives": [
+        {
+          "count": 10,
+          "label": "",
+          "type": "action",
+          "action": "power"
+        },
+        {
+          "count": 1,
+          "label": "",
+          "type": "action",
+          "action": "powerup"
+        },
+        {
+          "count": 3,
+          "label": "",
+          "type": "kill",
+          "target": "animal:*",
+          "name": "Animal"
+        }
+      ],
+      "rewards": {
+        "xp": 300,
+        "points": 1,
+        "money": 100,
+        "heal": true,
+        "essence": true
+      },
+      "enabled": true,
+      "repeatable": false
+    },
+    {
+      "id": "chamado-do-trovao",
+      "title": "O chamado do trovão",
+      "giver": "Lúcia",
+      "level": 6,
+      "requires": [
+        "chama-interior"
+      ],
+      "offer": "Viajantes viram raios caindo no lago do leste. Vá até lá, depois derrote o lobisomem que ronda à noite. Quem sobrevive ao trovão aprende a usá-lo.",
+      "progress": "O lago do leste fica depois do campo de treino.",
+      "done": "Você voltou com cheiro de tempestade. O raio agora te obedece: troque de elemento com Q.",
+      "objectives": [
+        {
+          "count": 1,
+          "label": "Lago do leste",
+          "type": "goto",
+          "x": 118,
+          "z": 30,
+          "r": 24
+        },
+        {
+          "count": 1,
+          "label": "",
+          "type": "kill",
+          "target": "werewolf",
+          "name": "Lobisomem"
+        }
+      ],
+      "rewards": {
+        "xp": 700,
+        "points": 2,
+        "money": 250,
+        "heal": true,
+        "essence": true
+      },
+      "enabled": true,
+      "repeatable": false
+    },
+    {
+      "id": "furia-da-tempestade",
+      "title": "Fúria da tempestade",
+      "giver": "Mestre Otávio",
+      "level": 10,
+      "requires": [
+        "chamado-do-trovao"
+      ],
+      "offer": "O raio que você tem é pequeno. Use poderes vinte vezes, acerte cinco golpes pesados e vá ao lago do sul, onde o céu é mais bravo.",
+      "progress": "Vinte poderes, cinco golpes pesados e o lago do sul.",
+      "done": "Agora você chama o Relâmpago do céu.",
+      "objectives": [
+        {
+          "count": 20,
+          "label": "",
+          "type": "action",
+          "action": "power"
+        },
+        {
+          "count": 5,
+          "label": "",
+          "type": "action",
+          "action": "heavy"
+        },
+        {
+          "count": 1,
+          "label": "Lago do sul",
+          "type": "goto",
+          "x": 58,
+          "z": -135,
+          "r": 30
+        }
+      ],
+      "rewards": {
+        "xp": 1500,
+        "points": 2,
+        "money": 500,
+        "heal": true,
+        "essence": true
+      },
+      "enabled": true,
+      "repeatable": false
+    },
+    {
+      "id": "sopro-do-norte",
+      "title": "O sopro do norte",
+      "giver": "Velho Bento",
+      "level": 12,
+      "requires": [
+        "furia-da-tempestade"
+      ],
+      "offer": "Na minha juventude, o vento me ensinou. Vá ao lago do noroeste e enfrente as feras de lá: cinco criaturas ou animais. O vento respeita quem não foge.",
+      "progress": "O lago do noroeste é longe. Leve essência.",
+      "done": "Escute: o vento é seu. A Palma Cortante é o começo.",
+      "objectives": [
+        {
+          "count": 1,
+          "label": "Lago do noroeste",
+          "type": "goto",
+          "x": -150,
+          "z": 150,
+          "r": 30
+        },
+        {
+          "count": 5,
+          "label": "",
+          "type": "kill",
+          "target": "any",
+          "name": "Inimigo"
+        }
+      ],
+      "rewards": {
+        "xp": 2500,
+        "points": 3,
+        "money": 800,
+        "heal": true,
+        "essence": true
+      },
+      "enabled": true,
+      "repeatable": false
+    },
+    {
+      "id": "olho-do-furacao",
+      "title": "O olho do furacão",
+      "giver": "Velho Bento",
+      "level": 17,
+      "requires": [
+        "sopro-do-norte"
+      ],
+      "offer": "Último teste. Derrote um chefe, qualquer um que ameace estas terras. Só quem passou pelo pior aprende o Tornado.",
+      "progress": "Os chefes aparecem nos eventos do mapa e em lugares distantes.",
+      "done": "O furacão é seu. Use com juízo.",
+      "objectives": [
+        {
+          "count": 1,
+          "label": "",
+          "type": "kill",
+          "target": "boss:*",
+          "name": "Chefe"
+        }
+      ],
+      "rewards": {
+        "xp": 5000,
+        "points": 5,
+        "money": 2000,
+        "heal": true,
+        "essence": true
+      },
+      "enabled": true,
+      "repeatable": false
+    },
+    {
+      "id": "vigia-do-vilarejo",
+      "title": "Vigia do vilarejo",
+      "giver": "Lúcia",
+      "level": 3,
+      "requires": [
+        "recado-do-ferreiro"
+      ],
+      "repeatable": true,
+      "offer": "Preciso de alguém para afastar os bichos da cerca. Derrote cinco animais por perto e volte. Pago sempre.",
+      "progress": "Cinco animais. Pode ser qualquer um.",
+      "done": "Valeu, vigia. Volte quando quiser mais trabalho.",
+      "objectives": [
+        {
+          "count": 5,
+          "label": "",
+          "type": "kill",
+          "target": "animal:*",
+          "name": "Animal"
+        }
+      ],
+      "rewards": {
+        "xp": 150,
+        "points": 0,
+        "money": 50,
+        "heal": true,
+        "essence": false
+      },
+      "enabled": true
     }
   ]
 }

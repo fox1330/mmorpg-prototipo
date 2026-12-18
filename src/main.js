@@ -31,6 +31,9 @@ import { applyCustomPowers } from './powers/custom/index.js';
 import { createPowerUp, createPowerUpHud } from './powers/powerup.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress, unpackProgress } from './progress.js';
 import { createProgressUI } from './ui/progress-ui.js';
+import { createPowersUI } from './ui/powers-ui.js';
+import { UNLOCK_DEFAULTS, canUsePower, lockLabel, unlockInfo } from './unlocks.js';
+import { createWorldEvents } from './events/index.js';
 import { createBossSystem } from './bosses/index.js';
 import { createForms } from './forms/index.js';
 import { createDive } from './moves/dive.js';
@@ -290,7 +293,7 @@ const powers = createPowerSystem({
   scene: fxScene, worldScene: scene, camera, player,
   world: {
     npcs, animals, destruction, werewolf, grass, shake, colliders, health, playerLife: me,
-    isBusy: () => !!npcs.talking || progressUI.open || !!cutscenes?.active,
+    isBusy: () => !!npcs.talking || progressUI.open || powersUI?.open || !!cutscenes?.active,
     onNoEssence: (reason) => hud.noEssence(reason),
     setStorm: (k) => dayNight.setStorm(k), // céu de tempestade (Tornado)
     focus: (out) => tpc.lockCenter(out), // alvo travado: os poderes vão nele
@@ -322,7 +325,7 @@ const combat = createCombat({
       right: cl((isDown('KeyD', 'ArrowRight') ? 1 : 0) - (isDown('KeyA', 'ArrowLeft') ? 1 : 0) + (v?.right || 0)),
     };
   },
-  isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || !!cutscenes?.active,
+  isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || powersUI?.open || !!cutscenes?.active,
   authority: !MP, // multiplayer: o servidor decide acertos e dano
 });
 // arremessado bateu numa casa: ela sofre dano (e pode quebrar)
@@ -563,12 +566,24 @@ const quests = createQuestGame({ MP, health, me, player, progress, saveProgress,
 setKeybinds(keybinds);
 if (!MP) {
   bindQuestActions(combat.core, (f, kind, life) => { if (f === playerFighter) quests.action(kind, life); });
-  powers.ctx.world.onCast = () => { if (!cutscenes?.playing) quests.action('power'); };
+  powers.ctx.world.onCast = () => { if (!cutscenes?.playing) { quests.action('power'); worldEvents?.onPower(); } };
 }
 const questGuide = createQuestGuide({ getDefs: () => quests.defs, getState: () => quests.state, settings: quests.settings, cutscenes: () => cutscenes,
   ready: () => me.alive && player.grounded && !player.action && playerFighter.state === 'free' && !npcs.talking && !editor?.isOpen });
 const progressUI = createProgressUI({ getState: () => progress.state, settings: progress.settings, keybinds,
   actions: { spend: (id) => progress.actions.spend(id) } });
+// ---------- Desbloqueio de poderes (src/unlocks.js): level + quests liberam os poderes ----------
+const unlockSettings = { ...UNLOCK_DEFAULTS };
+powers.ctx.world.canUse = (p) => canUsePower(p, progress.state, quests.state, unlockSettings);
+powers.ctx.world.lockLabel = (p) => lockLabel(p, progress.state, quests.state, unlockSettings);
+powers.ctx.world.onLocked = (p) => quests.ui.toast?.('Poder bloqueado', `${p.name}: ${unlockInfo(p, unlockSettings).hint}`);
+const powersUI = createPowersUI({ powers, getProgress: () => progress.state, getQuests: () => quests.state, getQuestDefs: () => quests.defs, settings: unlockSettings, keybinds });
+// ---------- Eventos do mapa (src/events/): estrelas, baú, fenda, colosso. Só no solo ----------
+const worldEvents = MP ? null : createWorldEvents({ scene, player, me, health, bosses, progress, saveProgress,
+  isBusy: () => !!npcs.talking || !!cutscenes?.active || !!editor?.isOpen });
+window.__events = worldEvents; // teste pelo console: __events.start('fenda')
+// começa num elemento que tenha poder liberado
+if (!powers.list.some((p) => p.element === powers.settings.element && powers.ctx.world.canUse(p))) powers.cycleElement(1);
 // ---------- Celular: controles de toque (src/input/touch.js) ----------
 const MOBILE = isTouchDevice();
 const touchSettings = { ...TOUCH_DEFAULTS };
@@ -606,6 +621,7 @@ if (MP) {
     ['forms', forms.settings],
     ['dive', dive.settings],
     ['progress', progress.settings],
+    ['unlocks', unlockSettings],
     ['economy', ECONOMY],
     ['quests', quests.settings],
     ['bosses', bosses.settings],
@@ -732,7 +748,9 @@ function frame() {
   puHud.update();
   applyEffects(progress.state, progress.settings, { life: me, fighter: playerFighter, character: player });
   progressUI.update();
+  powersUI.update(dt);
   quests.update(dt);
+  worldEvents?.update(dt);
   questGuide.update(dt);
   touch?.update();
   health.applyMax();

@@ -24,6 +24,7 @@ import { bindQuestActions } from '../src/quests/actions.js';
 import { createTrainingSim } from '../src/training/sim.js';
 import { createRival } from '../src/training/rival.js';
 import { rivalStage } from '../src/quests/core.js';
+import { canUsePower, UNLOCK_DEFAULTS } from '../src/unlocks.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -84,6 +85,7 @@ export class RoomSim {
     // transformações: Power Up no máximo + requisitos (level, técnica) → forma
     this.forms = createForms({ headless: true });
     this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e),
+      canUse: (p, def) => canUsePower(def, p.progress, p.quests, this.unlockSettings),
       onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
     if (creatures?.powers) applyCustomPowers(this.powers.powers, creatures.powers); // poderes do Criador de poder
     linkCreaturePowers(this.world.creatures, this.powers.powers); // criaturas com ataques de poder elemental
@@ -127,6 +129,8 @@ export class RoomSim {
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
     this.sync.register('progress', this.progressSettings);
+    this.unlockSettings = { ...UNLOCK_DEFAULTS }; // desbloqueio de poderes (src/unlocks.js)
+    this.sync.register('unlocks', this.unlockSettings);
     // quests (src/quests/): o servidor conta o progresso de cada jogador e dá a recompensa
     this.quests = createQuestSystem({ health: this.health, players: plist,
       onChange: (p) => this.emit({ k: 'quest', t: p.id, q: packQuests(p.quests) }),
