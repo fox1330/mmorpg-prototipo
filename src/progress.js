@@ -47,7 +47,8 @@ export const PROGRESS_DEFAULTS = {
 };
 
 export function newProgress() {
-  return { level: 1, xp: 0, points: 0, money: 0, attrs: Object.fromEntries(IDS.map((id) => [id, 0])) };
+  // element: elemento do personagem (src/character/): só os poderes dele (src/unlocks.js)
+  return { level: 1, xp: 0, points: 0, money: 0, element: '', attrs: Object.fromEntries(IDS.map((id) => [id, 0])) };
 }
 
 export function xpToNext(level, s = PROGRESS_DEFAULTS) {
@@ -126,7 +127,7 @@ export function applyEffects(st, s, { life = null, fighter = null, character = n
 }
 
 export function packProgress(st) {
-  return { lv: st.level, xp: st.xp, pt: st.points, m: st.money | 0, a: IDS.map((id) => st.attrs[id] | 0) };
+  return { lv: st.level, xp: st.xp, pt: st.points, m: st.money | 0, el: st.element || '', a: IDS.map((id) => st.attrs[id] | 0) };
 }
 export function unpackProgress(o, st = newProgress()) {
   if (!o) return st;
@@ -134,6 +135,7 @@ export function unpackProgress(o, st = newProgress()) {
   st.xp = Math.max(0, o.xp | 0);
   st.points = Math.max(0, o.pt | 0);
   st.money = Math.max(0, o.m | 0);
+  if (typeof o.el === 'string' && o.el) st.element = o.el.slice(0, 40); // vazio: mantém (o servidor ainda não recebeu o personagem)
   IDS.forEach((id, i) => { st.attrs[id] = Math.max(0, (o.a?.[i]) | 0); });
   return st;
 }

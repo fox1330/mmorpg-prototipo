@@ -367,8 +367,11 @@
         "Esqueceu alguma tecla? {guide} abre o guia completo. Pode treinar aqui quando quiser."
       ],
       "quests": [
+        "procurando-treinador",
         "primeiros-passos",
-        "luta-treino"
+        "o-despertar",
+        "luta-treino",
+        "chama-interior"
       ]
     }
   ]

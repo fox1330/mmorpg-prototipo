@@ -25,6 +25,7 @@ import { createTrainingSim } from '../src/training/sim.js';
 import { createRival } from '../src/training/rival.js';
 import { rivalStage } from '../src/quests/core.js';
 import { canUsePower, UNLOCK_DEFAULTS } from '../src/unlocks.js';
+import { normalizeCharacter, CHARACTER_DEFAULTS } from '../src/character/defaults.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -85,7 +86,7 @@ export class RoomSim {
     // transformações: Power Up no máximo + requisitos (level, técnica) → forma
     this.forms = createForms({ headless: true });
     this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e),
-      canUse: (p, def) => canUsePower(def, p.progress, p.quests, this.unlockSettings),
+      canUse: (p, def) => canUsePower(def, p.progress, p.quests, this.unlockSettings, this.quests.defs),
       onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
     if (creatures?.powers) applyCustomPowers(this.powers.powers, creatures.powers); // poderes do Criador de poder
     linkCreaturePowers(this.world.creatures, this.powers.powers); // criaturas com ataques de poder elemental
@@ -131,6 +132,8 @@ export class RoomSim {
     this.sync.register('progress', this.progressSettings);
     this.unlockSettings = { ...UNLOCK_DEFAULTS }; // desbloqueio de poderes (src/unlocks.js)
     this.sync.register('unlocks', this.unlockSettings);
+    this.characterSettings = { shirt: CHARACTER_DEFAULTS.shirt, pants: CHARACTER_DEFAULTS.pants }; // uniforme (src/character/)
+    this.sync.register('character', this.characterSettings);
     // quests (src/quests/): o servidor conta o progresso de cada jogador e dá a recompensa
     this.quests = createQuestSystem({ health: this.health, players: plist,
       onChange: (p) => this.emit({ k: 'quest', t: p.id, q: packQuests(p.quests) }),
@@ -208,6 +211,7 @@ export class RoomSim {
     for (const q of this.players.values()) this.emitProgress(q); // quem entrou recebe o de todos
     this.emit({ k: 'quest', d: this.questData, t: id, q: packQuests(p.quests) }); // quem entrou recebe as quests da sala
     for (const q of this.players.values()) if (q.character.form) this.emit({ k: 'form', a: q.id, f: q.character.form.id, q: 1 });
+    for (const q of this.players.values()) if (q.char) this.emit({ k: 'char', a: q.id, c: q.char }); // aparência de quem já estava
     return p;
   }
 
@@ -275,6 +279,15 @@ export class RoomSim {
       case 'pu': if (c.on && p.life.alive) this.quests.action(p, 'powerup'); this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
+      case 'char': { // personagem (src/character/): elemento (só os poderes dele) e aparência para os outros
+        const ch = normalizeCharacter(c.c);
+        if (!ch) break;
+        p.char = ch;
+        p.progress.element = ch.element;
+        this.emitProgress(p);
+        this.emit({ k: 'char', a: p.id, c: ch });
+        break;
+      }
     }
   }
 
@@ -414,7 +427,7 @@ export class RoomSim {
     if (p && msg.a === 'xp') { addXp(p.progress, n, this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'lv') { addLevels(p.progress, Math.round(n), this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'money') { addMoney(p.progress, n); this.emitProgress(p); return; }
-    if (p && msg.a === 'lvReset') { const m = p.progress.money; p.progress = newProgress(); p.progress.money = m; this.emitProgress(p); return; }
+    if (p && msg.a === 'lvReset') { const { money, element } = p.progress; p.progress = newProgress(); Object.assign(p.progress, { money, element }); this.emitProgress(p); return; }
     if (p && String(msg.a).startsWith('form:')) { this.setForm(p, String(msg.a).slice(5) || null); return; } // painel: testar forma
     if (p && String(msg.a).startsWith('q:')) { this.questAdmin(p, String(msg.a).slice(2)); return; } // painel: quests
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }

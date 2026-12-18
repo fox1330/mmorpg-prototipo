@@ -1,4 +1,4 @@
-import { canUsePower, unlockInfo } from '../unlocks.js';
+import { canUsePower, unlockInfo, questReached, otherElement } from '../unlocks.js';
 import { elementInfo } from '../powers/elements.js';
 
 // ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ export function createPowersUI({ powers, getProgress, getQuests, getQuestDefs, s
 
   const scr = document.createElement('div');
   scr.id = 'pwscr';
-  scr.innerHTML = `<div class="box"><h2>Poderes</h2><div class="sub">Novos poderes chegam com o level e com quests dos mestres do vilarejo.</div><div class="list"></div><button class="close">Fechar (K)</button></div>`;
+  scr.innerHTML = `<div class="box"><h2>Poderes</h2><div class="sub">Novos poderes do seu elemento chegam com o level e com as lições do Mestre Baltar.</div><div class="list"></div><button class="close">Fechar (K)</button></div>`;
   document.body.appendChild(scr);
   const list = scr.querySelector('.list');
   scr.querySelector('.close').onclick = () => toggle(false);
@@ -74,19 +74,23 @@ export function createPowersUI({ powers, getProgress, getQuests, getQuestDefs, s
     const u = unlockInfo(p, settings), pr = getProgress(), q = getQuests();
     const parts = [];
     if ((pr?.level || 1) < u.level) parts.push(`Nv ${u.level}`);
-    if (u.quest && !((q?.done?.[u.quest] | 0) > 0)) parts.push(`quest "${questTitle(u.quest)}"`);
+    if (u.quest && !questReached(q, u.quest, u.step, getQuestDefs())) parts.push(`quest "${questTitle(u.quest)}"`);
     return parts.length ? '🔒 ' + parts.join(' + ') : 'Liberado';
   }
 
   function redraw() {
     list.innerHTML = '';
     const byEl = new Map();
-    for (const p of powers.list) { if (!byEl.has(p.element)) byEl.set(p.element, []); byEl.get(p.element).push(p); }
+    for (const p of powers.list) {
+      if (otherElement(p, getProgress(), settings)) continue; // personagem de um elemento só: os outros nem aparecem
+      if (!byEl.has(p.element)) byEl.set(p.element, []);
+      byEl.get(p.element).push(p);
+    }
     for (const [el, ps] of byEl) {
       const E = elementInfo(el);
       const h = document.createElement('h3'); h.textContent = `${E.icon} ${E.name}`; list.appendChild(h);
       for (const p of [...ps].sort((a, b) => a.slot - b.slot)) {
-        const ok = canUsePower(p, getProgress(), getQuests(), settings);
+        const ok = canUsePower(p, getProgress(), getQuests(), settings, getQuestDefs());
         const u = unlockInfo(p, settings);
         const row = document.createElement('div');
         row.className = 'p ' + (ok ? 'ok' : 'lock');
@@ -104,7 +108,7 @@ export function createPowersUI({ powers, getProgress, getQuests, getQuestDefs, s
   let settle = 2; // segundos iniciais sem aviso (save e poderes do editor ainda carregando)
   function update(dt = 0.016) {
     const pr = getProgress(), q = getQuests();
-    const now = powers.list.filter((p) => canUsePower(p, pr, q, settings));
+    const now = powers.list.filter((p) => canUsePower(p, pr, q, settings, getQuestDefs()));
     const ids = new Set(now.map((p) => p.id));
     if (settle > 0) settle -= dt;
     if (known && settle <= 0) {
@@ -118,7 +122,7 @@ export function createPowersUI({ powers, getProgress, getQuests, getQuestDefs, s
       powers.settings.element = p.element; // já troca para o elemento novo
     }
     if (!open) return;
-    const key = [...ids].join(',') + '|' + (pr?.level || 1) + '|' + powers.list.length + '|' + Object.keys(q?.done || {}).join(',');
+    const key = [...ids].join(',') + '|' + (pr?.level || 1) + '|' + powers.list.length + '|' + Object.keys(q?.done || {}).join(',') + '|' + (pr?.element || '');
     if (key === lastKey) return;
     lastKey = key;
     redraw();

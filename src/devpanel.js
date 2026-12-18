@@ -2,7 +2,7 @@ import { POWER_LABELS as LABELS, EXPLOSION_LABELS as EX } from './powers/labels.
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 import { ECONOMY } from './economy/index.js';
 import { PRESETS } from './graphics.js';
-import { ELEMENTS } from './powers/elements.js';
+import { ELEMENTS, elementInfo } from './powers/elements.js';
 import { CLOUD_MODES } from './clouds.js';
 import { buildCombatPanel } from './combat/panel.js';
 import { buildCameraPanel } from './camera-panel.js';
@@ -335,7 +335,7 @@ GUI.prototype.add = function (...a) {
 };
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ character = null, unlocks = null, training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -755,6 +755,38 @@ export function createDevPanel({ training, cutscenes, wind, shake, leaves, grass
     fe.add(es, 'showHud').name('Saldo na tela');
     fe.add(m, 'amount', 1, 1000000, 1).name('Valor para dar');
     fe.add({ g: () => act.money(m.amount) }, 'g').name('Ganhar dinheiro (teste)');
+  }
+
+  // ----- Personagem (src/character/) e desbloqueio de poderes (src/unlocks.js) -----
+  if (character) {
+    const fc = life.addFolder('Personagem'), cs = character.settings, save = () => character.saveSettings();
+    const c = character.char;
+    fc.add({ i: c ? `${c.name} · ${elementInfo(c.element)?.name || c.element}` : '(sem personagem)' }, 'i').name('Atual').disable();
+    fc.add(cs, 'enabled').name('Criação ao entrar').onChange(save);
+    const pool = {};
+    for (const id of Object.keys(ELEMENTS)) {
+      pool[id] = cs.pool.includes(id);
+      fc.add(pool, id).name('Roleta: ' + ELEMENTS[id].icon + ' ' + ELEMENTS[id].name).onChange(() => {
+        cs.pool = Object.keys(ELEMENTS).filter((k) => pool[k]);
+        if (!cs.pool.length) cs.pool = ['fire'];
+        save();
+      });
+    }
+    fc.add(cs, 'spinTime', 1, 10, 0.1).name('Roleta gira (s)').onChange(save);
+    fc.addColor(cs, 'shirt').name('Camisa (todos)').onChange(save);
+    fc.addColor(cs, 'pants').name('Calça (todos)').onChange(save);
+    fc.add({ r: () => { if (confirm('Criar um personagem novo? O level, as quests e as cenas vistas deste navegador começam do zero.')) character.reset(); } }, 'r').name('🔄 Criar personagem de novo');
+  }
+  if (unlocks) {
+    const fu = pw.addFolder('Desbloqueio de poderes'), us = unlocks;
+    fu.add(us, 'enabled').name('Ativo (desligado: tudo liberado)');
+    fu.add(us, 'oneElement').name('Só o elemento do personagem');
+    fu.add(us, 'slot1Quest').name('Tecla 1: quest');
+    fu.add(us, 'slot1Step', 0, 10, 1).name('Tecla 1: a partir do objetivo');
+    fu.add(us, 'slot2Level', 1, 100, 1).name('Tecla 2: level');
+    fu.add(us, 'slot2Quest').name('Tecla 2: quest (vazio = nenhuma)');
+    fu.add(us, 'slot3Level', 1, 100, 1).name('Tecla 3: level');
+    fu.add(us, 'slot3Quest').name('Tecla 3: quest (vazio = nenhuma)');
   }
 
   // ----- Level e atributos (src/progress.js). Por enquanto xp só por aqui -----

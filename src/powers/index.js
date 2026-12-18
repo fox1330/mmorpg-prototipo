@@ -279,6 +279,9 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   }
 
   function cycleElement(step = 1) {
+    // personagem de um elemento só (src/character/): fica nele, Q não troca
+    const fixed = world.fixedElement?.();
+    if (fixed) { if (settings.element !== fixed) { settings.element = fixed; hud.flashElement(); } return; }
     if (!elementOrder.length) return;
     // pula elementos sem nenhum poder liberado (se algum elemento tiver)
     const open = (el) => registry.some((p) => p.element === el && (!world.canUse || world.canUse(p)));

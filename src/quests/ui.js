@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { npcQuestIds, activeObjectives, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests } from './core.js';
+import { npcQuestIds, activeObjectives, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests, baseName } from './core.js';
 import { terrainHeight } from '../terrain.js';
 
 // ---------------------------------------------------------------------------
@@ -34,7 +34,12 @@ css.textContent = `
 `;
 document.head.appendChild(css);
 
-export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLevel, actions }) {
+// sayFor(npc) → [{ title, text }]: respostas dos objetivos "falar com" desta conversa (game.js)
+// "done" com linhas em branco vira várias falas
+const pagesOf = (t) => String(t || '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLevel, actions, sayFor = () => [] }) {
   const track = document.createElement('div'); track.id = 'qtrack'; document.body.appendChild(track);
   const toastEl = document.createElement('div'); toastEl.id = 'qtoast'; document.body.appendChild(toastEl);
   let toastT = 0;
@@ -52,11 +57,13 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
   npcs.hooks.dialog = (npc) => {
     if (!settings.enabled) return [];
     const defs = getDefs(), st = getState(), pages = [];
+    // objetivo "falar com" cumprido agora: a resposta do aldeão vem primeiro
+    for (const s of sayFor(npc)) for (const t of pagesOf(s.text)) pages.push({ title: s.title, text: t });
     for (const q of turnIns(defs, st, npc.name, npcQuestIds(npc))) {
       if (isComplete(st, q)) {
-        pages.push({ title: '✔ ' + q.title, text: 'Fez tudo o que eu pedi?', sub: `Recompensa: ${rewardText(q.rewards, settings.xpMul)}`,
+        pages.push({ title: '✔ ' + q.title, text: q.ask || 'Fez tudo o que eu pedi?', sub: `Recompensa: ${rewardText(q.rewards, settings.xpMul)}`,
           choices: [
-            { label: 'Entregar', act: () => { actions.turnIn(q.id, npc); return [{ text: q.done, sub: `Recebeu: ${rewardText(q.rewards, settings.xpMul)}` }]; } },
+            { label: q.askLabel || 'Entregar', act: () => { actions.turnIn(q.id, npc); return pagesOf(q.done).map((text, i) => (i ? { text } : { text, sub: `Recebeu: ${rewardText(q.rewards, settings.xpMul)}` })); } },
             { label: 'Depois', act: () => {} },
           ] });
       } else pages.push({ title: q.title, text: q.progress, sub: objLines(q, st),
@@ -76,6 +83,8 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
     const defs = getDefs(), st = getState();
     const ti = turnIns(defs, st, npc.name, npcQuestIds(npc));
     if (ti.some((q) => isComplete(st, q))) return '?';
+    // é com ele o objetivo "falar com" da vez
+    for (const q of defs) if (st.active[q.id]) for (const i of activeObjectives(st, q)) { const o = q.objectives[i]; if (o.type === 'talk' && same(o.npc, baseName(npc.name))) return '💬'; }
     if (offers(defs, st, npc.name, getLevel(), npcQuestIds(npc)).length) return '!';
     return ti.length ? '…' : null;
   };

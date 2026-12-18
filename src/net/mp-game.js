@@ -92,6 +92,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   }
   // quests (src/quests/): o servidor conta o progresso e dá a recompensa; daqui só aceitar/entregar/abandonar
   quests?.attachNet((c) => net.send({ t: 'cmd', s: seq + 1, c }), (a) => net.send({ t: 'admin', a: 'q:' + a }));
+  // personagem (src/character/): o servidor guarda o elemento e mostra a aparência aos outros
+  const charOf = new Map(); // id → personagem de cada jogador
   // transformações: quem decide é o servidor (Power Up no máximo + requisitos); daqui só se pede para voltar
   const formOf = new Map(); // jogador → forma (também de quem ainda não apareceu na foto)
   if (forms) {
@@ -140,6 +142,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   player.position.set(joined.spawn.x, joined.spawn.y, joined.spawn.z);
   game.setSpawn?.(player.position);
   let seq = 0;
+  if (game.character) net.send({ t: 'cmd', s: seq + 1, c: { t: 'char', c: game.character } });
   const history = new Map();             // número do input → posição prevista depois dele
   const renderOff = new THREE.Vector3(); // diferença só visual (some devagar): correção sem tranco
   const stats = { err: 0, corrections: 0 };
@@ -246,7 +249,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     }
     remotes.set(s.id, r);
     // outros jogadores usam o perfil do jogador (modelo do editor); cada um mantém a cor da roupa
-    if (!isDummy) playerLooks?.attach(ch, { keepCloth: true, isDead: () => !r.life.alive });
+    if (!isDummy) playerLooks?.attach(ch, { keepCloth: true, isDead: () => !r.life.alive, character: () => charOf.get(s.id) || null, characterSettings: () => game.characterSettings });
     return r;
   }
   // boss Kheigar: personagem do servidor na forma de tigre de fogo (visual: bosses/kheigar-view.js)
@@ -528,6 +531,13 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         break;
       }
       case 'quest': if (!ev.t || ev.t === myId) quests?.applyNet(ev); break; // d: definições (todos) · q: estado (meu)
+      case 'char': { // aparência de outro jogador
+        if (ev.a === myId || !ev.c) break;
+        charOf.set(ev.a, ev.c);
+        const r = remotes.get(ev.a);
+        if (r) playerLooks?.refresh?.(r.ch);
+        break;
+      }
       case 'dive': {
         // queda rápida de outro jogador: só o desenho (a minha já foi desenhada na hora)
         const r = remotes.get(ev.a);

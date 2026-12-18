@@ -1,6 +1,6 @@
 import { createQuestSystem } from './index.js';
 import { createQuestUI } from './ui.js';
-import { QUEST_DEFAULTS, newQuestState, normalizeQuests, packQuests, unpackQuests } from './core.js';
+import { QUEST_DEFAULTS, newQuestState, normalizeQuests, packQuests, unpackQuests, activeObjectives, baseName } from './core.js';
 
 // ---------------------------------------------------------------------------
 // Quests no navegador: liga o sistema (src/quests/index.js), a tela (ui.js) e o salvamento.
@@ -37,10 +37,23 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
     sceneEnded: (id) => (send ? defs().some((d) => d.startScene === id) && send({ t: 'qs', id }) : system.sceneEnded(self, id)),
     abandon: (id) => (send ? send({ t: 'qx', id }) : system.abandon(self, id)),
   };
+  // respostas ("say") dos objetivos "falar com" que valem agora com esse aldeão
+  const talkSay = (name) => {
+    const out = [], nm = baseName(name).toLowerCase();
+    for (const d of defs()) if (state.active[d.id]) for (const i of activeObjectives(state, d)) {
+      const o = d.objectives[i];
+      if (o.type === 'talk' && o.say && o.npc.trim().toLowerCase() === nm) out.push({ title: d.title, text: o.say });
+    }
+    return out;
+  };
   // solo: falar com o aldeão conta para os objetivos "falar com" (multiplayer: o servidor vê a conversa)
-  if (!MP) npcs.hooks.onTalk = (n, on) => { if (on) system.talk(self, n.name); };
+  // a resposta é guardada antes de contar (depois de contar o objetivo já não é o da vez)
+  let said = null;
+  if (!MP) npcs.hooks.onTalk = (n, on) => { if (on) { said = { npc: n, list: talkSay(n.name) }; system.talk(self, n.name); } };
+  // solo: o que foi guardado agora · multiplayer: o servidor ainda não contou, vale o que está pendente
+  const sayFor = (n) => { if (MP) return talkSay(n.name); const r = said?.npc === n ? said.list : []; said = null; return r; };
 
-  const ui = createQuestUI({ npcs, scene, settings, getDefs: defs, getState: () => state, getLevel: () => progress.state.level || 1, actions });
+  const ui = createQuestUI({ npcs, scene, settings, getDefs: defs, getState: () => state, getLevel: () => progress.state.level || 1, actions, sayFor });
 
   function setData(data) {
     raw = data && typeof data === 'object' ? data : { version: 1, quests: [] };

@@ -63,7 +63,9 @@ import { rivalStage } from './quests/core.js';
 import { createQuestGame } from './quests/game.js';
 import { createQuestGuide } from './quests/guide.js';
 import { bindQuestActions } from './quests/actions.js';
-import { setKeybinds } from './ui/keytext.js';
+import { setKeybinds, setTextVars } from './ui/keytext.js';
+import { ensureCharacter } from './character/index.js';
+import { elementInfo } from './powers/elements.js';
 import { createCutscenes } from './cutscene/index.js';
 import { createCutsceneAudio } from './cutscene/sound.js';
 import { createPlayerLooks } from './playerdef/index.js';
@@ -75,8 +77,14 @@ import { groundPatches } from './map/defaults.js';
 import { createMapObjects } from './map/index.js';
 
 // ---------- Tela inicial: sozinho ou multiplayer ----------
-const session = await openLobby();
+// Personagem (src/character/): criação na primeira vez (nome, aparência e a roleta do elemento),
+// antes de entrar no jogo ou na sala (no multiplayer o jogador não fica parado no mundo enquanto cria)
+let charReady = null;
+const getCharacter = () => (charReady ||= ensureCharacter({ name: (() => { try { return JSON.parse(localStorage.getItem('mmorpg.lobby'))?.name || ''; } catch { return ''; } })() }));
+const session = await openLobby({ beforeEnter: getCharacter });
 const MP = session.mode === 'mp';
+const character = await getCharacter();
+const myChar = character.char; // null: criação desligada no painel
 
 // ---------- Renderer / cena ----------
 // high-performance: em PCs com duas placas (integrada + dedicada), pede a dedicada ao navegador
@@ -213,7 +221,7 @@ enableDropImport(importModels);
 const keyboard = new Keyboard();
 // Ctrl+W (W = andar) fecha a aba. O navegador não deixa bloquear de vez: pede confirmação antes de fechar,
 // e em tela cheia (F11 / clicar no jogo com a API de teclado) o Ctrl+W passa a ser bloqueado de verdade.
-addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; });
+addEventListener('beforeunload', (e) => { if (window.__leaving) return; e.preventDefault(); e.returnValue = ''; });
 addEventListener('keydown', (e) => { if (e.ctrlKey && e.code === 'KeyW') e.preventDefault(); });
 document.addEventListener('fullscreenchange', () => {
   if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyT', 'KeyN']).catch(() => {});
@@ -381,7 +389,7 @@ powers.ctx.training = training; // efeitos das cutscenes mexem neles
 const mapObjects = createMapObjects({ scene, colliders, base: () => assetBase,
   onChange: (objects) => { training.sync(objects); rival?.sync(objects); grass.setPatches(groundPatches(objects)); } });
 if (!MP) fetch('assets/map/map.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && mapObjects.set(d));
-playerLooks.attach(player, { isDead: () => !me.alive });
+playerLooks.attach(player, { isDead: () => !me.alive, character: () => myChar, characterSettings: () => character.settings });
 // solo: lê da pasta do jogo (multiplayer: vem do servidor ao entrar)
 if (!MP) fetch('assets/creatures/player.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => playerLooks.set(d));
 const creatureView = createCreatureViewKit({ scene, fx: powers.fx, shake, base: () => assetBase, debug: () => creatures.settings.debug,
@@ -549,6 +557,7 @@ const hud = createHUD({ health, camera, me });
 const PROGRESS_KEY = 'mmorpg.progress';
 const progress = { settings: { ...PROGRESS_DEFAULTS }, state: newProgress() };
 if (!MP) { try { unpackProgress(JSON.parse(localStorage.getItem(PROGRESS_KEY)), progress.state); } catch { /* novo */ } }
+if (myChar) progress.state.element = myChar.element; // o elemento é do personagem (no multiplayer o servidor recebe: mp-game)
 const saveProgress = () => { if (!MP) try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(packProgress(progress.state))); } catch { /* sem espaço */ } };
 progress.actions = {
   spend: (id) => { if (spend(progress.state, id, progress.settings)) saveProgress(); },
@@ -556,7 +565,7 @@ progress.actions = {
   money: (n) => { addMoney(progress.state, n); saveProgress(); },
   levels: (n) => { addLevels(progress.state, n, progress.settings); saveProgress(); },
   refund: () => { refund(progress.state); saveProgress(); },
-  reset: () => { const m = progress.state.money; Object.assign(progress.state, newProgress()); progress.state.money = m; saveProgress(); },
+  reset: () => { const { money, element } = progress.state; Object.assign(progress.state, newProgress()); Object.assign(progress.state, { money, element }); saveProgress(); },
 };
 // ---------- Quests (src/quests/): aldeões dão quests com recompensa; dados em assets/quests/quests.json ----------
 // solo: conta aqui e salva neste navegador. Multiplayer: o servidor conta e dá a recompensa.
@@ -574,16 +583,28 @@ const progressUI = createProgressUI({ getState: () => progress.state, settings: 
   actions: { spend: (id) => progress.actions.spend(id) } });
 // ---------- Desbloqueio de poderes (src/unlocks.js): level + quests liberam os poderes ----------
 const unlockSettings = { ...UNLOCK_DEFAULTS };
-powers.ctx.world.canUse = (p) => canUsePower(p, progress.state, quests.state, unlockSettings);
-powers.ctx.world.lockLabel = (p) => lockLabel(p, progress.state, quests.state, unlockSettings);
+powers.ctx.world.canUse = (p) => canUsePower(p, progress.state, quests.state, unlockSettings, quests.defs);
+powers.ctx.world.lockLabel = (p) => lockLabel(p, progress.state, quests.state, unlockSettings, quests.defs);
+// um elemento só: a barra fica sempre nele (Q não troca)
+powers.ctx.world.fixedElement = () => (unlockSettings.enabled && unlockSettings.oneElement && progress.state.element) || null;
 powers.ctx.world.onLocked = (p) => quests.ui.toast?.('Poder bloqueado', `${p.name}: ${unlockInfo(p, unlockSettings).hint}`);
 const powersUI = createPowersUI({ powers, getProgress: () => progress.state, getQuests: () => quests.state, getQuestDefs: () => quests.defs, settings: unlockSettings, keybinds });
 // ---------- Eventos do mapa (src/events/): estrelas, baú, fenda, colosso. Só no solo ----------
 const worldEvents = MP ? null : createWorldEvents({ scene, player, me, health, bosses, progress, saveProgress,
   isBusy: () => !!npcs.talking || !!cutscenes?.active || !!editor?.isOpen });
 window.__events = worldEvents; // teste pelo console: __events.start('fenda')
-// começa num elemento que tenha poder liberado
-if (!powers.list.some((p) => p.element === powers.settings.element && powers.ctx.world.canUse(p))) powers.cycleElement(1);
+// começa no elemento do personagem (sem personagem: num elemento que tenha poder liberado)
+if (powers.ctx.world.fixedElement()) powers.cycleElement(1);
+else if (!powers.list.some((p) => p.element === powers.settings.element && powers.ctx.world.canUse(p))) powers.cycleElement(1);
+// palavras nos textos (falas, quests, cutscenes): {name}, {element}, {poder1} {poder2} {poder3}
+{
+  const myPower = (slot) => powers.list.find((p) => p.element === progress.state.element && p.slot === slot)?.name || '';
+  setTextVars({
+    name: () => myChar?.name || '',
+    element: () => (progress.state.element ? elementInfo(progress.state.element).name : ''),
+    poder1: () => myPower(1), poder2: () => myPower(2), poder3: () => myPower(3),
+  });
+}
 // ---------- Celular: controles de toque (src/input/touch.js) ----------
 const MOBILE = isTouchDevice();
 const touchSettings = { ...TOUCH_DEFAULTS };
@@ -607,7 +628,7 @@ cutscenes = createCutscenes({ MP, assetBase, scene, camera, tpc, keyboard, keybi
   isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || !!editor?.isOpen });
 cutscenes.hooks.onEnd.push((s) => quests.sceneEnded(s.id)); // a cena de abertura começa a quest ligada a ela
 if (!MP) fetch('assets/cutscenes/cutscenes.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && cutscenes.setData(d));
-const panel = createDevPanel({ training, cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
+const panel = createDevPanel({ character, unlocks: unlockSettings, training, cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
   combatCtx: { combat, tpc, dummy, keyguide, player, playerLooks } });
 
 // ---------- Multiplayer ----------
@@ -622,6 +643,7 @@ if (MP) {
     ['dive', dive.settings],
     ['progress', progress.settings],
     ['unlocks', unlockSettings],
+    ['character', character.settings, ['shirt', 'pants']], // uniforme igual para todos na sala
     ['economy', ECONOMY],
     ['quests', quests.settings],
     ['bosses', bosses.settings],
@@ -645,7 +667,7 @@ if (MP) {
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { character: myChar, characterSettings: character.settings, scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures, kheigar: { view: khView, settings: khSettings } }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });

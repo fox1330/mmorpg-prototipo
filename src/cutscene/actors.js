@@ -46,7 +46,8 @@ export function createActor(def, env) {
     createWeaponHolder(ch.model, isP ? { start: player.model.weaponHolder?.id || 'fists' } : { start: 'fists', owned: ['fists'] });
     group.add(ch.object);
     if (isP) {
-      playerLooks?.attach(ch, { keepCloth: true }); looks = true;
+      const po = playerLooks?.optsOf?.(player) || {}; // mesmo personagem (cabelo, olhos) do jogador
+      playerLooks?.attach(ch, { keepCloth: true, character: po.character, characterSettings: po.characterSettings }); looks = true;
       if (player.form?.id) forms.set(ch, player.form.id, { quiet: true });
     }
   } else if (def.kind === 'creature' || def.kind === 'model') {

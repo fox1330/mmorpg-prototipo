@@ -43,7 +43,14 @@ export function createQuestSystem({ health, players, onChange = () => {}, onRewa
     acc += dt;
     if (acc < 0.2) return;
     acc = 0;
-    for (const p of players()) if (p.quests && p.life?.alive !== false && onPos(p.quests, defs, p.pos)) onChange(p);
+    for (const p of players()) {
+      if (!p.quests) continue;
+      // quests automáticas (auto): começam sozinhas assim que der
+      let auto = false;
+      for (const d of defs) if (d.auto && canTake(p.quests, d, p.progress?.level || 1) && accept(p.quests, d)) auto = true;
+      if (auto) onPos(p.quests, defs, p.pos);
+      if ((p.life?.alive !== false && onPos(p.quests, defs, p.pos)) || auto) onChange(p);
+    }
   }
 
   return {

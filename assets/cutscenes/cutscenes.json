@@ -1891,14 +1891,14 @@
       "ary": 90,
       "next": "",
       "trigger": {
-        "type": "start",
+        "type": "quest",
         "key": "KeyL",
         "x": 0,
         "z": 0,
         "r": 5,
-        "ref": "",
+        "ref": "procurando-treinador",
         "repeat": "once",
-        "delay": 0
+        "delay": 0.6
       },
       "actors": [
         {
@@ -2323,7 +2323,7 @@
               "d": 3.2,
               "style": "dialogue",
               "who": "Mestre Baltar",
-              "text": "Então é você o viajante de quem falaram. Antes de sair por aí, quero ver se sabe se defender.",
+              "text": "Então é você, {name}, o viajante que anda perguntando por mim. Antes de sair por aí, quero ver se sabe se defender.",
               "sub": "",
               "color": "#ffffff",
               "size": 1,
@@ -5075,7 +5075,7 @@
               "d": 3.9,
               "style": "dialogue",
               "who": "Mestre Baltar",
-              "text": "O vilarejo fica logo ali. O povo vive precisando de ajuda: procure quem tem um ! sobre a cabeça.",
+              "text": "Mas punho não basta lá fora. Fale comigo de novo: tenho um desafio de verdade para você.",
               "sub": "",
               "color": "#ffffff",
               "size": 1,
@@ -5418,7 +5418,7 @@
               "d": 6,
               "style": "dialogue",
               "who": "Mestre Baltar",
-              "text": "Use o que aprendeu, e mais: {grab} agarra, {jump} + {heavy} lança para o alto, {weapon} saca a espada e {powerup} carrega o Power Up.",
+              "text": "Use o que aprendeu, e mais: {grab} agarra, {jump} + {heavy} lança para o alto e {weapon} saca a espada.",
               "sub": "",
               "color": "#ffffff",
               "size": 1,

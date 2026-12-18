@@ -4,6 +4,7 @@ import { connect, defaultServerUrl, normalizeServerUrl } from '../net/client.js'
 // Tela inicial: jogar sozinho, ou conectar num servidor e entrar/criar uma sala.
 //   const choice = await openLobby()
 //     → { mode: 'solo' }  ou  { mode: 'mp', net, joined, me }
+//   beforeEnter: async () => …  roda antes de entrar no jogo ou na sala (ex.: criação de personagem)
 // ---------------------------------------------------------------------------
 const css = document.createElement('style');
 css.textContent = `
@@ -42,7 +43,7 @@ document.head.appendChild(css);
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-export function openLobby() {
+export function openLobby({ beforeEnter = null } = {}) {
   return new Promise((resolve) => {
     const root = document.createElement('div');
     root.id = 'lobby';
@@ -86,7 +87,17 @@ export function openLobby() {
       if (!document.body.classList.contains('touch')) { try { document.querySelector('canvas')?.requestPointerLock?.()?.catch?.(() => {}); } catch {} }
       resolve(choice);
     };
-    $('lb-solo').onclick = () => { net?.close(); finish({ mode: 'solo' }); };
+    // antes de entrar: esconde o lobby e espera (ex.: o jogador cria o personagem antes de aparecer na sala)
+    let busy = false;
+    async function enter(go) {
+      if (busy) return;
+      busy = true;
+      remember();
+      if (beforeEnter) { root.style.display = 'none'; try { await beforeEnter(); } finally { root.style.display = ''; } }
+      busy = false;
+      go();
+    }
+    $('lb-solo').onclick = () => enter(() => { net?.close(); finish({ mode: 'solo' }); });
 
     function renderRooms(list) {
       const box = $('lb-rooms');
@@ -106,7 +117,7 @@ export function openLobby() {
       if (m.t === 'error') { msg(m.msg); return; }
       finish({ mode: 'mp', net, joined: m, me });
     }
-    function join(id, password) { msg('Entrando...', true); net.send({ t: 'join', id, password }); waitJoin(); }
+    function join(id, password) { enter(() => { msg('Entrando...', true); net.send({ t: 'join', id, password }); waitJoin(); }); }
 
     $('lb-connect').onclick = async () => {
       if (!name()) { msg('Digite seu nome primeiro.'); $('lb-name').focus(); return; }
@@ -136,9 +147,8 @@ export function openLobby() {
     $('lb-refresh').onclick = () => net?.send({ t: 'list' });
     $('lb-create').onclick = () => {
       if (!net) return;
-      msg('Criando sala...', true);
-      net.send({ t: 'create', room: $('lb-room').value.trim(), password: $('lb-rpass').value });
-      waitJoin();
+      const room = $('lb-room').value.trim(), password = $('lb-rpass').value;
+      enter(() => { msg('Criando sala...', true); net.send({ t: 'create', room, password }); waitJoin(); });
     };
     $('lb-name').focus();
   });

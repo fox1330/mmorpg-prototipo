@@ -176,12 +176,68 @@
       }
     },
     {
+      "id": "procurando-treinador",
+      "title": "À procura do treinador",
+      "giver": "Mestre Baltar",
+      "turnIn": "Mestre Baltar",
+      "level": 1,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "auto": true,
+      "ordered": true,
+      "offer": "Você quer aprender a lutar, mas precisa de um treinador. Os moradores do vilarejo devem saber onde encontrar um.",
+      "progress": "Os moradores do vilarejo devem saber onde está o treinador.",
+      "ask": "Hm? Então é você que anda perguntando por mim pelo vilarejo?",
+      "askLabel": "Sou eu, mestre",
+      "done": "Hah! O Joaquim vive mandando gente para cá. Deixe eu dar uma olhada em você, {name}...",
+      "objectives": [
+        {
+          "type": "talk",
+          "npc": "Dona Benta",
+          "count": 1,
+          "label": "",
+          "tip": "Você quer ser um lutador, mas precisa de um treinador. Pergunte aos moradores do vilarejo: comece pela Dona Benta ({talk} para conversar).",
+          "say": "Um treinador? Ai, querido, eu só entendo de pão...\n\nMas o Seu Joaquim, o ferreiro, faz espada para todo lutador da região. Pergunte a ele!",
+          "praise": "A Dona Benta indicou o ferreiro."
+        },
+        {
+          "type": "talk",
+          "npc": "Seu Joaquim",
+          "count": 1,
+          "label": "",
+          "tip": "Procure o Seu Joaquim, o ferreiro. Quem você procura tem 💬 sobre a cabeça.",
+          "say": "Treinador? Só pode ser o Mestre Baltar! Ele treina a garotada no campo de treinamento, a leste do vilarejo.\n\nSiga o caminho de terra para o leste até o portal vermelho. Diga que fui eu que mandei.",
+          "praise": "O treinador é o Mestre Baltar!"
+        },
+        {
+          "type": "goto",
+          "x": 46,
+          "z": 34,
+          "r": 11,
+          "count": 1,
+          "label": "Campo de treinamento",
+          "tip": "Siga o caminho de terra para o leste até o portal vermelho do campo de treinamento.",
+          "praise": "Chegou ao campo de treinamento. Fale com o Mestre Baltar."
+        }
+      ],
+      "rewards": {
+        "xp": 40,
+        "points": 0,
+        "money": 10,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
       "id": "primeiros-passos",
       "title": "Primeiros passos",
       "giver": "Mestre Baltar",
       "turnIn": "Mestre Baltar",
       "level": 1,
-      "requires": [],
+      "requires": [
+        "procurando-treinador"
+      ],
       "repeatable": false,
       "enabled": true,
       "ordered": true,
@@ -189,7 +245,7 @@
       "startScene": "intro-treino",
       "offer": "Quer aprender a lutar direito? Eu te mostro o básico: bater, desviar e devolver.",
       "progress": "Ainda não acabou. Um passo de cada vez.",
-      "done": "Nada mal para o primeiro dia. Agora vá até o vilarejo: o povo de lá vive precisando de ajuda.",
+      "done": "Nada mal para o primeiro dia. Você bate, desvia e devolve.\n\nMas lá fora ninguém espera você se preparar. Fale comigo de novo: tenho um desafio de verdade para você.",
       "objectives": [
         {
           "type": "goto",
@@ -239,16 +295,6 @@
           "tip": "Espere o golpe do boneco e aperte {parry} bem na hora de ser atingido.",
           "praise": "Reflexo de mestre!",
           "scene": "treino-aparar"
-        },
-        {
-          "type": "action",
-          "action": "power",
-          "target": "",
-          "count": 1,
-          "label": "Poder",
-          "tip": "Mire num saco e aperte {power1}, {power2} ou {power3}. Poderes gastam essência.",
-          "praise": "Impressionante!",
-          "scene": "treino-poder"
         },
         {
           "type": "action",
@@ -315,24 +361,6 @@
           "with": true
         },
         {
-          "type": "action",
-          "action": "power",
-          "target": "",
-          "count": 2,
-          "label": "Poderes",
-          "tip": "Poderes {power1} {power2} {power3}",
-          "with": true
-        },
-        {
-          "type": "action",
-          "action": "powerup",
-          "target": "",
-          "count": 1,
-          "label": "Power Up",
-          "tip": "Segurar Power Up {powerup}",
-          "with": true
-        },
-        {
           "type": "kill",
           "target": "training:rival",
           "kind": "animal",
@@ -352,13 +380,69 @@
       }
     },
     {
+      "id": "o-despertar",
+      "title": "O despertar",
+      "giver": "Mestre Baltar",
+      "turnIn": "Mestre Baltar",
+      "level": 1,
+      "requires": [
+        "primeiros-passos"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": true,
+      "offer": "Saco de pancada não revida de verdade. Uma fera anda rondando a trilha a leste daqui, perto do lago. Vá até lá e acabe com ela. E fique atento: no perigo, às vezes algo acorda dentro da gente.",
+      "progress": "A fera ainda está viva? A trilha fica a leste do campo, perto do lago.",
+      "ask": "Voltou inteiro! E esse brilho nos seus olhos... Conte o que aconteceu lá.",
+      "askLabel": "Contar tudo",
+      "done": "Então o seu elemento é {element}! Eu senti de longe. Poucos despertam tão cedo.\n\nAgora preste atenção, porque isso vale para o resto da sua vida de lutador.\n\nCada fera derrotada e cada tarefa cumprida te dão experiência, o XP. Junte o bastante e você sobe de nível. Aperte {ui.attrs} para ver o seu nível e quanto falta para o próximo.\n\nA cada nível você ganha um ponto de atributo, e distribui na mesma tela ({ui.attrs}). Força deixa os socos mais fortes, Técnica aumenta os poderes, Essência te dá fôlego para lançar mais poderes, Resistência te faz apanhar menos, Velocidade e Agilidade te deixam mais rápido e mais leve.\n\nO seu elemento guarda mais dois poderes. O segundo eu te ensino quando você chegar ao nível 4. O terceiro desperta sozinho no nível 10. Aperte {ui.powers} para ver seus poderes e o que falta para cada um.\n\nPoderes gastam essência, que volta sozinha com o tempo. E segure {powerup} para carregar o Power Up: por um tempo, golpes e poderes ficam bem mais fortes.\n\nPor último: experiência e dinheiro vêm de quem precisa de ajuda. Quem tem um ! sobre a cabeça tem trabalho para você. Explore, ajude o povo e fique mais forte.\n\nE quando quiser testar seus golpes, o Kenzo está sempre no ringue. Agora vá, {name}. O mundo é seu.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": 92,
+          "z": 46,
+          "r": 14,
+          "count": 1,
+          "label": "Trilha do leste",
+          "tip": "Saia do campo de treinamento pelo lado leste e siga rumo ao lago. A fera ronda por ali.",
+          "praise": "Algo está acordando dentro de você..."
+        },
+        {
+          "type": "action",
+          "action": "power",
+          "target": "",
+          "count": 3,
+          "label": "Despertar o seu poder",
+          "tip": "O seu poder despertou: {poder1} ({element})! Mire na fera e aperte {power1}. Poderes gastam essência.",
+          "praise": "Que poder é esse?!"
+        },
+        {
+          "type": "kill",
+          "target": "creature:fera-da-trilha",
+          "kind": "creature",
+          "name": "Fera da trilha",
+          "count": 1,
+          "label": "Derrotar a Fera da trilha",
+          "tip": "Acabe com a fera! Misture golpes ({light} {heavy}) e o seu poder ({power1}).",
+          "with": true
+        }
+      ],
+      "rewards": {
+        "xp": 150,
+        "points": 1,
+        "money": 40,
+        "heal": true,
+        "essence": true
+      }
+    },
+    {
       "id": "luta-treino",
       "title": "Luta de treino",
       "giver": "Mestre Baltar",
       "turnIn": "Mestre Baltar",
       "level": 1,
       "requires": [
-        "primeiros-passos"
+        "o-despertar"
       ],
       "repeatable": true,
       "enabled": true,
@@ -471,15 +555,15 @@
     },
     {
       "id": "chama-interior",
-      "title": "A chama interior",
+      "title": "Força interior",
       "giver": "Mestre Baltar",
       "level": 4,
       "requires": [
-        "luta-treino"
+        "o-despertar"
       ],
-      "offer": "Sua Bola de Fogo ainda é faísca. Lance seus poderes dez vezes, carregue o Power Up e caça três animais selvagens. Aí te ensino a Aura de Fogo.",
-      "progress": "O fogo só cresce com prática. Continue.",
-      "done": "Sinta a chama em volta do corpo. Esta é a Aura de Fogo (tecla 3 do fogo).",
+      "offer": "O seu primeiro poder ainda é faísca. Lance seus poderes dez vezes, carregue o Power Up e cace três animais selvagens. Aí eu desperto o seu segundo poder.",
+      "progress": "O poder só cresce com prática. Continue.",
+      "done": "Sinta a força crescendo. O seu segundo poder, {poder2}, agora te obedece: tecla 2.",
       "objectives": [
         {
           "count": 10,
@@ -519,9 +603,9 @@
       "requires": [
         "chama-interior"
       ],
-      "offer": "Viajantes viram raios caindo no lago do leste. Vá até lá, depois derrote o lobisomem que ronda à noite. Quem sobrevive ao trovão aprende a usá-lo.",
+      "offer": "Viajantes viram raios caindo no lago do leste. Vá até lá, depois derrote o lobisomem que ronda à noite. Quem sobrevive ao trovão sai mais forte.",
       "progress": "O lago do leste fica depois do campo de treino.",
-      "done": "Você voltou com cheiro de tempestade. O raio agora te obedece: troque de elemento com Q.",
+      "done": "Você voltou com cheiro de tempestade. Quem aguenta isso aguenta qualquer coisa.",
       "objectives": [
         {
           "count": 1,
@@ -557,9 +641,9 @@
       "requires": [
         "chamado-do-trovao"
       ],
-      "offer": "O raio que você tem é pequeno. Use poderes vinte vezes, acerte cinco golpes pesados e vá ao lago do sul, onde o céu é mais bravo.",
+      "offer": "O seu poder ainda é pequeno. Use poderes vinte vezes, acerte cinco golpes pesados e vá ao lago do sul, onde o céu é mais bravo.",
       "progress": "Vinte poderes, cinco golpes pesados e o lago do sul.",
-      "done": "Agora você chama o Relâmpago do céu.",
+      "done": "O céu bravo te testou e você aguentou. Os seus poderes nunca foram tão fortes.",
       "objectives": [
         {
           "count": 20,
@@ -602,7 +686,7 @@
       ],
       "offer": "Na minha juventude, o vento me ensinou. Vá ao lago do noroeste e enfrente as feras de lá: cinco criaturas ou animais. O vento respeita quem não foge.",
       "progress": "O lago do noroeste é longe. Leve essência.",
-      "done": "Escute: o vento é seu. A Palma Cortante é o começo.",
+      "done": "O vento respeita quem não foge. E você não fugiu.",
       "objectives": [
         {
           "count": 1,
@@ -638,9 +722,9 @@
       "requires": [
         "sopro-do-norte"
       ],
-      "offer": "Último teste. Derrote um chefe, qualquer um que ameace estas terras. Só quem passou pelo pior aprende o Tornado.",
+      "offer": "Último teste. Derrote um chefe, qualquer um que ameace estas terras. Só quem passou pelo pior conhece a própria força.",
       "progress": "Os chefes aparecem nos eventos do mapa e em lugares distantes.",
-      "done": "O furacão é seu. Use com juízo.",
+      "done": "Você enfrentou o pior e voltou. Use essa força com juízo.",
       "objectives": [
         {
           "count": 1,

@@ -70,7 +70,7 @@ export function buildModel({ skinColor = 0xf0c9a0, clothColor = 0x2f5fa8, pantsC
   mk(armGeo, cloth, armL, 0, 0, 0);
   mk(armGeo, cloth, armR, 0, 0, 0);
 
-  return { root, legL, legR, armL, armR, torso, head, mats: { skin, cloth, pants } };
+  return { root, legL, legR, armL, armR, torso, head, mats: { skin, cloth, pants, eyes: dark } }; // eyes: cor dos olhos (character/look.js)
 }
 
 // Personagem controlável (jogador, boneco de treino, inimigos humanos): o mesmo controlador serve

@@ -1,4 +1,15 @@
 {
   "version": 1,
-  "spawns": []
+  "spawns": [
+    {
+      "id": "fera-trilha",
+      "creature": "fera-da-trilha",
+      "x": 94,
+      "z": 48,
+      "facing": -90,
+      "count": 1,
+      "radius": 4,
+      "respawn": -1
+    }
+  ]
 }

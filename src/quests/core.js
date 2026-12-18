@@ -24,7 +24,11 @@
 // Campos extras de qualquer objetivo (tutoriais, src/quests/guide.js):
 //   tip    instrução que aparece num cartão enquanto ele é o objetivo da vez ({light}, {dodge}... viram as teclas)
 //   praise frase ao cumprir     scene  id da cutscene que toca quando ele vira o objetivo da vez
+//   say    (objetivo "falar com") o que o aldeão responde nessa conversa
 // Campos extras da quest:
+//   auto: true         começa sozinha assim que der (sem falar com ninguém; ex.: a primeira quest do jogo)
+//   ask / askLabel     pergunta e botão na hora de entregar (padrão: "Fez tudo o que eu pedi?" / "Entregar")
+//   done com linhas em branco ("\n\n") vira várias falas seguidas
 //   ordered: true      um objetivo de cada vez, na ordem (só o da vez conta)
 //   startScene: 'id'   ao acabar essa cutscene a quest é aceita sozinha
 //   skippable: true    dá para pular falando com o aldeão (conta como feita, sem recompensa)
@@ -59,7 +63,7 @@ const str = (v, d = '') => (v == null ? d : String(v));
 
 function normObjective(o) {
   const out = normBase(o);
-  for (const k of ['tip', 'praise', 'scene']) if (o?.[k]) out[k] = str(o[k]).slice(0, 400);
+  for (const k of ['tip', 'praise', 'scene', 'say']) if (o?.[k]) out[k] = str(o[k]).slice(0, 600);
   if (o?.with) out.with = true; // vale ao mesmo tempo que o anterior (quest em ordem)
   return out;
 }
@@ -85,7 +89,8 @@ export function normalizeQuest(q, i = 0) {
     requires: Array.isArray(q?.requires) ? q.requires.map(String) : [],
     repeatable: !!q?.repeatable,
     enabled: q?.enabled !== false,
-    ordered: !!q?.ordered, skippable: !!q?.skippable, startScene: str(q?.startScene),
+    ordered: !!q?.ordered, skippable: !!q?.skippable, startScene: str(q?.startScene), auto: !!q?.auto,
+    ask: str(q?.ask), askLabel: str(q?.askLabel),
     offer: str(q?.offer, 'Preciso da sua ajuda.'),
     progress: str(q?.progress, 'Ainda não terminou? Estou esperando.'),
     done: str(q?.done, 'Muito obrigado!'),
