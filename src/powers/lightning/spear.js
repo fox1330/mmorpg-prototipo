@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../../terrain.js';
-import { pushOut, nearby, topOf } from '../../collision.js';
+import { pushOut, nearby, topOf, solidAt } from '../../collision.js';
 import { RAMPS } from '../particles.js';
 import { explosionSettings, explosionCfg } from '../explosion.js';
 
@@ -126,7 +126,7 @@ export function lightningSpear() {
         if (p.y < g + 0.1) { p.y = g + 0.3; return true; }
         if (traveled < 1.5) return false;
         for (const c of nearby(ctx.world.colliders, p.x, p.z, 1.5)) {
-          if (c === ctx.player.selfCollider || p.y > topOf(c) + 0.2) continue; // não bate em quem lançou
+          if (c === ctx.player.selfCollider || !solidAt(c, p.y)) continue; // não bate em quem lançou
           tmp.copy(p);
           if (pushOut(tmp, 0.25, c)) return true;
         }

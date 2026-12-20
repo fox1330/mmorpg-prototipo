@@ -9,6 +9,12 @@
       "requires": [],
       "repeatable": false,
       "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Ei, você aí! Preciso que leve um recado para a Lúcia, a guarda do portão. E dê uma olhada se o portão está inteiro. Volte aqui depois.",
       "progress": "Já falou com a Lúcia e olhou o portão?",
       "done": "Ótimo! A Lúcia é durona, mas confia em mim. Tome, isso vai te ajudar.",
@@ -44,6 +50,12 @@
       "requires": [],
       "repeatable": false,
       "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Ai, ai... Acabaram as ervas do meu pão de ervas! Crescem do lado de fora da cerca do vilarejo. Traga quatro para mim, por favor?",
       "progress": "Ainda faltam ervas, querido. Elas brilham um pouquinho, do lado de fora da cerca.",
       "done": "Que cheiro bom! Sente aqui e coma uma broa, você está precisando.",
@@ -94,6 +106,12 @@
       "requires": [],
       "repeatable": false,
       "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Vai ter festa na praça e falta carne! Lá no cercado das ovelhas, a oeste do vilarejo. Três ovelhas bastam.",
       "progress": "Ainda não? O cercado das ovelhas fica a oeste, depois da cerca.",
       "done": "Isso! Vai ter churrasco hoje! Tome sua parte.",
@@ -125,6 +143,12 @@
       ],
       "repeatable": false,
       "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "O Joaquim disse que posso confiar em você. O lobisomem anda rondando o vilarejo. Acabe com ele.",
       "progress": "O lobisomem ainda está por aí. Fique atento quando o vento mudar.",
       "done": "Você conseguiu! O vilarejo inteiro vai dormir em paz esta noite.",
@@ -152,8 +176,14 @@
       "giver": "Novo NPC",
       "level": 1,
       "requires": [],
-      "repeatable": false,
+      "repeatable": true,
       "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Derrota esse boss aí fodase kkkkkkk",
       "progress": "vai carai ",
       "done": "boa cussao\n",
@@ -164,7 +194,18 @@
           "kind": "boss",
           "name": "Colosso de Magma",
           "count": 1,
-          "label": ""
+          "label": "",
+          "spawn": [
+            {
+              "ref": "game:boss:colossus",
+              "count": 1,
+              "at": "point",
+              "x": 2.65,
+              "z": 26.21,
+              "dist": 8,
+              "spread": 2.5
+            }
+          ]
         }
       ],
       "rewards": {
@@ -179,17 +220,18 @@
       "id": "procurando-treinador",
       "title": "À procura do treinador",
       "giver": "Mestre Baltar",
-      "turnIn": "Mestre Baltar",
       "level": 1,
       "requires": [],
       "repeatable": false,
       "enabled": true,
-      "auto": true,
       "ordered": true,
-      "offer": "Você quer aprender a lutar, mas precisa de um treinador. Os moradores do vilarejo devem saber onde encontrar um.",
-      "progress": "Os moradores do vilarejo devem saber onde está o treinador.",
+      "skippable": false,
+      "startScene": "",
+      "auto": true,
       "ask": "Hm? Então é você que anda perguntando por mim pelo vilarejo?",
       "askLabel": "Sou eu, mestre",
+      "offer": "Você quer aprender a lutar, mas precisa de um treinador. Os moradores do vilarejo devem saber onde encontrar um.",
+      "progress": "Os moradores do vilarejo devem saber onde está o treinador.",
       "done": "Hah! O Joaquim vive mandando gente para cá. Deixe eu dar uma olhada em você, {name}...",
       "objectives": [
         {
@@ -198,8 +240,8 @@
           "count": 1,
           "label": "",
           "tip": "Você quer ser um lutador, mas precisa de um treinador. Pergunte aos moradores do vilarejo: comece pela Dona Benta ({talk} para conversar).",
-          "say": "Um treinador? Ai, querido, eu só entendo de pão...\n\nMas o Seu Joaquim, o ferreiro, faz espada para todo lutador da região. Pergunte a ele!",
-          "praise": "A Dona Benta indicou o ferreiro."
+          "praise": "A Dona Benta indicou o ferreiro.",
+          "say": "Um treinador? Ai, querido, eu só entendo de pão...\n\nMas o Seu Joaquim, o ferreiro, faz espada para todo lutador da região. Pergunte a ele!"
         },
         {
           "type": "talk",
@@ -207,8 +249,8 @@
           "count": 1,
           "label": "",
           "tip": "Procure o Seu Joaquim, o ferreiro. Quem você procura tem 💬 sobre a cabeça.",
-          "say": "Treinador? Só pode ser o Mestre Baltar! Ele treina a garotada no campo de treinamento, a leste do vilarejo.\n\nSiga o caminho de terra para o leste até o portal vermelho. Diga que fui eu que mandei.",
-          "praise": "O treinador é o Mestre Baltar!"
+          "praise": "O treinador é o Mestre Baltar!",
+          "say": "Treinador? Só pode ser o Mestre Baltar! Ele treina a garotada no campo de treinamento, a leste do vilarejo.\n\nSiga o caminho de terra para o leste até o portal vermelho. Diga que fui eu que mandei."
         },
         {
           "type": "goto",
@@ -233,7 +275,6 @@
       "id": "primeiros-passos",
       "title": "Primeiros passos",
       "giver": "Mestre Baltar",
-      "turnIn": "Mestre Baltar",
       "level": 1,
       "requires": [
         "procurando-treinador"
@@ -243,6 +284,9 @@
       "ordered": true,
       "skippable": true,
       "startScene": "intro-treino",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Quer aprender a lutar direito? Eu te mostro o básico: bater, desviar e devolver.",
       "progress": "Ainda não acabou. Um passo de cada vez.",
       "done": "Nada mal para o primeiro dia. Você bate, desvia e devolve.\n\nMas lá fora ninguém espera você se preparar. Fale comigo de novo: tenho um desafio de verdade para você.",
@@ -383,7 +427,6 @@
       "id": "o-despertar",
       "title": "O despertar",
       "giver": "Mestre Baltar",
-      "turnIn": "Mestre Baltar",
       "level": 1,
       "requires": [
         "primeiros-passos"
@@ -391,11 +434,14 @@
       "repeatable": false,
       "enabled": true,
       "ordered": true,
-      "offer": "Saco de pancada não revida de verdade. Uma fera anda rondando a trilha a leste daqui, perto do lago. Vá até lá e acabe com ela. E fique atento: no perigo, às vezes algo acorda dentro da gente.",
-      "progress": "A fera ainda está viva? A trilha fica a leste do campo, perto do lago.",
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
       "ask": "Voltou inteiro! E esse brilho nos seus olhos... Conte o que aconteceu lá.",
       "askLabel": "Contar tudo",
-      "done": "Então o seu elemento é {element}! Eu senti de longe. Poucos despertam tão cedo.\n\nAgora preste atenção, porque isso vale para o resto da sua vida de lutador.\n\nCada fera derrotada e cada tarefa cumprida te dão experiência, o XP. Junte o bastante e você sobe de nível. Aperte {ui.attrs} para ver o seu nível e quanto falta para o próximo.\n\nA cada nível você ganha um ponto de atributo, e distribui na mesma tela ({ui.attrs}). Força deixa os socos mais fortes, Técnica aumenta os poderes, Essência te dá fôlego para lançar mais poderes, Resistência te faz apanhar menos, Velocidade e Agilidade te deixam mais rápido e mais leve.\n\nO seu elemento guarda mais dois poderes. O segundo eu te ensino quando você chegar ao nível 4. O terceiro desperta sozinho no nível 10. Aperte {ui.powers} para ver seus poderes e o que falta para cada um.\n\nPoderes gastam essência, que volta sozinha com o tempo. E segure {powerup} para carregar o Power Up: por um tempo, golpes e poderes ficam bem mais fortes.\n\nPor último: experiência e dinheiro vêm de quem precisa de ajuda. Quem tem um ! sobre a cabeça tem trabalho para você. Explore, ajude o povo e fique mais forte.\n\nE quando quiser testar seus golpes, o Kenzo está sempre no ringue. Agora vá, {name}. O mundo é seu.",
+      "offer": "Saco de pancada não revida de verdade. Uma fera anda rondando a trilha a leste daqui, perto do lago. Vá até lá e acabe com ela. E fique atento: no perigo, às vezes algo acorda dentro da gente.",
+      "progress": "A fera ainda está viva? A trilha fica a leste do campo, perto do lago.",
+      "done": "Então o seu elemento é {element}! Eu senti de longe. Poucos despertam tão cedo.\n\nAgora preste atenção, porque isso vale para o resto da sua vida de lutador.\n\nCada fera derrotada e cada tarefa cumprida te dão experiência, o XP. Junte o bastante e você sobe de nível. Aperte {ui.attrs} para ver o seu nível e quanto falta para o próximo.\n\nA cada nível você ganha um ponto de atributo, e distribui na mesma tela ({ui.attrs}). Força deixa os socos mais fortes, Técnica aumenta os poderes, Essência te dá fôlego para lançar mais poderes, Resistência te faz apanhar menos, Velocidade e Agilidade te deixam mais rápido e mais leve.\n\nO seu elemento guarda mais dois poderes. O segundo eu te ensino quando você chegar ao nível 4. O terceiro desperta sozinho no nível 10. Aperte {ui.powers} para abrir a sua árvore de habilidades: lá estão os seus poderes e o que falta para cada um, e também o que o seu corpo aprende com o tempo, como o dash no ar no nível 5.\n\nPoderes gastam essência, que volta sozinha com o tempo.\n\nPor último: experiência e dinheiro vêm de quem precisa de ajuda. Quem tem um ! sobre a cabeça tem trabalho para você. Explore, ajude o povo e fique mais forte.\n\nE quando quiser testar seus golpes, o Kenzo está sempre no ringue. Agora vá, {name}. O mundo é seu.",
       "objectives": [
         {
           "type": "goto",
@@ -439,7 +485,6 @@
       "id": "luta-treino",
       "title": "Luta de treino",
       "giver": "Mestre Baltar",
-      "turnIn": "Mestre Baltar",
       "level": 1,
       "requires": [
         "o-despertar"
@@ -449,6 +494,9 @@
       "ordered": true,
       "skippable": true,
       "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Quer testar seus golpes de novo? O Kenzo está sempre pronto.",
       "progress": "O Kenzo está esperando no ringue.",
       "done": "Boa luta. Volte quando quiser.",
@@ -526,15 +574,6 @@
           "with": true
         },
         {
-          "type": "action",
-          "action": "powerup",
-          "target": "",
-          "count": 1,
-          "label": "Power Up",
-          "tip": "Segurar Power Up {powerup}",
-          "with": true
-        },
-        {
           "type": "kill",
           "target": "training:rival",
           "kind": "animal",
@@ -561,28 +600,32 @@
       "requires": [
         "o-despertar"
       ],
-      "offer": "O seu primeiro poder ainda é faísca. Lance seus poderes dez vezes, carregue o Power Up e cace três animais selvagens. Aí eu desperto o seu segundo poder.",
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "O seu primeiro poder ainda é faísca. Lance seus poderes dez vezes e cace três animais selvagens. Aí eu desperto o seu segundo poder.",
       "progress": "O poder só cresce com prática. Continue.",
       "done": "Sinta a força crescendo. O seu segundo poder, {poder2}, agora te obedece: tecla 2.",
       "objectives": [
         {
+          "type": "action",
+          "action": "power",
+          "target": "",
           "count": 10,
-          "label": "",
-          "type": "action",
-          "action": "power"
+          "label": ""
         },
         {
-          "count": 1,
-          "label": "",
-          "type": "action",
-          "action": "powerup"
-        },
-        {
-          "count": 3,
-          "label": "",
           "type": "kill",
           "target": "animal:*",
-          "name": "Animal"
+          "kind": "animal",
+          "name": "Animal",
+          "count": 3,
+          "label": ""
         }
       ],
       "rewards": {
@@ -591,9 +634,7 @@
         "money": 100,
         "heal": true,
         "essence": true
-      },
-      "enabled": true,
-      "repeatable": false
+      }
     },
     {
       "id": "chamado-do-trovao",
@@ -603,24 +644,33 @@
       "requires": [
         "chama-interior"
       ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Viajantes viram raios caindo no lago do leste. Vá até lá, depois derrote o lobisomem que ronda à noite. Quem sobrevive ao trovão sai mais forte.",
       "progress": "O lago do leste fica depois do campo de treino.",
       "done": "Você voltou com cheiro de tempestade. Quem aguenta isso aguenta qualquer coisa.",
       "objectives": [
         {
-          "count": 1,
-          "label": "Lago do leste",
           "type": "goto",
           "x": 118,
           "z": 30,
-          "r": 24
+          "r": 24,
+          "count": 1,
+          "label": "Lago do leste"
         },
         {
-          "count": 1,
-          "label": "",
           "type": "kill",
           "target": "werewolf",
-          "name": "Lobisomem"
+          "kind": "animal",
+          "name": "Lobisomem",
+          "count": 1,
+          "label": ""
         }
       ],
       "rewards": {
@@ -629,9 +679,7 @@
         "money": 250,
         "heal": true,
         "essence": true
-      },
-      "enabled": true,
-      "repeatable": false
+      }
     },
     {
       "id": "furia-da-tempestade",
@@ -641,29 +689,39 @@
       "requires": [
         "chamado-do-trovao"
       ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "O seu poder ainda é pequeno. Use poderes vinte vezes, acerte cinco golpes pesados e vá ao lago do sul, onde o céu é mais bravo.",
       "progress": "Vinte poderes, cinco golpes pesados e o lago do sul.",
       "done": "O céu bravo te testou e você aguentou. Os seus poderes nunca foram tão fortes.",
       "objectives": [
         {
+          "type": "action",
+          "action": "power",
+          "target": "",
           "count": 20,
-          "label": "",
-          "type": "action",
-          "action": "power"
+          "label": ""
         },
         {
+          "type": "action",
+          "action": "heavy",
+          "target": "",
           "count": 5,
-          "label": "",
-          "type": "action",
-          "action": "heavy"
+          "label": ""
         },
         {
-          "count": 1,
-          "label": "Lago do sul",
           "type": "goto",
           "x": 58,
           "z": -135,
-          "r": 30
+          "r": 30,
+          "count": 1,
+          "label": "Lago do sul"
         }
       ],
       "rewards": {
@@ -672,9 +730,7 @@
         "money": 500,
         "heal": true,
         "essence": true
-      },
-      "enabled": true,
-      "repeatable": false
+      }
     },
     {
       "id": "sopro-do-norte",
@@ -684,24 +740,33 @@
       "requires": [
         "furia-da-tempestade"
       ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Na minha juventude, o vento me ensinou. Vá ao lago do noroeste e enfrente as feras de lá: cinco criaturas ou animais. O vento respeita quem não foge.",
       "progress": "O lago do noroeste é longe. Leve essência.",
       "done": "O vento respeita quem não foge. E você não fugiu.",
       "objectives": [
         {
-          "count": 1,
-          "label": "Lago do noroeste",
           "type": "goto",
           "x": -150,
           "z": 150,
-          "r": 30
+          "r": 30,
+          "count": 1,
+          "label": "Lago do noroeste"
         },
         {
-          "count": 5,
-          "label": "",
           "type": "kill",
           "target": "any",
-          "name": "Inimigo"
+          "kind": "animal",
+          "name": "Inimigo",
+          "count": 5,
+          "label": ""
         }
       ],
       "rewards": {
@@ -710,9 +775,7 @@
         "money": 800,
         "heal": true,
         "essence": true
-      },
-      "enabled": true,
-      "repeatable": false
+      }
     },
     {
       "id": "olho-do-furacao",
@@ -722,16 +785,25 @@
       "requires": [
         "sopro-do-norte"
       ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Último teste. Derrote um chefe, qualquer um que ameace estas terras. Só quem passou pelo pior conhece a própria força.",
       "progress": "Os chefes aparecem nos eventos do mapa e em lugares distantes.",
       "done": "Você enfrentou o pior e voltou. Use essa força com juízo.",
       "objectives": [
         {
-          "count": 1,
-          "label": "",
           "type": "kill",
           "target": "boss:*",
-          "name": "Chefe"
+          "kind": "animal",
+          "name": "Chefe",
+          "count": 1,
+          "label": ""
         }
       ],
       "rewards": {
@@ -740,9 +812,7 @@
         "money": 2000,
         "heal": true,
         "essence": true
-      },
-      "enabled": true,
-      "repeatable": false
+      }
     },
     {
       "id": "vigia-do-vilarejo",
@@ -753,16 +823,24 @@
         "recado-do-ferreiro"
       ],
       "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
       "offer": "Preciso de alguém para afastar os bichos da cerca. Derrote cinco animais por perto e volte. Pago sempre.",
       "progress": "Cinco animais. Pode ser qualquer um.",
       "done": "Valeu, vigia. Volte quando quiser mais trabalho.",
       "objectives": [
         {
-          "count": 5,
-          "label": "",
           "type": "kill",
           "target": "animal:*",
-          "name": "Animal"
+          "kind": "animal",
+          "name": "Animal",
+          "count": 5,
+          "label": ""
         }
       ],
       "rewards": {
@@ -771,8 +849,7 @@
         "money": 50,
         "heal": true,
         "essence": false
-      },
-      "enabled": true
+      }
     }
   ]
 }

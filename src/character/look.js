@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CHARACTER_DEFAULTS } from './defaults.js';
+import { HEAD_Y as NEW_Y, HEAD_R as NEW_R } from '../player.js';
 
 // ---------------------------------------------------------------------------
 // Aparência do personagem no boneco de cápsulas (buildModel do player.js): pele, olhos, cabelo,
@@ -8,7 +9,9 @@ import { CHARACTER_DEFAULTS } from './defaults.js';
 // O cabelo é um grupo 'charHair' preso na cabeça; as peças são userData.base (a transformação
 // esconde junto com o corpo). Chamar de novo troca tudo.
 // ---------------------------------------------------------------------------
-const HEAD_Y = 0.12, HEAD_R = 0.22; // esfera da cabeça no buildModel
+// o cabelo é desenhado no tamanho da cabeça antiga (raio 0,22) e encolhido para a cabeça de agora
+const HEAD_Y = 0.12, HEAD_R = 0.22;
+const K = NEW_R / HEAD_R, SX = 0.95, SY = 1.1, SZ = 1.04; // cabeça nova: um pouco mais alta que larga
 
 function hairMeshes(style, mat) {
   const out = [];
@@ -63,10 +66,10 @@ export function applyCharacterLook(model, c, s = CHARACTER_DEFAULTS) {
   if (!head.userData.pupils) {
     head.userData.pupils = true;
     const pm = new THREE.MeshBasicMaterial({ color: 0x050505 });
-    const pg = new THREE.SphereGeometry(0.017, 8, 6);
-    for (const x of [-0.08, 0.08]) {
+    const pg = new THREE.SphereGeometry(0.0075, 8, 6);
+    for (const x of [-0.036, 0.036]) {
       const p = new THREE.Mesh(pg, pm);
-      p.position.set(x, 0.15, 0.222);
+      p.position.set(x, NEW_Y + 0.018, 0.1);
       p.userData.base = true;
       head.add(p);
     }
@@ -78,6 +81,8 @@ export function applyCharacterLook(model, c, s = CHARACTER_DEFAULTS) {
   mat.color.set(c.hairColor);
   const g = new THREE.Group();
   g.name = 'charHair';
+  g.scale.set(K * SX, K * SY, K * SZ);
+  g.position.y = NEW_Y - HEAD_Y * K * SY;
   for (const m of hairMeshes(c.hair, mat)) { m.castShadow = true; m.userData.base = true; g.add(m); }
   head.add(g);
 }

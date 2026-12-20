@@ -193,7 +193,7 @@ export function openCharacterCreator({ settings = CHARACTER_DEFAULTS, name = '' 
       if (drag == null && (idle += dt) > 1.5) yaw += dt * 0.5;
       model.root.rotation.y = yaw;
       // respira devagar
-      model.torso.position.y = 0.82 + Math.sin(now / 600) * 0.006;
+      model.torso.position.y = (model.hipY ?? 0.82) + Math.sin(now / 600) * 0.006;
       renderer.render(scene, cam);
       if (spin) {
         spin.t += raw; // tempo real: termina na hora certa mesmo com poucos quadros

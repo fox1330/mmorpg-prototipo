@@ -1,4 +1,4 @@
-import { QUEST_DEFAULTS, normalizeQuests, newQuestState, canTake, accept, abandon, skipQuest, onAction, onKill, onTalk, onPos, isComplete, turnIn, applyRewards, baseName } from './core.js';
+import { QUEST_DEFAULTS, normalizeQuests, newQuestState, canTake, accept, abandon, skipQuest, onAction, onKill, onTalk, onPos, isComplete, turnIn, applyRewards, baseName, activeObjectives } from './core.js';
 import { addXp } from '../progress.js';
 
 // ---------------------------------------------------------------------------
@@ -13,8 +13,27 @@ import { addXp } from '../progress.js';
 // npc = { name, pos } (o aldeão da conversa; serve para conferir a distância)
 // onChange(p): o estado do jogador mudou (salvar / mandar pela rede)
 // onReward(p, rewards, def): entregou (efeito, mensagem)
+// onSpawn(p, invocação, def, i): um objetivo com "spawn" passou a valer → invocar (src/summon.js)
 // ---------------------------------------------------------------------------
-export function createQuestSystem({ health, players, onChange = () => {}, onReward = () => {} }) {
+export function createQuestSystem({ health, players, onChange: changed = () => {}, onReward = () => {}, onSpawn = null }) {
+  // objetivos com criaturas para invocar: cada um invoca uma vez por vez que a quest está ativa
+  const summoned = new WeakMap(); // estado de quests do jogador → Set('quest#objetivo')
+  function checkSpawns(p) {
+    if (!onSpawn || !p?.quests) return;
+    let seen = summoned.get(p.quests);
+    if (!seen) summoned.set(p.quests, (seen = new Set()));
+    for (const k of seen) if (!p.quests.active[k.slice(0, k.lastIndexOf('#'))]) seen.delete(k); // quest acabou: pode invocar de novo
+    for (const d of defs) {
+      if (!p.quests.active[d.id] || !d.objectives.some((o) => o.spawn)) continue;
+      for (const i of activeObjectives(p.quests, d)) {
+        const o = d.objectives[i], key = d.id + '#' + i;
+        if (!o.spawn || seen.has(key)) continue;
+        seen.add(key);
+        for (const s of o.spawn) { try { onSpawn(p, s, d, i); } catch (e) { console.warn('[quests] invocar', e); } }
+      }
+    }
+  }
+  const onChange = (p) => { changed(p); checkSpawns(p); };
   const settings = { ...QUEST_DEFAULTS };
   let defs = [];
   const byId = (id) => defs.find((d) => d.id === id) || null;
@@ -45,6 +64,7 @@ export function createQuestSystem({ health, players, onChange = () => {}, onRewa
     acc = 0;
     for (const p of players()) {
       if (!p.quests) continue;
+      checkSpawns(p);
       // quests automáticas (auto): começam sozinhas assim que der
       let auto = false;
       for (const d of defs) if (d.auto && canTake(p.quests, d, p.progress?.level || 1) && accept(p.quests, d)) auto = true;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainHeight, WORLD_HALF } from '../terrain.js';
 import { pushOut, nearby } from '../collision.js';
+import { flyMove } from '../combat/fly.js';
 
 // ---------------------------------------------------------------------------
 // Uma criatura do catálogo: IA, movimento, ataques (hitboxes e projéteis), vida.
@@ -375,6 +376,26 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       st.vel.z += (Math.cos(fa) * want - st.vel.z) * k;
     }
     const ox = st.pos.x, oz = st.pos.z;
+    // no ar (arremessada, empurrada para cima, em cima de algo): voo com colisão de verdade (combat/fly.js):
+    // paredes em qualquer altura, sem atravessar em alta velocidade, impacto ao bater forte e atravessa prédios
+    if (st.flingV || st.pos.y > terrainHeight(st.pos.x, st.pos.z) + 0.02) {
+      const fb = (st._fly ??= { pos: st.pos, vel: { x: 0, y: 0, z: 0 } });
+      const hx = st.vel.x + st.knock.x + (st.flingV ? st.flingV.x : 0), hz = st.vel.z + st.knock.z + (st.flingV ? st.flingV.z : 0);
+      st.vy = (st.vy || 0) - 25 * dt;
+      fb.vel.x = hx; fb.vel.y = st.vy; fb.vel.z = hz;
+      const fr = flyMove(fb, dt, colliders, { radius: BD.radius, crash: life.crash, ignore: (c) => c === collider || c.creature || c.body || c.low, mid: BD.height * 0.5 });
+      const dx = fb.vel.x - hx, dz = fb.vel.z - hz; // o que a parede tirou
+      if (st.flingV) { st.flingV.x += dx; st.flingV.z += dz; } else { st.knock.x += dx; st.knock.z += dz; }
+      st.vy = fb.vel.y;
+      st.knock.multiplyScalar(Math.exp(-4 * dt));
+      st.pos.x = THREE.MathUtils.clamp(st.pos.x, -WORLD_HALF, WORLD_HALF);
+      st.pos.z = THREE.MathUtils.clamp(st.pos.z, -WORLD_HALF, WORLD_HALF);
+      if (fr.landed) { st.vy = 0; st.flingV = null; }
+      if (st.flingV) st.flingT = (st.flingT || 0) + dt;
+      st.speed = Math.hypot(st.pos.x - ox, st.pos.z - oz) / Math.max(dt, 1e-4);
+      st.stuckT = 0;
+      return;
+    }
     st.pos.x += (st.vel.x + st.knock.x + (st.flingV ? st.flingV.x : 0)) * dt;
     st.pos.z += (st.vel.z + st.knock.z + (st.flingV ? st.flingV.z : 0)) * dt;
     st.knock.multiplyScalar(Math.exp(-4 * dt));

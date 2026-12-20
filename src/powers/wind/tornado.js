@@ -120,6 +120,7 @@ export function funnelMaterial() {
 // Disco grande e escuro acima do tornado, girando devagar, com a base afundada no meio
 // (de onde o funil sai). Duas camadas para dar volume.
 const cloudGeo = new THREE.PlaneGeometry(2, 2, 64, 64).rotateX(-Math.PI / 2);
+const screenGeo = new THREE.PlaneGeometry(2, 2); // quadro da tela inteira (neblina)
 export function cloudMaterial() {
   return new THREE.ShaderMaterial({ name: 'nuvem',
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
@@ -212,6 +213,114 @@ export function spiralMaterial() {
   });
 }
 
+// ---------- cortina de poeira e detritos ----------
+// Parede de poeira girando em volta da base do funil (milhares de pontos; tudo na placa de vídeo, a CPU
+// só muda o tempo). Cada ponto: ângulo, lugar na espessura (0..1), altura (0..1) e semente. Sobe girando,
+// some lá em cima e volta embaixo. ~18% são detritos pequenos e escuros; o resto, nuvens de poeira.
+const curtainGeos = new Map(); // quantidade → geometria (a mesma para todo tornado do mesmo tamanho)
+function curtainGeo(n) {
+  if (curtainGeos.has(n)) return curtainGeos.get(n);
+  const a = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) a.set([Math.random() * TAU, Math.random(), Math.random(), Math.random()], i * 4);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute('aP', new THREE.BufferAttribute(a, 4));
+  curtainGeos.set(n, g);
+  return g;
+}
+export function curtainMaterial() {
+  return new THREE.ShaderMaterial({ name: 'cortina',
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+      uTime: { value: 0 }, uBase: { value: new THREE.Vector3() }, uTop: { value: new THREE.Vector3(0, 40, 0) }, uH: { value: 40 },
+      uR: { value: 8 }, uThick: { value: 0.7 }, uHeight: { value: 15 }, uSpin: { value: 1 }, uRise: { value: 0.12 },
+      uReach: { value: 1 }, uOpacity: { value: 0.55 }, uPx: { value: 600 }, uSize: { value: 3 }, uDark: { value: 0.3 }, uFire: { value: 0 },
+      uLight: { value: new THREE.Color(0.62, 0.59, 0.54) }, uShade: { value: new THREE.Color(0.3, 0.28, 0.26) },
+    }]),
+    transparent: true, depthWrite: false, fog: true,
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_vertex>
+      attribute vec4 aP;
+      uniform float uTime, uR, uThick, uHeight, uH, uSpin, uRise, uReach, uPx, uSize;
+      uniform vec3 uBase, uTop;
+      varying float vA; varying float vS; varying float vBig;
+      void main() {
+        float s = aP.w;
+        float h = fract(aP.z + uTime * uRise * (0.6 + 0.8 * s));              // sobe e volta embaixo
+        float y = pow(h, 1.7) * uHeight;                                       // mais densa embaixo
+        float r = uR * (1.0 + (aP.y - 0.5) * uThick) * (0.7 + 0.5 * pow(h, 0.7)); // abre um pouco subindo
+        float a = aP.x + uTime * uSpin * (0.7 + 0.6 * s) * (uR / max(0.5, r));   // mais perto do meio = mais rápido
+        vec3 axis = mix(uBase, uTop, clamp(y / max(1.0, uH), 0.0, 1.0) * 0.85);   // segue a inclinação do funil
+        vec3 wp = vec3(axis.x + sin(a) * r, uBase.y + y + sin(a * 3.0 + s * 20.0 + uTime) * 0.5, axis.z + cos(a) * r);
+        vec4 mvPosition = viewMatrix * vec4(wp, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        vBig = step(0.18, s);
+        float sz = mix(0.12 + 0.1 * s, uSize * (0.5 + s), vBig);                // detrito (m) · nuvem de poeira (m)
+        gl_PointSize = clamp(sz * uPx / max(0.1, -mvPosition.z), 1.0, 260.0);
+        vA = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.55, 1.0, h)) * uReach * smoothstep(1.5, 6.0, -mvPosition.z);
+        vS = s;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_fragment>
+      uniform float uOpacity, uDark, uFire;
+      uniform vec3 uLight, uShade;
+      varying float vA; varying float vS; varying float vBig;
+      void main() {
+        vec2 q = gl_PointCoord - 0.5;
+        float d = length(q) * 2.0;
+        if (d > 1.0) discard;
+        float alpha; vec3 col;
+        if (vBig > 0.5) {
+          // nuvem de poeira: borda irregular, cada uma de um tom
+          float n = 0.5 + 0.5 * sin(q.x * 9.0 + vS * 40.0) * sin(q.y * 7.0 + vS * 31.0);
+          alpha = pow(1.0 - d, 1.6) * (0.55 + 0.45 * n) * uOpacity * 0.45;
+          col = mix(uShade, uLight, 0.3 + 0.6 * fract(vS * 13.7) * (0.7 + 0.3 * n));
+        } else {
+          alpha = (1.0 - smoothstep(0.5, 1.0, d)) * min(1.0, uOpacity * 1.8);   // detrito: pontinho escuro
+          col = uShade * 0.45;
+        }
+        col = mix(col, uShade * 0.6, uDark * 0.5);
+        col = mix(col, vec3(1.0, 0.45, 0.12) * 1.3, uFire * 0.55 * step(0.6, fract(vS * 7.3))); // tornado de fogo
+        alpha *= vA;
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+        #include <fog_fragment>
+      }`,
+  });
+}
+
+// ---------- neblina por dentro da cortina ----------
+// Quadro na tela inteira (não segue o mundo): poeira cinza correndo no sentido do vento, mais forte nas bordas.
+// uAmount 0..1 · uFlow: para onde o vento corre na tela (x direita, y cima)
+export function dustFogMaterial() {
+  return new THREE.ShaderMaterial({ name: 'neblina',
+    uniforms: { uAmount: { value: 0 }, uTime: { value: 0 }, uFlow: { value: new THREE.Vector2(1, 0) }, uAspect: { value: 1.7 },
+      uColor: { value: new THREE.Color(0.5, 0.49, 0.47) }, uShade: { value: new THREE.Color(0.25, 0.24, 0.23) } },
+    transparent: true, depthTest: false, depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      uniform float uAmount, uTime, uAspect;
+      uniform vec2 uFlow;
+      uniform vec3 uColor, uShade;
+      varying vec2 vUv;
+      ${NOISE}
+      void main() {
+        vec2 p = vec2(vUv.x * uAspect, vUv.y);
+        float n = fbm(vec3(p * 2.2 - uFlow * uTime * 0.9, uTime * 0.15));
+        float n2 = fbm(vec3(p * 6.0 - uFlow * uTime * 2.4, uTime * 0.3 + 7.0));
+        float streak = fbm(vec3(p.x * 1.5 - uFlow.x * uTime * 3.5, p.y * 9.0 - uFlow.y * uTime * 3.5, 3.0)); // faixas de vento
+        float edge = smoothstep(0.2, 0.75, length(vUv - 0.5) * 1.3);               // mais denso nas bordas
+        float a = uAmount * clamp(0.32 + 0.4 * n + 0.18 * streak + 0.3 * edge - 0.1 * n2, 0.0, 0.92);
+        vec3 col = mix(uShade, uColor, clamp(n2 * 1.1 + 0.1, 0.0, 1.0));
+        gl_FragColor = vec4(col, a);
+      }`,
+  });
+}
+
 // cores das partículas (≤ 1: sem brilho)
 const FIRE_DIM = [new THREE.Color(1.0, 0.55, 0.15), new THREE.Color(0.85, 0.25, 0.04), new THREE.Color(0.25, 0.05, 0.01)];
 const DUST = [new THREE.Color(0.62, 0.58, 0.52), new THREE.Color(0.52, 0.5, 0.47), new THREE.Color(0.42, 0.41, 0.4)];
@@ -263,6 +372,23 @@ export function windTornado() {
       spiralOpacity: 0.4,// quanto as linhas aparecem
       spiralTurns: 1.3,  // voltas que o ar dá até chegar no funil
       particleSwirl: 1,  // quanto o tornado arrasta as partículas do mundo em espiral (x; 0 = nada)
+      // cortina de poeira e detritos girando em volta da base (e a neblina quando a câmera entra nela)
+      curtain: 1,        // quantidade de partículas na cortina (x; 0 = sem cortina)
+      curtainRadius: 1,  // raio da cortina (x alcance)
+      curtainThick: 0.7, // espessura da parede (fração do raio)
+      curtainHeight: 1,  // altura da cortina (x)
+      curtainOpacity: 0.55, // quanto a poeira tapa
+      curtainSize: 1,    // tamanho das nuvens de poeira (x)
+      curtainSpin: 1,    // velocidade do giro (x)
+      curtainRise: 0.12, // quão rápido a poeira sobe (voltas por segundo)
+      insideFog: 0.65,   // neblina cinza na tela com a câmera dentro da cortina (0 = não)
+      insideDebris: 1,   // detritos voando em volta da câmera lá dentro (x; 0 = não)
+      insideFlow: 1,     // velocidade da neblina correndo na tela (x)
+      // prédios e objetos do mapa: o funil arranca pedaços (mais forte = mais pedaços, maiores) e os carrega
+      ripMin: 2,  ripMax: 12,         // pedaços arrancados por segundo (pequeno .. máximo)
+      ripSizeMin: 0.9, ripSizeMax: 2.2, // raio de cada pedaço (m)
+      ripWhole: 25,      // objetos até esse volume (m³) saem inteiros (postes, bancos...) · 0 = nunca
+      debrisPull: 1,     // quanto o funil carrega os destroços (x; 0 = nada)
       // tornado de fogo: passando por chamas (gente, casas ou chão pegando fogo) ele pega fogo
       fireAbsorb: 0.12,  // quanto cada chama perto acende o tornado (por segundo)
       fireDecay: 0.03,   // quanto o fogo apaga por segundo longe das chamas
@@ -363,7 +489,7 @@ export function windTornado() {
 
       // ---------- desenho ----------
       const layers = [], clouds = [];
-      let spiral = null;
+      let spiral = null, curtain = null, fog = null;
       if (!headless) {
         // funil: núcleo mais denso + casca externa mais larga e mais lenta
         const LAY = [
@@ -403,6 +529,29 @@ export function windTornado() {
           for (let i = 0; i < n; i++) lines.push(newLine({}, Math.random()));
           spiral = { mesh, geo, lines, u: mesh.material.uniforms };
         }
+        // cortina de poeira e detritos
+        const nc = Math.round(1800 * s.curtain * Math.min(1.5, fx.settings.quality * s.particles) * (0.6 + 0.8 * g) / 50) * 50;
+        if (nc > 0 && s.curtainOpacity > 0) {
+          const mesh = new THREE.Points(curtainGeo(nc), curtainMaterial());
+          mesh.frustumCulled = false; mesh.renderOrder = 6;
+          const u = mesh.material.uniforms;
+          u.uDark.value = DARK;
+          u.uLight.value.setRGB(0.66, 0.62, 0.56).lerp(new THREE.Color(0.38, 0.38, 0.39), DARK * 0.8);
+          u.uShade.value.setRGB(0.34, 0.31, 0.28).lerp(new THREE.Color(0.12, 0.12, 0.13), DARK);
+          mesh.onBeforeRender = (r, sc, cam) => { u.uPx.value = r.getDrawingBufferSize(_px).y * 0.5 * cam.projectionMatrix.elements[5]; };
+          ctx.scene.add(mesh);
+          curtain = { mesh, u, k: 0 };
+        }
+        // neblina na tela (só aparece com a câmera dentro da cortina)
+        if (s.insideFog > 0) {
+          const mesh = new THREE.Mesh(screenGeo, dustFogMaterial());
+          mesh.frustumCulled = false; mesh.renderOrder = 1000; mesh.visible = false;
+          const u = mesh.material.uniforms;
+          u.uColor.value.setRGB(0.56, 0.55, 0.53).lerp(new THREE.Color(0.32, 0.32, 0.33), DARK * 0.7);
+          u.uShade.value.setRGB(0.3, 0.29, 0.28).lerp(new THREE.Color(0.13, 0.13, 0.14), DARK);
+          ctx.scene.add(mesh);
+          fog = { mesh, u, amount: 0, acc: 0 };
+        }
         for (let i = 0; i < 2; i++) {
           const mesh = new THREE.Mesh(cloudGeo, cloudMaterial());
           mesh.frustumCulled = false; mesh.renderOrder = 5;
@@ -416,7 +565,7 @@ export function windTornado() {
       }
 
       // ---------- estado ----------
-      let t = 0, life = 0, reach = 0, cover = 0, dmgT = 0, netT = 0, houseT = 0;
+      let t = 0, life = 0, reach = 0, cover = 0, dmgT = 0, netT = 0, houseT = 0, ripAcc = 0;
       let fire = 0, fireV = 0, srvFire = 0, igniteT = 0, lightT = 0, fireAcc = 0, emberAcc = 0;
       const ownFlames = new Set(); // chamas que o próprio tornado acendeu (não alimentam ele)
       const swirl = headless ? null : vortexField.add({ radius: 1, height: 1 });
@@ -439,6 +588,7 @@ export function windTornado() {
         return l;
       }
       const _p = new THREE.Vector3(), _q = new THREE.Vector3(), _side = new THREE.Vector3(), _view = new THREE.Vector3();
+      const _px = new THREE.Vector2(), _right = new THREE.Vector3(), _up = new THREE.Vector3(), _fwd = new THREE.Vector3();
       // ponto da espiral em p (0..1): raio fecha do raio da sucção até perto do funil, girando no sentido do vento
       function spiralAt(l, p, R, rIn, ground, out) {
         const r = rIn + (R - rIn) * Math.pow(1 - p, 1.4);
@@ -473,6 +623,52 @@ export function windTornado() {
         }
         spiral.geo.attributes.position.needsUpdate = true;
         spiral.geo.attributes.aAlpha.needsUpdate = true;
+      }
+
+      // cortina de poeira girando + neblina e detritos com a câmera lá dentro
+      function drawCurtain(dt, k, base) {
+        const ck = THREE.MathUtils.smoothstep(k, 0.45, 1);
+        const R = REACH * s.curtainRadius, HC = Math.min(H * 0.6, (6 + W * 0.9) * s.curtainHeight);
+        if (curtain) {
+          const u = curtain.u;
+          u.uTime.value += dt;
+          u.uBase.value.copy(base); u.uTop.value.copy(top); u.uH.value = H;
+          u.uR.value = R; u.uThick.value = s.curtainThick; u.uHeight.value = HC;
+          u.uSpin.value = s.curtainSpin * (6 + PULL) * 1.4 / Math.max(1, R);
+          u.uRise.value = s.curtainRise; u.uReach.value = ck; u.uOpacity.value = s.curtainOpacity;
+          u.uSize.value = (1.6 + W * 0.12) * s.curtainSize; u.uFire.value = fireV;
+          curtain.mesh.visible = ck > 0.002;
+        }
+        if (!fog) return;
+        // a câmera está dentro? (dentro da parede ou no meio dela, abaixo do topo)
+        const cam = ctx.camera.position;
+        const dx = cam.x - base.x, dz = cam.z - base.z, dc = Math.hypot(dx, dz);
+        const out = R * (1 + s.curtainThick * 0.5) * 1.1;
+        const want = (1 - THREE.MathUtils.smoothstep(dc, out * 0.8, out * 1.05)) * (1 - THREE.MathUtils.smoothstep(cam.y - base.y, HC * 0.6, HC)) * ck;
+        fog.amount += (want - fog.amount) * (1 - Math.exp(-dt * 3));
+        const u = fog.u, a = fog.amount * s.insideFog;
+        fog.mesh.visible = a > 0.005;
+        if (!fog.mesh.visible) return;
+        // sentido do vento na tela: a tangente do giro no lugar da câmera
+        const tx = dc > 0.01 ? dz / dc : 1, tz = dc > 0.01 ? -dx / dc : 0;
+        const e = ctx.camera.matrixWorld?.elements;
+        if (e) { _right.set(e[0], e[1], e[2]); _up.set(e[4], e[5], e[6]); _fwd.set(-e[8], -e[9], -e[10]); } else { _right.set(1, 0, 0); _up.set(0, 1, 0); _fwd.set(0, 0, -1); }
+        u.uFlow.value.set(tx * _right.x + tz * _right.z, (tx * _up.x + tz * _up.z) + 0.25).multiplyScalar(0.35 * s.insideFlow * (0.6 + 0.4 * g));
+        u.uTime.value += dt; u.uAmount.value = a; u.uAspect.value = ctx.camera.aspect || 1.7;
+        // detritos e poeira voando em volta da câmera
+        if (s.insideDebris <= 0) return;
+        fog.acc += dt * 120 * fog.amount * s.insideDebris * Q();
+        const spinV = (6 + PULL) * 1.5;
+        while (fog.acc >= 1) {
+          fog.acc -= 1;
+          const ahead = rnd(1.5, 9), side = rnd(-6, 6), lift = rnd(-1.5, 3);
+          _p.copy(cam).addScaledVector(_fwd, ahead).addScaledVector(_right, side).addScaledVector(_up, lift);
+          v.set(tx * spinV * rnd(0.8, 1.3), rnd(1, 5), tz * spinV * rnd(0.8, 1.3)).addScaledVector(_q.set(-dx, 0, -dz).normalize(), rnd(0, 3));
+          _p.addScaledVector(v, -0.15); // nasce um pouco antes, já voando
+          const dust = Math.random() < 0.25;
+          fx.smoke.emit({ pos: _p.clone(), vel: v.clone(), life: rnd(0.5, 1.1), size: dust ? [rnd(0.8, 1.6), rnd(2, 3.5)] : [rnd(0.06, 0.2), 0.08],
+            ramp: dust ? DUST : Math.random() < 0.35 ? GRASS : DEBRIS, alpha: dust ? 0.12 : 0.95, drag: 0.3, buoyancy: dust ? 0.3 : -1.5, turbulence: 4, ground: !dust });
+        }
       }
 
       // chamas perto da base acendem o tornado; longe delas ele apaga devagar
@@ -570,6 +766,8 @@ export function windTornado() {
       function cleanup() {
         if (swirl) vortexField.remove(swirl);
         if (spiral) { ctx.scene.remove(spiral.mesh); spiral.geo.dispose(); spiral.mesh.material.dispose(); spiral = null; }
+        for (const c of [curtain, fog]) if (c) { ctx.scene.remove(c.mesh); c.mesh.material.dispose(); }
+        curtain = fog = null;
         for (const l of [...layers, ...clouds]) { ctx.scene.remove(l.mesh); l.mesh.material.dispose(); }
         layers.length = clouds.length = 0;
       }
@@ -609,6 +807,15 @@ export function windTornado() {
           }
         }
         if (tick) dmgT = 0;
+        // prédios do mapa: arranca pedaços na base do funil (mais forte = mais e maiores; o navegador desenha)
+        if (world.mapCarve?.rip && k > 0.5) {
+          ripAcc += dt * lerp(s.ripMin, s.ripMax, g) * over * k;
+          const n = Math.floor(ripAcc);
+          if (n > 0) {
+            ripAcc -= n;
+            world.mapCarve.rip({ x: pos.x, y: terrainHeight(pos.x, pos.z), z: pos.z }, REACH * k, { n, r: lerp(s.ripSizeMin, s.ripSizeMax, g), height: Math.min(H * 0.5, 8 + 14 * g), whole: s.ripWhole * (0.5 + g) });
+          }
+        }
         // casas (o navegador no multiplayer recebe o estado das casas do servidor)
         houseT += dt;
         if (houseT >= 0.5 && world.destruction) {
@@ -655,9 +862,11 @@ export function windTornado() {
         // perto: sucção em espiral; longe (até 3x o alcance): ventania soprando para fora
         if (k > 0.02) wind.setGust(base, REACH * 3, WIND * k, 1, REACH * s.suction);
         drawSpiral(dt, k);
+        drawCurtain(dt, k, base);
         // partículas do mundo (poeira, fogo, fumaça...) entram na espiral
         if (swirl) Object.assign(swirl, { x: base.x, y: base.y, z: base.z, radius: REACH * s.suction, height: H,
-          spin: (6 + PULL * 1.2) * k * s.particleSwirl, pull: (2 + PULL * 0.35) * k * s.particleSwirl, lift: (2 + LIFT * 0.6) * k * s.particleSwirl });
+          spin: (6 + PULL * 1.2) * k * s.particleSwirl, pull: (2 + PULL * 0.35) * k * s.particleSwirl, lift: (2 + LIFT * 0.6) * k * s.particleSwirl,
+          debris: s.debrisPull * k * (0.6 + 0.8 * g) }); // destroços do mapa: mais forte = carrega mais e maiores
         // fogo: labaredas e brasas subindo enroladas no funil, luz laranja na base
         if (fireV > 0.03 && k > 0.5) {
           fireAcc += dt * 160 * fireV * Q();

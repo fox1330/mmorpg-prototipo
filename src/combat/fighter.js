@@ -313,6 +313,8 @@ export function createFighter({ name, character, life, animator, weapons, world,
       this.state = 'dodge'; this.move = null; this.moveId = null; this.buffered = null;
       this.dodgeT = 0; this.dodgeDur = dur;
       this.combatT = 0;
+      // de onde saiu (sweep: golpe que passa no lugar que ele deixou conta como desviado)
+      this.dodged = { x: character.position.x, y: character.position.y, z: character.position.z, at: this._clock || 0 };
       const keepFace = character.facing;
       const a = animator.play(clip, {
         dur, lockMove: true, blendIn: 0.03, blendOut: 0.1,
@@ -338,7 +340,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // devolve 'dodged' | 'clash' | 'armor' | 'hit' | 'none'
     receiveHit(att, hit, dirX, dirZ) {
       if (!life.alive) return 'none';
-      if (this.iframes > 0) { world.events?.emit('evade', this, att); return 'dodged'; }
+      if (this.iframes > 0) { this.dodged = null; world.events?.emit('evade', this, att); return 'dodged'; }
       // aparou: anula o golpe, quem bateu fica tonto e sai o contra-ataque
       if (this.state === 'parry' && this.parryT <= S.parryWindow && this.facingTo(att, S.parryArc / 2)) {
         att.stagger(this, S.counterStun);
@@ -631,6 +633,9 @@ export function createFighter({ name, character, life, animator, weapons, world,
       if (kind === 'throw' && S.crash && L.body && world.authority !== false) {
         const b = L.body; b.thrown = 4; b.crashMin = S.crashSpeed;
         b.onCrash = (c) => this.crashImpact(c, L);
+      } else if (kind === 'throw' && S.crash && world.authority !== false) {
+        // aldeões, criaturas, animais: o voo deles (combat/fly.js) lê isto para bater forte / atravessar
+        L.crash = { t: 4, min: S.crashSpeed, fn: (c) => this.crashImpact(c, L) };
       }
       const base = kind === 'slam' ? S.slamDamage * (lifted ? S.liftSlamMul : 1) * (g.air ? S.airSlamMul : 1) : S.throwDamage * forceRatio;
       const dmg = base * S.damage * this.dmgMul * this.strikeMul();
@@ -648,7 +653,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
       const dmg = Math.max(0, c.speed - S.crashSpeed) * S.crashDamage * S.damage * this.dmgMul + 4;
       world.health.damage(L, dmg, { dk: 1 });
       this.hitStreak++; this.streakT = 0;
-      world.events?.emit('crash', { destructible: !!c.destructible, attacker: this, target: L, kind: c.kind, speed: c.speed, x: c.x, y: c.y, z: c.z, nx: c.nx, ny: c.ny, nz: c.nz, dmg });
+      world.events?.emit('crash', { destructible: !!c.destructible, plow: !!c.plow, attacker: this, target: L, kind: c.kind, speed: c.speed, x: c.x, y: c.y, z: c.z, nx: c.nx, ny: c.ny, nz: c.nz, dmg });
     },
     updateGrab(dt) {
       const g = this.grab;
@@ -917,18 +922,25 @@ export function createFighter({ name, character, life, animator, weapons, world,
         const up = this.launchPow.up;
         h = { ...h, up, knock: this.launchPow.fwd / (S.knock || 1), decay: 1.2, dmg: h.dmg * this.launchPow.dmg, stun: Math.max(h.stun, (2 * up / 28) * S.launchStun) };
       }
+      // o ponto está dentro da área do golpe?
+      const reaches = (at, radius) => {
+        const dx = at.x - p.x, dz = at.z - p.z, dist = Math.hypot(dx, dz);
+        if (dist - radius > h.range * S.range * (this.reachMul || 1)) return false; // reachMul: corpos gigantes (bosses)
+        const dy = at.y - p.y;
+        if (dy < (this.move?.air ? -2.8 : -1.4) || dy > 2.2) return false; // no ar alcança quem está embaixo
+        return h.arc >= 360 || dist <= 0.35 || Math.abs(wrap(Math.atan2(dx, dz) - face)) * 180 / Math.PI <= h.arc / 2;
+      };
       for (const t of world.targets(this)) {
         const e = t.life;
         if (!e.alive || done.has(e)) continue;
+        if (!reaches(e.pos, e.radius || 0.4)) {
+          // saiu do alcance esquivando há pouco: desviou (uma vez por esquiva)
+          const f = t.fighter, d = f?.dodged;
+          if (d && (f._clock || 0) - d.at < 0.8 && reaches(d, e.radius || 0.4)) { f.dodged = null; world.events?.emit('evade', f, this); }
+          continue;
+        }
         const dx = e.pos.x - p.x, dz = e.pos.z - p.z;
         const dist = Math.hypot(dx, dz);
-        if (dist - (e.radius || 0.4) > h.range * S.range * (this.reachMul || 1)) continue; // reachMul: corpos gigantes (bosses)
-        const dy = e.pos.y - p.y;
-        if (dy < (this.move?.air ? -2.8 : -1.4) || dy > 2.2) continue; // no ar alcança quem está embaixo
-        if (h.arc < 360 && dist > 0.35) {
-          const da = Math.abs(wrap(Math.atan2(dx, dz) - face)) * 180 / Math.PI;
-          if (da > h.arc / 2) continue;
-        }
         done.add(e);
         const nx = dist > 0.01 ? dx / dist : Math.sin(face), nz = dist > 0.01 ? dz / dist : Math.cos(face);
         let res;
@@ -945,6 +957,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
           // arremessado: se bater forte na parede ou no chão, sofre o impacto
           const b = t.fighter?.character || e.body;
           if (h.crash && S.crash && b && e.alive) { b.thrown = 3; b.crashMin = S.crashSpeed; b.onCrash = (c) => this.crashImpact(c, e); }
+          else if (h.crash && S.crash && e.alive && world.authority !== false) e.crash = { t: 3, min: S.crashSpeed, fn: (c) => this.crashImpact(c, e) }; // voo de combat/fly.js
         }
         world.events?.emit('hit', { attacker: this, target: t.life, fighter: t.fighter, hit: h, res, nx, nz, moveId, weaponId });
         if (this.state !== 'attack') return;

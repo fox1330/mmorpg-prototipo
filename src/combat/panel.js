@@ -47,10 +47,14 @@ export function buildCombatPanel(gui, { combat, tpc, dummy, keyguide, player, pl
   fg.add(HIGH_JUMP, 'holdDelay', 0, 1, 0.01).name('Segurar pulo: atraso p/ virar carga (s)');
   fg.add(HIGH_JUMP, 'chargeTime', 0.2, 4, 0.05).name('Carga completa em (s)');
   fg.add(HIGH_JUMP, 'chargeMul', 1, 5, 0.05).name('Pulo com carga total (x)');
-  fg.add(HIGH_JUMP, 'takeoff', 0, 1, 0.05).name('Impacto ao sair do chão (x da queda)');
+  fg.add(HIGH_JUMP, 'takeoff', 0, 1, 0.05).name('Impacto ao sair do chão (x da queda, 0 = sem)');
+  fg.add(HIGH_JUMP, 'takeoffFrom', 0, 1, 0.05).name('Impacto ao sair: carga mínima (0..1)');
   fg.add(HIGH_JUMP, 'slow', 0, 1, 0.01).name('Velocidade ao carregar (x)');
-  fg.add(HIGH_JUMP, 'impactMin', 14, 55, 1).name('Impacto da queda: carga mínima');
-  fg.add(HIGH_JUMP, 'impactMax', 14, 55, 1).name('Impacto da queda: carga total');
+  fg.add(HIGH_JUMP, 'impactMin', 14, 55, 1).name('Impacto da queda: força mais fraca');
+  fg.add(HIGH_JUMP, 'impactMax', 14, 55, 1).name('Impacto da queda: força mais forte');
+  fg.add(HIGH_JUMP, 'landMinSpeed', 0, 60, 0.5).name('Impacto da queda: velocidade mínima caindo (m/s)');
+  fg.add(HIGH_JUMP, 'landFullSpeed', 1, 80, 0.5).name('Impacto da queda: força total a partir de (m/s)');
+  fg.add(HIGH_JUMP, 'chargeWeight', 0, 1, 0.05).name('Impacto da queda: peso da carga (0 = só velocidade)');
   fg.add(s, 'stanceTime', 0, 15, 0.5).name('Guarda depois de lutar (s)');
   fg.add(s, 'requirePointerLock').name('Só ataca com mouse travado');
   fg.add({ f: () => keyguide.toggle(true) }, 'f').name('⌨ Abrir guia de teclas');

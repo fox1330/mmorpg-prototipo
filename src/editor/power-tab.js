@@ -306,7 +306,9 @@ export function createPowerTab(E) {
       N(p, 'pull', 'Força da sucção', 0.5), N(p, 'edgeDamage', 'Dano na borda (fração)', 0.05), C(p, 'capture', 'Engole quem chega ao centro', 'Fica preso girando até o poder acabar.', reAll),
       ...(p.capture ? [N(p, 'coreK', 'Raio que engole (x tamanho)', 0.05), N(p, 'maxHeld', 'Engole no máximo (qtd)', 1)] : []),
       N(p, 'resistMin', 'Resistência que escapa (0-1)', 0.05, 'Quem tem essa resistência ou mais não é engolido: fica lento e é puxado devagar.'), N(p, 'slowK', 'Velocidade de quem resiste (0-1)', 0.05, '0,4 = anda a 40% da velocidade.'), C(p, 'bosses', 'Engole bosses'),
-      N(p, 'burst', 'Dano ao soltar', 1), N(p, 'throwForce', 'Arremesso ao soltar (x)', 0.1), N(p, 'maxThrow', 'Arremesso máximo (m/s)', 1), N(p, 'swirl', 'Arrastar as partículas do mundo (x)', 0.1)],
+      N(p, 'burst', 'Dano ao soltar', 1), N(p, 'throwForce', 'Arremesso ao soltar (x)', 0.1), N(p, 'maxThrow', 'Arremesso máximo (m/s)', 1), N(p, 'swirl', 'Arrastar as partículas do mundo (x)', 0.1),
+      N(p, 'ripRange', 'Arranca pedaços dos prédios até (x sucção)', 0.05, '0 = não destrói o mapa. Os pedaços voam para o centro e são engolidos.'), N(p, 'rip', 'Pedaços arrancados por segundo', 0.5),
+      N(p, 'ripSize', 'Tamanho dos pedaços (raio, m)', 0.05), N(p, 'ripWhole', 'Objetos até (m³) saem inteiros', 1)],
   };
 
   function explosionPart(p) {

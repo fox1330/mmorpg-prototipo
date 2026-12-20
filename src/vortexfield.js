@@ -11,8 +11,13 @@
 // é puxada para o centro (pull, m/s) e sobe (lift, m/s), mais forte perto do centro.
 // Gira no mesmo sentido da grama (wind.js: tangente = (-n.z, n.x)).
 // ---------------------------------------------------------------------------
+// Ralos (buraco negro): vortexField.addSink({ x, y, z, radius, pull, eat }) puxam os destroços do mapa
+// para o centro e engolem quem chega a eat metros. Redemoinhos com .debris > 0 também carregam destroços.
 export const vortexField = {
   list: [],
+  sinks: [],
+  addSink(v) { const o = { x: 0, y: 0, z: 0, radius: 10, pull: 10, eat: 1, ...v }; this.sinks.push(o); return o; },
+  removeSink(o) { const i = this.sinks.indexOf(o); if (i >= 0) this.sinks.splice(i, 1); },
   add(v) {
     const o = { x: 0, y: 0, z: 0, radius: 10, height: 40, spin: 8, pull: 3, lift: 3, grip: 3, ...v };
     this.list.push(o);

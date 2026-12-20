@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { funnelMaterial, cloudMaterial, spiralMaterial } from './wind/tornado.js';
+import { funnelMaterial, cloudMaterial, spiralMaterial, curtainMaterial, dustFogMaterial } from './wind/tornado.js';
 import { windMaterial } from './wind/prison.js';
 import { slashMaterial } from './wind/windpalm.js';
 import { shellMaterial } from './fx.js';
@@ -16,6 +16,8 @@ export const GAME_SHADERS = {
   funil: { label: 'Tornado: funil', powers: ['wtornado'], make: funnelMaterial, live: ['uTime', 'uBottom', 'uTop', 'uR0', 'uR1', 'uReach', 'uOpacity', 'uDark', 'uFire'] },
   nuvem: { label: 'Tornado: nuvem de tempestade', powers: ['wtornado'], make: cloudMaterial, live: ['uTime', 'uCenter', 'uRadius', 'uSag', 'uCover', 'uDark', 'uFire'] },
   espiral: { label: 'Tornado: linhas de ar', powers: ['wtornado'], make: spiralMaterial, live: ['uOpacity'] },
+  cortina: { label: 'Tornado: cortina de poeira', powers: ['wtornado'], make: curtainMaterial, live: ['uTime', 'uBase', 'uTop', 'uH', 'uR', 'uThick', 'uHeight', 'uSpin', 'uRise', 'uReach', 'uOpacity', 'uPx', 'uSize', 'uFire'] },
+  neblina: { label: 'Tornado: neblina por dentro', powers: ['wtornado'], make: dustFogMaterial, live: ['uAmount', 'uTime', 'uFlow', 'uAspect'] },
   vento: { label: 'Prisão de Vento: fitas', powers: ['wprison'], make: windMaterial, live: ['uTime', 'uOpacity'] },
   lamina: { label: 'Palma Cortante: lâmina', powers: ['windpalm'], make: slashMaterial, live: ['uOpacity'] },
   casca: { label: 'Onda de choque (casca)', powers: ['fireball', 'firepalm', 'fireaura', 'lspear', 'lshock', 'lstrike', 'wprison', 'windpalm', 'wtornado'], make: () => shellMaterial(new THREE.Color(2.2, 0.8, 0.15), 2.2), live: ['uColor', 'uOpacity', 'uPower'] },

@@ -36,9 +36,23 @@ export const POWER_LABELS = {
   darkMin: ['Escuridão: mínima', 0, 1, 0.01], darkMax: ['Escuridão: máxima', 0, 1, 0.01], powerMax: ['Dano no tamanho máximo (x)', 0.5, 10, 0.1],
   tipWidth: ['Largura da ponta (fração do topo)', 0.01, 1, 0.01], flare: ['Abertura perto da nuvem', 0.2, 6, 0.1], spin: ['Giro do funil (x)', 0, 6, 0.05], clouds: ['Nuvem de tempestade (x)', 0, 4, 0.05], storm: ['Escurecer o céu', 0, 1, 0.05],
   spiralLines: ['Linhas de ar em espiral (x)', 0, 4, 0.05], spiralOpacity: ['Opacidade das linhas', 0, 1, 0.01], spiralTurns: ['Voltas até o funil', 0, 5, 0.1], particleSwirl: ['Arrastar as partículas do mundo (x)', 0, 4, 0.05],
+  curtain: ['Cortina de poeira: quantidade (x)', 0, 4, 0.05], curtainRadius: ['Cortina: raio (x alcance)', 0.2, 4, 0.05], curtainThick: ['Cortina: espessura da parede', 0, 2, 0.05],
+  curtainHeight: ['Cortina: altura (x)', 0.1, 4, 0.05], curtainOpacity: ['Cortina: opacidade', 0, 1, 0.01], curtainSize: ['Cortina: tamanho da poeira (x)', 0.1, 4, 0.05],
+  curtainSpin: ['Cortina: giro (x)', 0, 4, 0.05], curtainRise: ['Cortina: subida (voltas/s)', 0, 1, 0.01],
+  insideFog: ['Neblina com a câmera dentro', 0, 1, 0.01], insideDebris: ['Detritos em volta da câmera (x)', 0, 4, 0.05], insideFlow: ['Velocidade da neblina (x)', 0, 4, 0.05],
+  ripMin: ['Pedaços arrancados/s (pequeno)', 0, 40, 0.5], ripMax: ['Pedaços arrancados/s (máximo)', 0, 60, 0.5], ripSizeMin: ['Tamanho dos pedaços (pequeno, m)', 0.3, 5, 0.05], ripSizeMax: ['Tamanho dos pedaços (máximo, m)', 0.3, 6, 0.05],
+  ripWhole: ['Arranca inteiros até (m³)', 0, 400, 1], debrisPull: ['Carregar os destroços (x)', 0, 4, 0.05],
   fireAbsorb: ['Fogo: quanto cada chama acende', 0, 2, 0.01], fireDecay: ['Fogo: apaga por segundo', 0, 1, 0.01], fireReach: ['Fogo: alcance para sentir chamas (x)', 0, 4, 0.05], fireDamage: ['Fogo: dano no máximo (x)', 0, 6, 0.05],
   fireSpread: ['Fogo: espalhar (0-1)', 0, 1, 0.05], fireGlow: ['Fogo: brilho', 0, 3, 0.05],
   cloudTime: ['⏱ Nuvens fechando (s)', 0.05, 6, 0.05], descendTime: ['⏱ Funil descendo (s)', 0.05, 6, 0.05], liftTime: ['⏱ Funil subindo ao soltar (s)', 0.05, 6, 0.05],
+  // fogo: técnicas com níveis (fire/*.js)
+  kick: ['Explosão nos pés (raio, m)', 0.5, 10, 0.1], hop: ['Pulinho na partida (m/s)', 0, 15, 0.1], jump: ['Salto (m/s)', 1, 60, 0.5],
+  rise: ['⏱ Subindo antes de despencar (s)', 0.1, 3, 0.01], dive: ['Despencando (m/s)', 5, 120, 1], forward: ['Avanço no ar (m/s)', 0, 60, 0.5],
+  lunge: ['Avanço no soco (m/s)', 0, 60, 0.5], tick: ['Intervalo do dano contínuo (s)', 0.1, 3, 0.05], tickMul: ['Dano contínuo (fração do dano)', 0, 2, 0.01],
+  life: ['Fogo no chão dura (s)', 0.5, 30, 0.1], step: ['Distância entre focos (m)', 0.3, 6, 0.1], every: ['⏱ Intervalo entre disparos (s)', 0.02, 3, 0.01],
+  count: ['Quantidade', 1, 40, 1], homing: ['Perseguir (rapidez da curva)', 0, 20, 0.1], ring: ['Raio do giro (m)', 0.5, 8, 0.1],
+  seek: ['Alcance para achar inimigos (m)', 2, 80, 1], blastRadius: ['Raio das explosões (m)', 1, 30, 0.5], height: ['Altura (m)', 2, 80, 1],
+  hold: ['Tempo queimando (s)', 0.1, 10, 0.1], orbit: ['⏱ Girando antes de partir (s)', 0, 4, 0.05], spread: ['Espalhar (m)', 0, 60, 0.5],
 };
 export const EXPLOSION_LABELS = {
   exFlash: ['Intensidade do clarão (x)', 0, 4, 0.05], exFlashTime: ['Tempo do clarão (s)', 0.02, 1.5, 0.01],

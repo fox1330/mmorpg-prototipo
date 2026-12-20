@@ -51,16 +51,20 @@ export function createSky() {
         float sd = max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0);
         col += uSunColor * pow(sd, 6.0) * uSunset * 0.45 * (1.0 - smoothstep(0.0, 0.35, h));
 
-        // estrelas (piscando), só acima do horizonte
+        // estrelas: tamanho mínimo de ~1,5 pixel (senão somem/cintilam entre pixels), brilho e piscar suaves
         if (uNight > 0.01) {
-          vec3 sp = d * 260.0;
+          vec3 sp = d * 150.0;
           vec3 cell = floor(sp);
           float r = hash13(cell);
-          if (r > 0.985) {
+          if (r > 0.972) {
+            float b = (r - 0.972) / 0.028;  // 0..1: estrelas fracas e algumas fortes
             vec3 off = vec3(hash13(cell + 1.7), hash13(cell + 5.3), hash13(cell + 9.1)) - 0.5;
             float dist = length(fract(sp) - 0.5 - off * 0.6);
-            float tw = 0.6 + 0.4 * sin(uTime * (2.0 + r * 6.0) + r * 80.0);
-            col += vec3(0.9, 0.95, 1.0) * smoothstep(0.09, 0.0, dist) * tw * uNight * smoothstep(0.0, 0.15, h) * 1.6;
+            float px = length(fwidth(sp));  // tamanho de um pixel em unidades da grade
+            float rad = max(0.035 + 0.05 * b, px * 0.9);
+            float tw = 0.88 + 0.12 * sin(uTime * (0.8 + r * 1.6) + r * 80.0);
+            vec3 tint = mix(vec3(1.0, 0.92, 0.8), vec3(0.8, 0.9, 1.0), hash13(cell + 3.3));
+            col += tint * smoothstep(rad, rad * 0.25, dist) * (0.7 + 1.3 * b) * tw * uNight * smoothstep(0.0, 0.12, h) * 1.8;
           }
         }
 

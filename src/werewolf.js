@@ -71,6 +71,7 @@ export function createWerewolf(scene, colliders, { headless = false } = {}) {
     if (state.dead) {
       // morto: sem colisor
       selfCollider.x = 1e6;
+      state.skin?.update(dt, 'death');
       return;
     }
     simulate(dt, playerPos, targetAlive);
@@ -183,6 +184,11 @@ export function createWerewolf(scene, colliders, { headless = false } = {}) {
     }
 
     state.moving = moving;
+    // modelo importado (editor → Criaturas do jogo): state.skin é ligado pelo navegador (main.js)
+    if (state.skin) {
+      const slot = state.dead ? 'death' : state.hopY > 0.3 || state.held ? 'air' : state.lunge > 0 ? 'attack' : spd > 0.3 ? (spd > settings.speed * 1.3 ? 'run' : 'walk') : 'idle';
+      state.skin.update(dt, slot, { speed: slot === 'walk' ? Math.max(0.6, Math.min(1.8, spd / Math.max(0.5, settings.speed))) : 1 });
+    }
   }
 
   function knockback(vx, vy, vz) {

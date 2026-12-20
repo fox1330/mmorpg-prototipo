@@ -1,0 +1,2 @@
+# o vídeo pronto não vai para o repositório (publicar.sh usa git add -A)
+*.mp4

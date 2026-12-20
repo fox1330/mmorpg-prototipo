@@ -1,4 +1,5 @@
 import { el, num, check, select, text, color, button } from '../form.js';
+import { GAME_CREATURES } from '../../cutscene/actors.js';
 import { TRACKS, ACTOR_KINDS, TRIGGERS, REPEATS, SOUNDS, PARTICLE_PRESETS } from '../../cutscene/defaults.js';
 import { WEAPONS } from '../../combat/weapons.js';
 import { ELEMENTS } from '../../powers/elements.js';
@@ -40,7 +41,7 @@ export function sources(ctx) {
     powers: () => { const l = [...(E.powers.list || [])]; return l.map((p) => [p.id, `${ELEMENTS[p.element]?.icon || '✨'} ${p.name}`]); },
     elements: () => Object.entries(ELEMENTS).map(([id, x]) => [id, `${x.icon} ${x.name}`]),
     weapons: () => Object.values(WEAPONS).map((w) => [w.id, w.name]),
-    creatures: () => [...E.creatures.defs.values()].map((c) => [c.id, c.name]),
+    creatures: () => [...[...E.creatures.defs.values()].map((c) => [c.id, c.name]), ...GAME_CREATURES],
     forms: () => [['none', 'Normal (desfaz)'], ...Object.values(E.cutsceneEnv.forms.types).map((f) => [f.id, `${f.icon || ''} ${f.name}`])],
     bosses: () => [...Object.entries(E.cutsceneEnv.bosses.types).map(([id, T]) => [id, T.def.name]), ['kheigar', 'Kheigar']],
     npcs: () => (E.npcs.defs || []).map((d) => [d.name, d.name]),

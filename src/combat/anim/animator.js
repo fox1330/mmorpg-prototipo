@@ -17,30 +17,53 @@ import { CLIPS } from './clips.js';
 //          grip:[x,y,z] (giro da mão/arma), fall: tomba o corpo inteiro para trás (rad, ex.: derrubado) }   ângulos em radianos, juntas ausentes não mudam.
 // ---------------------------------------------------------------------------
 
-const JOINTS = ['armL', 'armR', 'legL', 'legR', 'torso'];
-const smooth = (x) => x * x * (3 - 2 * x);
+const JOINTS = ['armL', 'armR', 'legL', 'legR', 'torso', 'head'];
+const BENDS = ['kneeL', 'kneeR', 'elbowL', 'elbowR']; // números: quanto dobra (0 = esticado)
 
-// pose do clip no tempo normalizado u (interpolação suave entre as chaves)
+// Curva entre as chaves: cúbica monótona (Fritsch-Carlson). Passa por todas as chaves com velocidade
+// contínua (sem o 'para e recomeça' de cada chave), sem passar do ponto e segurando poses repetidas.
+function slope(v0, v1, v2, u0, u1, u2) {
+  const d0 = (v1 - v0) / Math.max(1e-4, u1 - u0), d1 = (v2 - v1) / Math.max(1e-4, u2 - u1);
+  if (d0 * d1 <= 0) return 0;
+  return 2 / (1 / d0 + 1 / d1); // média harmônica: nunca ultrapassa
+}
+function cubic(v0, v1, v2, v3, u0, u1, u2, u3, x, first, last) {
+  const h = Math.max(1e-4, u2 - u1), s = (x - u1) / h;
+  const m1 = first ? 0 : slope(v0, v1, v2, u0, u1, u2) * h;
+  const m2 = last ? 0 : slope(v1, v2, v3, u1, u2, u3) * h;
+  const s2 = s * s, s3 = s2 * s;
+  return (2 * s3 - 3 * s2 + 1) * v1 + (s3 - 2 * s2 + s) * m1 + (-2 * s3 + 3 * s2) * v2 + (s3 - s2) * m2;
+}
+const val = (pose, j, c, fb) => { const v = pose[j]; return v == null ? fb : typeof v === 'number' ? v : v[c]; };
+
+// pose do clip no tempo normalizado u
 const tmpPose = {};
 export function sampleClip(clip, u) {
-  const keys = clip.keys;
+  const keys = clip.keys, n = keys.length;
   u = THREE.MathUtils.clamp(u, 0, 1);
   let i = 0;
-  while (i < keys.length - 2 && u > keys[i + 1][0]) i++;
-  const [u0, a] = keys[i];
-  const [u1, b] = keys[Math.min(i + 1, keys.length - 1)];
-  const k = u1 > u0 ? smooth(THREE.MathUtils.clamp((u - u0) / (u1 - u0), 0, 1)) : 1;
+  while (i < n - 2 && u > keys[i + 1][0]) i++;
+  const i2 = Math.min(i + 1, n - 1), i0 = Math.max(0, i - 1), i3 = Math.min(n - 1, i2 + 1);
+  const K0 = keys[i0], K1 = keys[i], K2 = keys[i2], K3 = keys[i3];
+  const x = THREE.MathUtils.clamp(u, K1[0], K2[0]);
+  const first = i === 0, last = i2 === n - 1;
+  const go = (j, c, fb) => {
+    const v1 = val(K1[1], j, c, null), v2 = val(K2[1], j, c, null);
+    if (v1 == null && v2 == null) return null;
+    const a = v1 ?? v2, b = v2 ?? v1;
+    if (K2[0] <= K1[0]) return b;
+    return cubic(val(K0[1], j, c, a), a, b, val(K3[1], j, c, b), K0[0], K1[0], K2[0], K3[0], x, first, last);
+  };
   for (const j of [...JOINTS, 'grip']) {
-    const va = a[j], vb = b[j];
-    if (!va && !vb) { tmpPose[j] = null; continue; }
-    const A = va || vb, B = vb || va;
+    if (!(K1[1][j] || K2[1][j])) { tmpPose[j] = null; continue; }
     const o = tmpPose[j] || (tmpPose[j] = [0, 0, 0]);
-    o[0] = A[0] + (B[0] - A[0]) * k; o[1] = A[1] + (B[1] - A[1]) * k; o[2] = A[2] + (B[2] - A[2]) * k;
+    o[0] = go(j, 0); o[1] = go(j, 1); o[2] = go(j, 2);
   }
-  const la = a.lift ?? 0, lb = b.lift ?? la;
-  tmpPose.lift = la + (lb - la) * k;
-  const fa = a.fall ?? 0, fb = b.fall ?? 0;
-  tmpPose.fall = fa + (fb - fa) * k;
+  for (const j of BENDS) tmpPose[j] = go(j, 0);
+  tmpPose.lift = go('lift', 0) ?? 0;
+  // tombar: chave sem 'fall' vale 0 (volta a ficar em pé)
+  const f = (K) => K[1].fall ?? 0;
+  tmpPose.fall = K2[0] <= K1[0] ? f(K2) : cubic(f(K0), f(K1), f(K2), f(K3), K0[0], K1[0], K2[0], K3[0], x, first, last);
   return tmpPose;
 }
 
@@ -49,9 +72,15 @@ export function applyPose(model, pose, w) {
   if (w <= 0) return;
   for (const j of JOINTS) {
     const p = pose[j];
-    if (!p) continue;
+    if (!p || !model[j]) continue;
     const r = model[j].rotation;
     r.x += (p[0] - r.x) * w; r.y += (p[1] - r.y) * w; r.z += (p[2] - r.z) * w;
+  }
+  // joelhos e cotovelos (anim/gait.js aplica no fim do quadro)
+  const W = model.want;
+  if (W) {
+    for (const j of BENDS) { const v = pose[j]; if (v != null) W[j] += (v - W[j]) * w; }
+    if (pose.elbowL != null || pose.elbowR != null) W.lockE = Math.max(W.lockE, w);
   }
   if (pose.lift) model.torso.position.y += pose.lift * w;
   // tombar o corpo todo (pé no chão como eixo). Player.applyAction desfaz no quadro seguinte

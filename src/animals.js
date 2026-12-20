@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainHeight, WORLD_HALF } from './terrain.js';
 import { VILLAGE } from './village.js';
+import { flyMove } from './combat/fly.js';
 
 // ---------------------------------------------------------------------------
 // Cercados com animais, encostados nas aberturas da cerca do vilarejo:
@@ -225,7 +226,7 @@ export function createAnimals({ scene, colliders }) {
     group.visible = settings.visible;
     if (!settings.visible) return;
     for (const a of animals) {
-      if (a.dead) continue;
+      if (a.dead) { a.skin?.update(dt, 'death'); continue; }
       // preso (combat/hold.js): quem prende move a.pos; a altura vira "pulo" (vai pela rede assim)
       if (a.life?.held) {
         const g = terrainHeight(a.pos.x, a.pos.z);
@@ -240,12 +241,17 @@ export function createAnimals({ scene, colliders }) {
       if (a.fly) {
         const f = a.fly;
         f.vy -= 20 * dt;
-        a.pos.x += f.vx * dt; a.pos.z += f.vz * dt;
-        a.pos.x = THREE.MathUtils.clamp(a.pos.x, -WORLD_HALF, WORLD_HALF); a.pos.z = THREE.MathUtils.clamp(a.pos.z, -WORLD_HALF, WORLD_HALF);
-        a.hopY += f.vy * dt;
-        a.facing = Math.atan2(f.vx, f.vz);
+        // voo com colisão de verdade (combat/fly.js): bate nas paredes, impacto ao bater forte, atravessa prédios
+        const fb = (a._fly ??= { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } });
+        fb.pos.x = a.pos.x; fb.pos.y = terrainHeight(a.pos.x, a.pos.z) + a.hopY; fb.pos.z = a.pos.z;
+        fb.vel.x = f.vx; fb.vel.y = f.vy; fb.vel.z = f.vz;
+        const fr = flyMove(fb, dt, colliders, { radius: a.body.radius * 0.8, crash: a.life?.crash, ignore: (c) => c === a.collider || c.dyn || c.npc || c.body, mid: 0.6 * a.body.size });
+        f.vx = fb.vel.x; f.vy = fb.vel.y; f.vz = fb.vel.z;
+        a.pos.x = THREE.MathUtils.clamp(fb.pos.x, -WORLD_HALF, WORLD_HALF); a.pos.z = THREE.MathUtils.clamp(fb.pos.z, -WORLD_HALF, WORLD_HALF);
         a.pos.y = terrainHeight(a.pos.x, a.pos.z);
-        if (a.hopY <= 0 && f.vy < 0) { a.hopY = 0; a.hopV = 0; a.fly = null; a.vel.set(0, 0, 0); a.collider.x = a.pos.x; a.collider.z = a.pos.z; }
+        a.hopY = Math.max(0, fb.pos.y - a.pos.y);
+        if (Math.hypot(f.vx, f.vz) > 0.1) a.facing = Math.atan2(f.vx, f.vz);
+        if (fr.landed || (a.hopY <= 0 && f.vy < 0)) { a.hopY = 0; a.hopV = 0; a.fly = null; a.vel.set(0, 0, 0); a.collider.x = a.pos.x; a.collider.z = a.pos.z; }
         a.collider.x = 1e6;
         render(a, dt, time);
         continue;
@@ -337,6 +343,11 @@ export function createAnimals({ scene, colliders }) {
       b.root.position.y += Math.abs(Math.cos(a.phase)) * 0.04 * Math.min(hs / 2, 1);
       b.root.position.y += a.hopY;
       b.root.rotation.z = a.hopY > 0 ? Math.sin(a.phase * 3) * 0.3 : 0;
+      // modelo importado (editor → Criaturas do jogo): a.skin é ligado pelo navegador (main.js)
+      if (a.skin) {
+        const slot = a.hopY > 0.2 || a.life?.held ? 'air' : a.state === 'graze' ? 'graze' : hs > 0.2 ? (a.state === 'run' ? 'run' : 'walk') : 'idle';
+        a.skin.update(dt, slot, { speed: slot === 'walk' || slot === 'run' ? Math.max(0.6, Math.min(1.8, hs / (SPEED[a.kind] * (slot === 'run' ? 3.2 : 1)))) : 1 });
+      }
     }
   }
 
@@ -382,8 +393,15 @@ export function createAnimals({ scene, colliders }) {
       a.hopY = L(5);
       a.state = STATES[B[o + 6] & 7] || 'idle'; a.panic = B[o + 6] >= 8;
       a.collider.x = a.dead ? 1e6 : a.pos.x; a.collider.z = a.pos.z;
-      if (!a.dead) render(a, dt, time);
+      if (!a.dead) render(a, dt, time); else a.skin?.update(dt, 'death');
     });
   }
   return { settings, animals, update, blast, attachHealth, netState, applyNet, group };
+}
+
+// Modelo solto de um animal (cutscenes): { root, legs, head, tail, size }
+export function buildAnimal(kind, seed = 1) {
+  let s = seed >>> 0 || 1;
+  const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  return (BUILDERS[kind] || buildCow)(rng);
 }

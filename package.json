@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "online": "node server/online.js"
+    "online": "node server/online.js",
+    "cidade": "node tools/cidade.mjs"
   },
   "dependencies": {
     "three": "0.170.0",

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { finishAllRigs } from './anim/gait.js';
 import { createSky } from './sky.js';
 import { createGround, createRocks, terrainHeight, LAKES } from './terrain.js';
 import { createLakes } from './lakes.js';
@@ -27,11 +28,14 @@ import { loadModel, enableDropImport, pickFiles } from './models.js';
 import { createPowerSystem } from './powers/index.js';
 import { linkCreaturePowers, mirrorCreaturePowers } from './creatures/powers.js';
 import { registerAllPowers } from './powers/all.js';
+import { bindFireFist } from './powers/fire/punho.js';
 import { applyCustomPowers } from './powers/custom/index.js';
 import { createPowerUp, createPowerUpHud } from './powers/powerup.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress, unpackProgress } from './progress.js';
 import { createProgressUI } from './ui/progress-ui.js';
-import { createPowersUI } from './ui/powers-ui.js';
+import { createSkillTreeUI } from './ui/skilltree-ui.js';
+import { createSkillTree } from './skilltree/index.js';
+import { abilityUnlocked, learnNode } from './skilltree/core.js';
 import { UNLOCK_DEFAULTS, canUsePower, lockLabel, unlockInfo } from './unlocks.js';
 import { createWorldEvents } from './events/index.js';
 import { createBossSystem } from './bosses/index.js';
@@ -74,7 +78,12 @@ import { createTrainingSim } from './training/sim.js';
 import { createRival } from './training/rival.js';
 import { animateTraining } from './training/view.js';
 import { groundPatches } from './map/defaults.js';
-import { createMapObjects } from './map/index.js';
+import { createMapObjects, setMapNight } from './map/index.js';
+import { CARVE_READONLY } from './map/carve.js';
+import { createModelSkin } from './modelskin/skin.js';
+import { createGameSkins } from './modelskin/world.js';
+import { gameModels } from './modelskin/game.js';
+import { summonFor } from './summon.js';
 
 // ---------- Tela inicial: sozinho ou multiplayer ----------
 // Personagem (src/character/): criação na primeira vez (nome, aparência e a roleta do elemento),
@@ -379,6 +388,8 @@ const bosses = createBossSystem({ scene, colliders, health, view: bossView, remo
 const assetBase = MP ? httpBaseOf(session.net.url) + '/' : '';
 // ---------- Perfil do jogador (editor → Jogador, src/playerdef/): modelo, animações, golpes ----------
 const playerLooks = createPlayerLooks({ base: () => assetBase });
+// modelos importados: aldeões (aba NPCs) e criaturas do jogo (aba Criaturas do jogo)
+npcs.setSkinKit((parent, look) => createModelSkin(parent, look, { base: () => assetBase }));
 // ---------- Objetos do mapa (editor → Mapa → Editar no mundo, src/map/): greybox e modelos ----------
 // equipamentos de treino (src/training/): sacos de pancada e bonecos que atacam, postos no editor de mapa
 const training = createTrainingSim({ health, core: combat.core, authority: !MP, canTarget: () => !cutscenes?.playing });
@@ -388,6 +399,11 @@ const rival = MP ? null : createRival({ scene, colliders, health, combat, settin
 powers.ctx.training = training; // efeitos das cutscenes mexem neles
 const mapObjects = createMapObjects({ scene, colliders, base: () => assetBase,
   onChange: (objects) => { training.sync(objects); rival?.sync(objects); grass.setPatches(groundPatches(objects)); } });
+// destruição do mapa: poeira onde quebra; poderes e batidas cavam (multiplayer: quem cava é o servidor)
+mapObjects.hooks.onBreak = (c, r) => dust.burst(new THREE.Vector3(c.x, c.y, c.z), new THREE.Vector3(r * 1.4, r, r * 1.4));
+if (MP) mapObjects.carver.setRemote(true);
+powers.ctx.world.mapCarve = mapObjects;
+// arremesso: forte atravessa destruindo (player.js plow); fraco só racha a superfície (combat/crash.js)
 if (!MP) fetch('assets/map/map.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && mapObjects.set(d));
 playerLooks.attach(player, { isDead: () => !me.alive, character: () => myChar, characterSettings: () => character.settings });
 // solo: lê da pasta do jogo (multiplayer: vem do servidor ao entrar)
@@ -412,6 +428,7 @@ if (!MP) {
   const getJson = (f) => fetch('assets/creatures/' + f, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   Promise.all([getJson('catalog.json'), getJson('spawns.json')]).then(([c, s]) => { creatures.setCatalog(c); creatures.setSpawns(s); });
   getJson('npcs.json').then((n) => { if (n) npcs.setDefs(n); }); // aldeões do editor (aba NPCs)
+  getJson('game-models.json').then((m) => { if (m) gameModels.set(m); }); // modelos das criaturas do jogo
 }
 // barra de vida grande: boss de verdade ou criatura marcada como boss (o mais perto)
 const crBossWrap = new WeakMap();
@@ -443,7 +460,7 @@ bosses.actions = {
   hurt: (frac) => { for (const b of bosses.list) if (b.life.alive) health.damage(b.life, b.life.maxHp * frac); },
 };
 
-keybinds.doc('Poderes', 'Usar poder 1 / 2 / 3', ['Digit1', 'Digit2', 'Digit3']);
+keybinds.doc('Poderes', 'Usar técnica 1 a 6', ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6']);
 keybinds.doc('Poderes', 'Trocar elemento', ['KeyQ']);
 
 // ---------- Transformações (src/forms/): Power Up no máximo com os requisitos → forma (ex.: tigre) ----------
@@ -463,15 +480,16 @@ keybinds.doc('Movimento', 'No ar: queda rápida com impacto (segurar)', ['Contro
 const powerUp = createPowerUp({ powers, scene: fxScene });
 // segurou até o máximo (explodiu) com level e técnica suficientes → transforma (no multiplayer o servidor decide)
 powerUp.hooks.onRelease = (body, lv, ex) => {
-  if (MP || body !== player || !ex || player.form) return;
+  if (MP || body !== player || !ex || player.form || !player.canSkill('transform')) return; // árvore: Power Up → Transformação
   const id = forms.pick(progress.state);
   if (id) forms.set(player, id);
 };
 powers.attachPowerUp(powerUp);
 // golpes também ficam mais fortes com o buff (no multiplayer quem calcula é o servidor)
 powerUp.hooks.onBuff = (body, b) => { if (body === player) playerFighter.dmgMul = b ? b.dmg : 1; };
-const puHud = createPowerUpHud({ powerUp, body: player, visible: () => powers.settings.enabled && powers.settings.hud });
-keybinds.define('powers.powerup', { keys: ['Digit4'], label: 'Power Up (segurar)', group: 'Poderes', hint: 'quanto mais segurar, mais forte' });
+// só aparece depois de aprender o Power Up na árvore (ou transformado: o quadrado mostra como voltar)
+const puHud = createPowerUpHud({ powerUp, body: player, keyLabel: 'Z', visible: () => powers.settings.enabled && powers.settings.hud && (player.canSkill('powerUp') || !!player.form) });
+keybinds.define('powers.powerup', { keys: ['KeyZ'], label: 'Power Up (segurar)', group: 'Poderes', hint: 'quanto mais segurar, mais forte' });
 let puTap = -1e9; // transformado: apertar duas vezes seguidas volta ao normal
 keybinds.on('powers.powerup', (e) => {
   if (e?.repeat) return;
@@ -479,6 +497,8 @@ keybinds.on('powers.powerup', (e) => {
   if (player.form && me.alive && now - puTap < forms.settings.doubleTap * 1000) { puTap = -1e9; powerUp.cancel(player); forms.actions.revert(); return; }
   puTap = now;
   if (!powers.settings.enabled || !me.alive || npcs.talking || keyguide.open || progressUI.open || player.action) return;
+  // liberado pela árvore de habilidades (nó com grants 'ability:powerUp')
+  if (!player.canSkill('powerUp')) { quests.ui.toast?.('Power Up bloqueado', 'Aprenda o Power Up na árvore de habilidades (K).'); return; }
   powerUp.start(player, { element: powers.settings.element });
   if (!MP) quests.action('powerup');
 });
@@ -487,6 +507,8 @@ keybinds.onUp('powers.powerup', () => { if (powerUp.chargeOf(player)) powerUp.re
 // ---------- Boss Kheigar (src/bosses/kheigar.js): lutador tigre de fogo. Solo simula aqui; no multiplayer o servidor ----------
 const khSettings = { ...kheigarSettings(), cameraPull: 3 };
 const khView = createKheigarView({ powers, shake: (a, p) => powers.ctx.shake(a, p), hud: bossHud });
+// modelos importados das criaturas do jogo (editor F4 → Criaturas do jogo)
+const gameSkins = createGameSkins({ animals, werewolf, bosses, khView, base: () => assetBase });
 const khEvent = (ev, body) => {
   khView.event(ev, body);
   if (!MP && ev.e === 'die' && ev.to?.includes('me')) progress.actions.xp(ev.xp);
@@ -565,15 +587,19 @@ progress.actions = {
   money: (n) => { addMoney(progress.state, n); saveProgress(); },
   levels: (n) => { addLevels(progress.state, n, progress.settings); saveProgress(); },
   refund: () => { refund(progress.state); saveProgress(); },
+  learn: (id) => { if (learnNode(id, progress.state, quests.state, quests.defs)) saveProgress(); }, // árvore de habilidades (clique)
   reset: () => { const { money, element } = progress.state; Object.assign(progress.state, newProgress()); Object.assign(progress.state, { money, element }); saveProgress(); },
 };
 // ---------- Quests (src/quests/): aldeões dão quests com recompensa; dados em assets/quests/quests.json ----------
 // solo: conta aqui e salva neste navegador. Multiplayer: o servidor conta e dá a recompensa.
 const quests = createQuestGame({ MP, health, me, player, progress, saveProgress, npcs, scene,
-  panel: { post: (...a) => panel.post(...a) } });
+  panel: { post: (...a) => panel.post(...a) },
+  // objetivo com criaturas para invocar (editor de quests). No multiplayer quem invoca é o servidor
+  onSpawn: (s) => summonFor(s, { pos: player.position, facing: player.facing }, { creatures, bosses, kheigars, werewolf, wolfLife, health }) });
 // tutoriais: ações de combate contam nas quests (no multiplayer quem conta é o servidor) e o cartão de lição
 setKeybinds(keybinds);
 if (!MP) {
+  bindFireFist(combat.core); // Punho Flamejante: golpes com fogo (no multiplayer, o servidor)
   bindQuestActions(combat.core, (f, kind, life) => { if (f === playerFighter) quests.action(kind, life); });
   powers.ctx.world.onCast = () => { if (!cutscenes?.playing) { quests.action('power'); worldEvents?.onPower(); } };
 }
@@ -588,7 +614,10 @@ powers.ctx.world.lockLabel = (p) => lockLabel(p, progress.state, quests.state, u
 // um elemento só: a barra fica sempre nele (Q não troca)
 powers.ctx.world.fixedElement = () => (unlockSettings.enabled && unlockSettings.oneElement && progress.state.element) || null;
 powers.ctx.world.onLocked = (p) => quests.ui.toast?.('Poder bloqueado', `${p.name}: ${unlockInfo(p, unlockSettings).hint}`);
-const powersUI = createPowersUI({ powers, getProgress: () => progress.state, getQuests: () => quests.state, getQuestDefs: () => quests.defs, settings: unlockSettings, keybinds });
+// árvore de habilidades (src/skilltree/, assets/skilltree/tree.json): tela K com abas Combate, Habilidades e Poderes
+const skillTree = createSkillTree();
+player.skillCheck = (k) => !unlockSettings.enabled || abilityUnlocked(k, progress.state, quests.state, quests.defs); // dash e super pulo
+const powersUI = createSkillTreeUI({ powers, getProgress: () => progress.state, getQuests: () => quests.state, getQuestDefs: () => quests.defs, settings: unlockSettings, keybinds, learn: (id) => progress.actions.learn(id) });
 // ---------- Eventos do mapa (src/events/): estrelas, baú, fenda, colosso. Só no solo ----------
 const worldEvents = MP ? null : createWorldEvents({ scene, player, me, health, bosses, progress, saveProgress,
   isBusy: () => !!npcs.talking || !!cutscenes?.active || !!editor?.isOpen });
@@ -598,7 +627,7 @@ if (powers.ctx.world.fixedElement()) powers.cycleElement(1);
 else if (!powers.list.some((p) => p.element === powers.settings.element && powers.ctx.world.canUse(p))) powers.cycleElement(1);
 // palavras nos textos (falas, quests, cutscenes): {name}, {element}, {poder1} {poder2} {poder3}
 {
-  const myPower = (slot) => powers.list.find((p) => p.element === progress.state.element && p.slot === slot)?.name || '';
+  const myPower = (slot) => (progress.state.element && powers.slotPower(progress.state.element, slot)?.name) || '';
   setTextVars({
     name: () => myChar?.name || '',
     element: () => (progress.state.element ? elementInfo(progress.state.element).name : ''),
@@ -608,7 +637,8 @@ else if (!powers.list.some((p) => p.element === powers.settings.element && power
 // ---------- Celular: controles de toque (src/input/touch.js) ----------
 const MOBILE = isTouchDevice();
 const touchSettings = { ...TOUCH_DEFAULTS };
-const touch = MOBILE ? createTouchControls({ keyboard, tpc, canvas: renderer.domElement, player, settings: touchSettings }) : null;
+const touch = MOBILE ? createTouchControls({ keyboard, tpc, canvas: renderer.domElement, player, settings: touchSettings,
+  hooks: { learnable: () => powersUI.learnable, talking: () => !!npcs.talking, canInteract: () => !!npcs.nearest } }) : null;
 
 // HUD do canto: vida, essência, level e o selo da arma um embaixo do outro (sem sobrepor)
 {
@@ -622,13 +652,13 @@ const gfx = createGraphics({ renderer, scene, fxScene, camera, sunLight: sun, cl
 // celular: começa e fica no Equilibrado (o F3 / botão de gráficos ainda deixa escolher outro)
 if (MOBILE) gfx.applyPreset('Equilibrado');
 // ---------- Cutscenes (src/cutscene/): cenas com linha do tempo feitas no editor F4; dados em assets/cutscenes/cutscenes.json ----------
-cutscenes = createCutscenes({ MP, assetBase, scene, camera, tpc, keyboard, keybinds, player, me, health, npcs, creatures, bosses, kheigars, khView, werewolf, animals, dummy,
+cutscenes = createCutscenes({ MP, assetBase, scene, camera, tpc, keyboard, keybinds, player, me, health, npcs, creatures, bosses, kheigars, khView, werewolf, wolfLife, animals, dummy,
   rivalBody: () => (MP ? mp?.remotes?.get('rival')?.ch.object : rival.character?.object),
   powers, powerUp, forms, playerLooks, dayNight, wind, clouds, gfx, shake, destruction, progress, quests,
   isBusy: () => !!npcs.talking || keyguide.open || progressUI.open || !!editor?.isOpen });
 cutscenes.hooks.onEnd.push((s) => quests.sceneEnded(s.id)); // a cena de abertura começa a quest ligada a ela
 if (!MP) fetch('assets/cutscenes/cutscenes.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && cutscenes.setData(d));
-const panel = createDevPanel({ character, unlocks: unlockSettings, training, cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
+const panel = createDevPanel({ character, unlocks: unlockSettings, worldEvents, training, cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, mapCarve: mapObjects, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
   combatCtx: { combat, tpc, dummy, keyguide, player, playerLooks } });
 
 // ---------- Multiplayer ----------
@@ -663,18 +693,19 @@ if (MP) {
     ['animals', animals.settings],
     ['npcs', npcs.settings],
     ['destruction', destruction.settings, Object.keys(destruction.settings).filter((k) => k !== 'destroyed' && k !== 'debris')],
+    ['mapCarve', mapObjects.carver.settings, Object.keys(mapObjects.carver.settings).filter((k) => !CARVE_READONLY.includes(k))],
     ...powers.list.map((p) => ['pw.' + p.id, p.settings]),
   ];
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
-    game: { character: myChar, characterSettings: character.settings, scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
+    game: { character: myChar, characterSettings: character.settings, scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, skillTree, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
       world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures, kheigar: { view: khView, settings: khSettings } }, shake,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
 }
 
 // ---------- Modo editor (F4, só administrador): criaturas do catálogo e pontos no mapa ----------
-editor = createEditor({ cutscenes, cutsceneEnv: { forms, bosses }, MP, session, assetBase, npcs, quests, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
+editor = createEditor({ cutscenes, cutsceneEnv: { forms, bosses }, MP, session, assetBase, npcs, quests, skillTree, skillTreeUI: powersUI, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
 
 // ---------- Desempenho (F3): medidas e qualidade gráfica deste computador ----------
 const perf = createPerfPanel({ renderer, gfx, keybinds, presets: PRESETS.filter((p) => p !== 'Personalizado'), getNet: () => mp?.netStats || null, mobile: MOBILE ? 'Equilibrado' : null });
@@ -710,6 +741,7 @@ function frame() {
     combat.update(dt);
     bosses.update(dt);
     if (kheigars) kheigars.update(dt); else khView.update(dt);
+    gameSkins.update(dt);
     creatures.update(dt);
   }
   // equipamentos de treino: balançam também nas cenas (quem bate neles é o ator)
@@ -725,6 +757,7 @@ function frame() {
     windstorm.update(dt, at, t === 'lobisomem' ? 0.75 + 0.25 * (werewolf.state.moving || 0) : 1);
   }
   destruction.update(dt);
+  mapObjects.update(dt);
   mixers.forEach((mx) => mx.update(dt));
   mp?.endFrame(dt); // corrige o próprio corpo e move os outros jogadores
   // perto de um boss a câmera se afasta (a luta cabe na tela)
@@ -750,6 +783,7 @@ function frame() {
   leaves.setSun(ds.lightDir);
   sky.uniforms.uTime.value = time;
   setVillageNight(ds.night);
+  setMapNight(ds.night);
   // neblina se afasta com a altura da câmera (voando alto dá para ver longe)
   const camAlt = Math.max(0, camera.position.y - terrainHeight(camera.position.x, camera.position.z));
   scene.fog.near = 90 + camAlt * 1.5;
@@ -792,6 +826,7 @@ function frame() {
   sun.position.copy(sun.target.position).addScaledVector(ds.lightDir, 80);
 
   clouds.update(dt, camera, renderer, ds);
+  finishAllRigs(); // joelhos/cotovelos/quadril depois de tudo que mexe nos bonecos (poderes, formas...)
   perf.cpuEnd();
   gfx.render(ds.sunDir, THREE.MathUtils.smoothstep(ds.sunDir.y, -0.02, 0.08));
   requestAnimationFrame(frame);
@@ -816,4 +851,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { training, rival, questGuide, cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { training, rival, questGuide, cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, skillTree, powersUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

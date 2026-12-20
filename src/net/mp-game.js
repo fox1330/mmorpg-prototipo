@@ -10,6 +10,7 @@ import { sampleClip, applyPose } from '../combat/anim/animator.js';
 import { createSettingsSync, createSettingsStore } from './settings-sync.js';
 import { packInput, unpackInput, canEdit, INTERP_DELAY } from './protocol.js';
 import { httpBaseOf } from './client.js';
+import { gameModels } from '../modelskin/game.js';
 import { newProgress, unpackProgress } from '../progress.js';
 import { createGrabber } from '../combat/grab.js';
 import { applySlow } from '../combat/slow.js';
@@ -45,7 +46,7 @@ css.textContent = `
 document.head.appendChild(css);
 
 export function createMultiplayer({ net, joined, me: account, game }) {
-  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
+  const { scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, skillTree, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings, toSync, world } = game;
   let role = joined.you.role;
   const myId = joined.you.id;
   me.netId = myId;
@@ -83,6 +84,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     Object.assign(progress.state, newProgress());
     progress.actions = {
       spend: (id) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'attr', id } }),
+      learn: (id) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'learn', id } }), // árvore de habilidades: o servidor confere
       xp: (n) => net.send({ t: 'admin', a: 'xp', n }),
       levels: (n) => net.send({ t: 'admin', a: 'lv', n }),
       refund: () => net.send({ t: 'admin', a: 'refund' }),
@@ -106,6 +108,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   // mundo do servidor: botões do painel e conversa viram mensagens
   if (world) {
     world.destruction.hooks.onRebuild = () => net.send({ t: 'admin', a: 'rebuild' });
+    if (mapObjects) mapObjects.hooks.onRebuild = () => net.send({ t: 'admin', a: 'mapRebuild' });
     world.npcs.respawn = () => net.send({ t: 'admin', a: 'respawnNpcs' });
     world.werewolf.bringNear = () => net.send({ t: 'admin', a: 'bringWolf' });
     if (world.bosses?.view) world.bosses.view.myId = () => myId;
@@ -124,11 +127,14 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (world.creatures) {
       if (joined.creatures) { world.creatures.setCatalog(joined.creatures.catalog); world.creatures.setSpawns(joined.creatures.spawns); }
       if (joined.creatures?.npcs) world.npcs?.setDefs(joined.creatures.npcs);
+      if (joined.creatures?.models) gameModels.set(joined.creatures.models);
       if (joined.creatures?.player) playerLooks?.set(joined.creatures.player);
       if (joined.creatures?.map) mapObjects?.set(joined.creatures.map);
       if (joined.creatures?.cutscenes) cutscenes?.setData(joined.creatures.cutscenes); // tocam só na tela de quem dispara
+      // criaturas que a cena invoca: o servidor faz surgir para todos
+      if (cutscenes) cutscenes.hooks.net = (w) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'cs', ...w } });
       if (joined.creatures?.powers && powers) applyCustomPowers(powers, joined.creatures.powers);
-      net.on('creatures', (m) => { if (m.cutscenes) cutscenes?.setData(m.cutscenes); if (m.npcs) world.npcs?.setDefs(m.npcs); if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
+      net.on('creatures', (m) => { if (m.cutscenes) cutscenes?.setData(m.cutscenes); if (m.npcs) world.npcs?.setDefs(m.npcs); if (m.models) gameModels.set(m.models); if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
       world.creatures.actions = {
         spawn: (id) => net.send({ t: 'admin', a: 'crSpawn:' + id }),
         clear: () => net.send({ t: 'admin', a: 'crClear' }),
@@ -433,6 +439,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   function onEvent(ev) {
     switch (ev.k) {
       case 'tr': training?.onEvent(ev); break; // sacos de pancada / boneco que ataca
+      case 'mc': case 'mr': mapObjects?.carver.applyNet(ev); break; // mapa quebrando / reconstruído (servidor)
+      case 'mcs': if (ev.t === myId) mapObjects?.carver.applyNet(ev); break; // estado ao entrar
       case 'hit': {
         const att = fighterOf(ev.a) || training?.attacker(ev.a), tl = lifeOf(ev.t);
         let h = WEAPONS[ev.w]?.moves[ev.mv]?.hits[ev.hi];
@@ -487,7 +495,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       }
       case 'crash': {
         const att = fighterOf(ev.a);
-        if (Array.isArray(ev.p) && Array.isArray(ev.n)) combat.view.crash({ attacker: att, target: null, kind: ev.c ? 'wall' : 'ground', speed: ev.s || 20, x: ev.p[0], y: ev.p[1], z: ev.p[2], nx: ev.n[0], ny: ev.n[1], nz: ev.n[2] });
+        if (Array.isArray(ev.p) && Array.isArray(ev.n)) combat.view.crash({ attacker: att, target: null, kind: ev.c ? 'wall' : 'ground', plow: !!ev.pl, speed: ev.s || 20, x: ev.p[0], y: ev.p[1], z: ev.p[2], nx: ev.n[0], ny: ev.n[1], nz: ev.n[2] });
         break;
       }
       case 'esc': { const f = fighterOf(ev.a); if (f && ev.a !== myId) combat.view.escape(f); break; }
@@ -530,6 +538,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         else { const r = remotes.get(ev.t); if (r) r.life.level = ev.p?.lv | 0; }
         break;
       }
+      case 'tree': skillTree?.setData(ev.d, true); break; // árvore de habilidades do servidor (assets/skilltree/tree.json)
       case 'quest': if (!ev.t || ev.t === myId) quests?.applyNet(ev); break; // d: definições (todos) · q: estado (meu)
       case 'char': { // aparência de outro jogador
         if (ev.a === myId || !ev.c) break;

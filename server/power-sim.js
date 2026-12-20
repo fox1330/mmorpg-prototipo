@@ -21,13 +21,13 @@ import { createPowerUp } from '../src/powers/powerup.js';
 // ---------------------------------------------------------------------------
 const MAX_AIM = 450; // mira mais longe que isso é puxada para perto
 
-export function createPowerSim({ health, destruction, colliders, emit, onRelease = null, canUse = null }) {
+export function createPowerSim({ health, destruction, mapCarve = null, colliders, emit, onRelease = null, canUse = null }) {
   const bodyOwner = new Map(); // corpo → jogador (quem lançou)
   const powers = createPowerSystem({
     scene: fakeScene, camera: new THREE.PerspectiveCamera(), player: { position: new THREE.Vector3() },
     fx: createNullFX(),
     world: {
-      headless: true, health, destruction, colliders, playerLife: null, targets: () => [],
+      headless: true, health, destruction, mapCarve, colliders, playerLife: null, targets: () => [],
       // mensagem do poder para os navegadores (inst.onNet lá)
       onPowerNet: (body, id, d) => { const p = bodyOwner.get(body); if (p) emit({ k: 'pwx', a: p.id, id, d }); },
       // jogador lento por um poder (combat/slow.js): o navegador dele anda devagar também

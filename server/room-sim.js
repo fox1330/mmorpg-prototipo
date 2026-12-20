@@ -20,12 +20,16 @@ import { ECONOMY, addMoney } from '../src/economy/index.js';
 import { createQuestSystem } from '../src/quests/index.js';
 import { newQuestState, packQuests } from '../src/quests/core.js';
 import { applyMapColliders } from '../src/map/defaults.js';
+import { createMapCarver, CARVE_READONLY } from '../src/map/carve.js';
 import { bindQuestActions } from '../src/quests/actions.js';
 import { createTrainingSim } from '../src/training/sim.js';
 import { createRival } from '../src/training/rival.js';
 import { rivalStage } from '../src/quests/core.js';
 import { canUsePower, UNLOCK_DEFAULTS } from '../src/unlocks.js';
+import { abilityUnlocked, learnNode } from '../src/skilltree/core.js';
+import { bindFireFist } from '../src/powers/fire/punho.js';
 import { normalizeCharacter, CHARACTER_DEFAULTS } from '../src/character/defaults.js';
+import { summonFor, summonAt } from '../src/summon.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -47,12 +51,17 @@ const PERSONAL = ['element', 'hud', 'crosshair'];
 const DESTRUCTION_KEYS = (o) => Object.keys(o).filter((k) => k !== 'destroyed' && k !== 'debris');
 
 export class RoomSim {
-  constructor({ emit, creatures = null, quests = null }) {
+  constructor({ emit, creatures = null, quests = null, skillTree = null }) {
     this.emit = emit;
+    this.creatureData = creatures; // dados do editor (cutscenes: o que cada cena pode invocar)
     // cada sala tem o seu mundo (casas quebram só nela), o seu vento e as suas armas
     this.layout = buildWorldLayout();
     this.colliders = this.layout.colliders;
     if (creatures?.map) applyMapColliders(this.colliders, creatures.map); // objetos do mapa (editor)
+    // destruição do mapa (src/map/carve.js): o servidor cava as colisões e avisa os navegadores
+    this.carve = createMapCarver({ colliders: this.colliders });
+    this.carve.hooks.onEvent = (ev) => this.emit(ev);
+    this.carve.setObjects(creatures?.map?.objects);
     this.globals = createRoomGlobals(); // vento e tabela de armas desta sala
     useRoomGlobals(this.globals);
     this.health = createHealth();
@@ -85,9 +94,10 @@ export class RoomSim {
     this.world.bosses.hooks.onReward.push((id, xp) => { const p = this.players.get(id); if (p) { addXp(p.progress, xp, this.progressSettings); this.emitProgress(p); } });
     // transformações: Power Up no máximo + requisitos (level, técnica) → forma
     this.forms = createForms({ headless: true });
-    this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, colliders: this.colliders, emit: (e) => this.emit(e),
+    this.powers = createPowerSim({ health: this.health, destruction: this.world.destruction, mapCarve: this.carve, colliders: this.colliders, emit: (e) => this.emit(e),
       canUse: (p, def) => canUsePower(def, p.progress, p.quests, this.unlockSettings, this.quests.defs),
-      onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
+      // árvore: só transforma quem aprendeu o nó Transformação (ramo do Power Up)
+      onRelease: (p, lv, ex) => { if (ex && p.life.alive && !p.character.form && (!this.unlockSettings.enabled || abilityUnlocked('transform', p.progress, p.quests, this.quests.defs))) { const f = this.forms.pick(p.progress); if (f) this.setForm(p, f); } } });
     if (creatures?.powers) applyCustomPowers(this.powers.powers, creatures.powers); // poderes do Criador de poder
     linkCreaturePowers(this.world.creatures, this.powers.powers); // criaturas com ataques de poder elemental
 
@@ -127,6 +137,7 @@ export class RoomSim {
     this.sync.register('economy', ECONOMY);
     this.sync.register('dive', this.dive.settings);
     this.sync.register('kheigar', this.kheigars.settings);
+    this.sync.register('mapCarve', this.carve.settings, Object.keys(this.carve.settings).filter((k) => !CARVE_READONLY.includes(k)));
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
     this.sync.register('progress', this.progressSettings);
@@ -137,7 +148,11 @@ export class RoomSim {
     // quests (src/quests/): o servidor conta o progresso de cada jogador e dá a recompensa
     this.quests = createQuestSystem({ health: this.health, players: plist,
       onChange: (p) => this.emit({ k: 'quest', t: p.id, q: packQuests(p.quests) }),
-      onReward: (p) => this.emitProgress(p) });
+      onReward: (p) => this.emitProgress(p),
+      // objetivo com criaturas para invocar: surgem para todos, perto de quem fez a quest
+      onSpawn: (p, s) => summonFor(s, { pos: p.character.position, facing: p.character.facing },
+        { creatures: this.world.creatures, bosses: this.world.bosses, kheigars: this.kheigars, werewolf: this.world.werewolf, wolfLife: this.world.wolfLife, health: this.health }) });
+    this.skillTreeStore = skillTree; // server/skilltree-store.js (assets/skilltree/tree.json)
     this.questStore = quests; // server/quest-store.js (arquivo assets/quests/quests.json)
     this.questData = quests?.data || null;
     this.quests.setDefs(this.questData);
@@ -147,6 +162,7 @@ export class RoomSim {
     this.store = createSettingsStore();
     this.store.merge(this.sync.snapshot());
 
+    bindFireFist(this.core); // Punho Flamejante: golpes com fogo
     // eventos do combate → navegadores
     this.core.on('hit', ({ attacker, target, hit, res, nx, nz, moveId, weaponId }) => {
       const w = weaponId || attacker.weapons.id, mv = moveId || attacker.moveId;
@@ -163,9 +179,11 @@ export class RoomSim {
         ...(vel ? { v: [vel.x, vel.y, vel.z].map((x) => +x.toFixed(2)) } : {}) });
     });
     // bateu numa casa: ela sofre dano (e pode quebrar)
-    this.core.on('crash', (c) => { if (c.destructible) this.world.destruction?.damageAt(c.x, c.z, 3, c.speed / 70); });
+    this.core.on('crash', (c) => {
+      if (c.destructible) this.world.destruction?.damageAt(c.x, c.z, 3, c.speed / 70);
+    });
     // arremessado que bateu forte (parede/chão): o efeito aparece para todos
-    this.core.on('crash', (c) => this.emit({ k: 'crash', a: c.attacker.netId, t: c.target.netId ?? null, c: c.kind === 'wall' ? 1 : 0, s: +c.speed.toFixed(1),
+    this.core.on('crash', (c) => this.emit({ k: 'crash', a: c.attacker.netId, t: c.target.netId ?? null, c: c.kind === 'wall' ? 1 : 0, ...(c.plow ? { pl: 1 } : {}), s: +c.speed.toFixed(1),
       p: [c.x, c.y, c.z].map((v) => +v.toFixed(2)), n: [c.nx, c.ny, c.nz].map((v) => +v.toFixed(2)) }));
     // escape (esquiva apanhando ou agarrado)
     this.core.on('escape', (f) => this.emit({ k: 'esc', a: f.netId }));
@@ -207,9 +225,13 @@ export class RoomSim {
     const p = { id, name, character: ch, life, fighter, spawn, queue: [], cmds: [], ack: 0, budget: 0.25, lastIn: this.time, progress: newProgress(),
       quests: newQuestState(), pos: ch.position, progressSettings: this.progressSettings };
     this.players.set(id, p);
+    if (this.carve.states.size) this.emit({ k: 'mcs', t: id, s: this.carve.netState() }); // mapa já quebrado
+    // dash e super pulo só depois de liberados na árvore de habilidades (src/skilltree/)
+    ch.skillCheck = (k) => !this.unlockSettings.enabled || abilityUnlocked(k, p.progress, p.quests, this.quests.defs);
     applyEffects(p.progress, this.progressSettings, { life, fighter, character: ch });
     for (const q of this.players.values()) this.emitProgress(q); // quem entrou recebe o de todos
     this.emit({ k: 'quest', d: this.questData, t: id, q: packQuests(p.quests) }); // quem entrou recebe as quests da sala
+    if (this.skillTreeStore?.data) this.emit({ k: 'tree', d: this.skillTreeStore.data }); // e a árvore de habilidades
     for (const q of this.players.values()) if (q.character.form) this.emit({ k: 'form', a: q.id, f: q.character.form.id, q: 1 });
     for (const q of this.players.values()) if (q.char) this.emit({ k: 'char', a: q.id, c: q.char }); // aparência de quem já estava
     return p;
@@ -276,9 +298,12 @@ export class RoomSim {
       case 'qx': this.quests.abandon(p, String(c.id)); break;
       case 'qk': this.quests.skip(p, String(c.id)); break; // pular o tutorial
       case 'qs': this.quests.sceneEnded(p, String(c.id)); break; // viu a cutscene que abre a quest
-      case 'pu': if (c.on && p.life.alive) this.quests.action(p, 'powerup'); this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
+      case 'pu': if (c.on && this.unlockSettings.enabled && !abilityUnlocked('powerUp', p.progress, p.quests, this.quests.defs)) break; // ainda não aprendeu (árvore)
+        if (c.on && p.life.alive) this.quests.action(p, 'powerup'); this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
+      case 'cs': this.cutsceneSummon(p, c); break; // cutscene com "surgir criatura" (só as que existem na cena)
+      case 'learn': if (learnNode(String(c.id).slice(0, 60), p.progress, p.quests, this.quests.defs)) this.emitProgress(p); break; // árvore de habilidades
       case 'char': { // personagem (src/character/): elemento (só os poderes dele) e aparência para os outros
         const ch = normalizeCharacter(c.c);
         if (!ch) break;
@@ -327,6 +352,7 @@ export class RoomSim {
     this.training.update(dt);
     this.world.update(dt, { day: this.day });
     this.powers.update(dt);
+    this.carve.update(dt);
     this.quests.update(dt);
     this.forms.update(dt);
     this.health.applyMax();
@@ -408,13 +434,33 @@ export class RoomSim {
     else if (a === 'reload') { if (this.questStore) this.questStore.reload(); else this.setQuests(this.questData); } // reload → todas as salas
   }
 
+  // cutscene que invoca criaturas (item "Ação no jogo" → surgir criatura / boss): o navegador de quem
+  // assistiu pede; aqui confere que a cena tem esse item, a distância e repetição
+  cutsceneSummon(p, c) {
+    const sc = this.creatureData?.cutscenes?.scenes?.find((s) => s.id === String(c.s));
+    let k = null;
+    for (const tr of sc?.tracks || []) if (tr.type === 'world') k = tr.keys.find((x) => x.id === String(c.k)) || k;
+    if (!k || (k.action !== 'spawn' && k.action !== 'boss')) return;
+    const key = sc.id + '|' + k.id, now = this.time;
+    p.csSummon ||= new Map();
+    if (now - (p.csSummon.get(key) ?? -1e9) < 8) return; // a mesma cena não invoca de novo logo em seguida
+    p.csSummon.set(key, now);
+    const at = p.character.position;
+    let x = +c.x, z = +c.z;
+    if (!Number.isFinite(x) || !Number.isFinite(z) || Math.hypot(x - at.x, z - at.z) > 150) { x = at.x; z = at.z; } // longe demais: perto de quem pediu
+    const ref = k.action === 'boss' ? (k.boss === 'kheigar' ? 'game:kheigar' : 'game:boss:' + k.boss) : k.ref;
+    useRoomGlobals(this.globals);
+    summonAt({ ref, count: k.count, spread: k.spread }, { x, z }, +c.f || 0,
+      { creatures: this.world.creatures, bosses: this.world.bosses, kheigars: this.kheigars, werewolf: this.world.werewolf, wolfLife: this.world.wolfLife, health: this.health });
+  }
+
   // o editor de criaturas salvou: catálogo ou pontos do mapa
   setCreatures(data, what) {
     useRoomGlobals(this.globals);
     if (what === 'npcs') this.world.npcs.setDefs(data.npcs);
     else if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
     else if (what === 'spawns') this.world.creatures.setSpawns(data.spawns);
-    else if (what === 'map') { applyMapColliders(this.colliders, data.map); this.training.sync(data.map?.objects); this.rival.sync(data.map?.objects); }
+    else if (what === 'map') { applyMapColliders(this.colliders, data.map); this.carve.setObjects(data.map?.objects); this.emit({ k: 'mr', i: '*' }); this.training.sync(data.map?.objects); this.rival.sync(data.map?.objects); }
     else if (what === 'powers') applyCustomPowers(this.powers.powers, data.powers); // Criador de poder
     // 'player': já aplicado no server.js (golpes e velocidades são do módulo, valem para todas as salas)
   }
@@ -430,6 +476,7 @@ export class RoomSim {
     if (p && msg.a === 'lvReset') { const { money, element } = p.progress; p.progress = newProgress(); Object.assign(p.progress, { money, element }); this.emitProgress(p); return; }
     if (p && String(msg.a).startsWith('form:')) { this.setForm(p, String(msg.a).slice(5) || null); return; } // painel: testar forma
     if (p && String(msg.a).startsWith('q:')) { this.questAdmin(p, String(msg.a).slice(2)); return; } // painel: quests
+    if (msg.a === 'mapRebuild') { this.carve.restoreAll(); return; } // painel: reconstruir o mapa
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }
     // Kheigar (painel → Bosses → Kheigar)
     if (msg.a === 'khSpawn' && p) {

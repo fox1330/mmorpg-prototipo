@@ -89,13 +89,14 @@ const PRESETS = {
     float h2 = dot(hv, hv);
     vec3 light = vec3(0.0);
     float trans = 1.0, minR = 1e3;
-    bool fell = false;
+    bool fell = false, got = false;
+    vec3 minP = p;
     p += v * 0.03 * hash3(vec3(gl_FragCoord.xy, 1.0));       // esconde as faixas dos passos
     for (int i = 0; i < 72; i++) {
       float r = length(p);
-      if (r < RS) { fell = true; break; }
+      if (r < RS) { fell = true; if (!got) hitP = p; got = true; break; }
       if (r > 1.02 && dot(p, v) > 0.0) break;
-      minR = min(minR, r);
+      if (r < minR) { minR = r; minP = p; }
       float stp = clamp((r - RS) * 0.22, 0.008, 0.06);
       vec3 q = p + v * stp;
       if (p.y * q.y < 0.0) {                                  // passou pelo plano do disco
@@ -113,6 +114,7 @@ const PRESETS = {
           float beam = pow(1.0 + 0.5 * dot(spin, -v), 3.0);   // o lado que vem na direção do olhar brilha mais
           float hot = 0.5 + 2.4 * pow(0.24 / d, 2.2);
           light += trans * dc * dens * beam * hot;
+          if (!got && dens > 0.05) { hitP = c; got = true; }   // profundidade: onde a luz do disco aparece primeiro
           trans *= 1.0 - clamp(dens * 0.85, 0.0, 0.95);
         }
       }
@@ -126,6 +128,7 @@ const PRESETS = {
     // brilho suave em volta (só fora da sombra)
     float halo = exp(-max(0.0, minR - RS * 1.5) * 7.0) * (1.0 - smoothstep(0.55, 1.0, minR));
     if (!fell) light += trans * mix(uC, uB, halo) * halo * 0.22;
+    if (!got) hitP = minP;                                    // só anel/brilho: o ponto mais perto do centro
     col = light;
     alpha = fell ? 1.0 : 1.0 - trans;`,
 };
@@ -177,7 +180,10 @@ ${body}
 `;
 
 // modo da luz: add = soma · light = soma a luz e tapa o fundo pelo alpha · normal = cor opaca
-const fragOf = (body, mode, decl) => /* glsl */ `
+// depth: o corpo diz em  hitP  (no objeto) onde está o que desenhou; a profundidade sai de lá, não da casca
+// (assim quem está entre a câmera e o buraco negro fica na frente, mesmo dentro da esfera)
+const fragOf = (body, mode, decl, depth) => /* glsl */ `
+  ${depth ? 'uniform mat4 uMVP;' : ''}
   varying vec2 vUv;
   varying vec3 vPos;
   varying vec3 vN;
@@ -194,11 +200,13 @@ const fragOf = (body, mode, decl) => /* glsl */ `
     vec3 ro = vCam, rd = normalize(vPos - vCam);
     vec3 col = uA;
     float alpha = 1.0;
+    vec3 hitP = vPos;
     {
 // ---corpo---
 ${body}
     }
     if (any(isnan(col)) || isnan(alpha)) discard;
+    ${depth ? 'vec4 cp = uMVP * vec4(hitP, 1.0); gl_FragDepth = cp.w > 0.0 ? clamp((cp.z / cp.w) * 0.5 + 0.5, 0.0, 1.0) : 0.0;' : ''}
     alpha = clamp(alpha, 0.0, 1.0) * uAlpha;
     ${mode === 'add' ? 'if (alpha < 0.003) discard;\n    gl_FragColor = vec4(col * uIntensity * alpha, 1.0);'
     : mode === 'light' ? 'gl_FragColor = vec4(col * uIntensity * uAlpha, alpha);'
@@ -221,8 +229,11 @@ export const shaderTime = () => (performance.now() - t0) / 1000;
 
 const blendOf = (sh) => (sh.blend && sh.blend !== 'auto' ? sh.blend : sh.preset === 'blackhole' ? 'light' : sh.additive === false ? 'normal' : 'add');
 const SIDES = { front: THREE.FrontSide, back: THREE.BackSide, double: THREE.DoubleSide };
+// raymarching (buraco negro): desenha pela face de trás (aparece também com a câmera dentro da esfera)
+// e calcula a própria profundidade (fragOf → depth)
+const marches = (sh) => sh.preset === 'blackhole';
 const toVal = (v) => (Array.isArray(v) ? new [null, null, THREE.Vector2, THREE.Vector3, THREE.Vector4][v.length](...v) : v);
-export const defaultSide = (sh) => SIDES[sh.side] ?? THREE.FrontSide;
+export const defaultSide = (sh) => (marches(sh) ? THREE.BackSide : SIDES[sh.side] ?? THREE.FrontSide);
 
 // shader (do poder ou de uma camada) → material; o mesmo para o mesmo código
 export function powerMaterial(sh) {
@@ -230,7 +241,8 @@ export function powerMaterial(sh) {
   const full = sh.preset === 'full' && sh.glsl && sh.vert;
   const body = full ? sh.glsl : sh.preset === 'custom' ? (sh.glsl || GLSL_EXAMPLE) : PRESETS[sh.preset] || PRESETS.glow;
   const vbody = full || sh.preset === 'custom' ? sh.vert || '' : '';
-  const key = [mode, side, full ? 'F' : '', list.map((u) => u.n + (Array.isArray(u.v) ? u.v.length : '')).join(','), vbody, body].join('|');
+  const depth = marches(sh);
+  const key = [mode, side, depth ? 'D' : '', full ? 'F' : '', list.map((u) => u.n + (Array.isArray(u.v) ? u.v.length : '')).join(','), vbody, body].join('|');
   let m = cache.get(key);
   if (m) return m;
   const uniforms = {
@@ -238,13 +250,14 @@ export function powerMaterial(sh) {
     uA: { value: new THREE.Color() }, uB: { value: new THREE.Color() }, uC: { value: new THREE.Color() },
   };
   for (const u of list) uniforms[u.n] = { value: toVal(u.v) };
+  if (depth) uniforms.uMVP = { value: new THREE.Matrix4() };
   const fog = !!full && /fog_pars_fragment/.test(sh.glsl);
   if (full) for (const [n, v] of [['uOpacity', 1], ['uBottom', [0, 0, 0]], ['uTop', [0, 1, 0]], ['uCenter', [0, 0, 0]]]) uniforms[n] ||= { value: toVal(v) };
   if (fog) Object.assign(uniforms, THREE.UniformsUtils.clone(THREE.UniformsLib.fog));
   const decl = declOf(list);
   m = new THREE.ShaderMaterial({
     uniforms, fog,
-    vertexShader: full ? sh.vert : vertOf(vbody, decl), fragmentShader: full ? sh.glsl : fragOf(body, mode, decl),
+    vertexShader: full ? sh.vert : vertOf(vbody, decl), fragmentShader: full ? sh.glsl : fragOf(body, mode, decl, depth),
     transparent: true, depthWrite: false, side, // padrão: só a frente (as duas faces somariam luz e estourariam em branco)
     blending: mode === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending,
   });
@@ -257,9 +270,10 @@ export function powerMaterial(sh) {
 
 // põe os valores do objeto no material logo antes de desenhar (vários objetos usam o mesmo material)
 export function bindShader(mesh) {
-  mesh.onBeforeRender = () => {
+  mesh.onBeforeRender = (r, sc, cam) => {
     const m = mesh.material, u = m.uniforms, d = mesh.userData, s = d.sh;
     if (!u?.uTime) return;
+    if (u.uMVP && cam) u.uMVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).multiply(mesh.matrixWorld);
     u.uTime.value = shaderTime();
     u.uSpeed.value = s.speed; u.uNoise.value = s.noise; u.uFres.value = s.fresnel; u.uGrow.value = d.grow ?? 1;
     u.uIntensity.value = s.intensity; u.uAlpha.value = s.opacity * d.fade; u.uSeed.value = d.seed;

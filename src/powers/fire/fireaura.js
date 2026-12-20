@@ -43,7 +43,7 @@ export function fireAura() {
           const burst = THREE.MathUtils.smoothstep(t, C, C + 0.1);
           // encolhido com os braços cruzados → explode abrindo tudo
           L(m.torso.rotation, 'x', 0.55 * crouch * (1 - burst) - 0.22 * burst);
-          L(m.torso.position, 'y', 0.82 - 0.16 * crouch * (1 - burst) + 0.04 * burst);
+          L(m.torso.position, 'y', (m.hipY ?? 0.82) - 0.16 * crouch * (1 - burst) + 0.04 * burst);
           L(m.armL.rotation, 'x', -1.3 * (1 - burst) - 0.2 * burst);
           L(m.armR.rotation, 'x', -1.3 * (1 - burst) - 0.2 * burst);
           L(m.armL.rotation, 'z', 0.75 * (1 - burst) - 2.3 * burst);

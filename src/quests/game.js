@@ -12,7 +12,7 @@ import { QUEST_DEFAULTS, newQuestState, normalizeQuests, packQuests, unpackQuest
 const SAVE_KEY = 'mmorpg.quests';
 export const QUESTS_FILE = 'assets/quests/quests.json';
 
-export function createQuestGame({ MP, health, me, player, progress, saveProgress, npcs, scene, panel = null }) {
+export function createQuestGame({ MP, health, me, player, progress, saveProgress, npcs, scene, panel = null, onSpawn = null }) {
   const state = newQuestState();
   if (!MP) { try { unpackQuests(JSON.parse(localStorage.getItem(SAVE_KEY)), state); } catch { /* novo */ } }
   let raw = { version: 1, quests: [] }; // JSON como veio do arquivo (o editor mostra este)
@@ -24,6 +24,7 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
     health, players: () => (MP ? [] : [self]),
     onChange: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(packQuests(state))); } catch { /* sem espaço */ } },
     onReward: () => saveProgress(),
+    onSpawn: onSpawn && ((p, s) => onSpawn(s)), // solo: criaturas que o objetivo invoca
   });
   const settings = system.settings;
   const defs = () => (MP ? mpDefs : system.defs);

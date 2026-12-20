@@ -2,7 +2,7 @@ import { el, num, check, select, text, color, section, button } from './form.js'
 import {
   SHADER_PRESETS, SHADER_LIMITS, BLENDS, SIDES, LAYER_WHEN, LAYER_GEOS, LAYER_DEFAULTS, LAYER_LIMITS, MAX_LAYERS, EVENT_TRIGGERS, EVENT_AT, ACTION_TYPES, ACTION_DEFAULTS, ACTION_LIMITS,
   EVENT_DEFAULTS, EVENT_LIMITS, MAX_EVENTS, MAX_ACTIONS, EXPLOSION_TYPES, POWER_STATUS, EMIT_WHEN, EMIT_STYLES, EMIT_DIRS, EMIT_SHAPES, EMITTER_DEFAULTS, EMITTER_LIMITS, MAX_EMITTERS,
-  ANIM_MODES, TINT_DEFAULTS, normalizeLayer, normalizeAction, normalizeEvent, normalizeEmitter,
+  ANIM_MODES, TINT_DEFAULTS, SWARM_SHAPES, normalizeLayer, normalizeAction, normalizeEvent, normalizeEmitter,
 } from '../powers/custom/defaults.js';
 import { GLSL_EXAMPLE, VERT_EXAMPLE } from '../powers/custom/shader.js';
 import { GAME_SHADERS, shadersOf, shaderSource } from '../powers/shader-lib.js';
@@ -271,7 +271,9 @@ export function createPowerParts(X) {
         check(l, 'useShader', 'Pintar com shader', { hint: 'Desligado: usa as cores e texturas do modelo.', onChange: reCast }));
       if (!l.useShader) c.append(color(l, 'tint', 'Cor por cima', { onChange: changed }), L('glow', 'Brilho próprio', 0.1));
     }
-    if (l.geo === 'swarm') c.append(L('count', 'Quantas luzes', 10), L('dot', 'Tamanho da luz', 0.005), L('tail', 'Rastro', 1), L('inner', 'Raio de dentro (0-1)', 0.05),
+    if (l.geo === 'swarm') c.append(select(l, 'swarmShape', 'Jeito do enxame', SWARM_SHAPES, { onChange: reCast }),
+      ...(l.swarmShape === 'inflow' ? [L('far', 'De onde vêm (x raio)', 0.1, 'As luzes nascem até essa distância (vezes o tamanho da camada) e caem girando até o centro.')] : []),
+      L('streak', 'Comprimento do rastro (x)', 0.1), L('count', 'Quantas luzes', 10), L('dot', 'Tamanho da luz', 0.005), L('tail', 'Rastro', 1), L('inner', 'Raio de dentro (0-1)', 0.05),
       L('thick', 'Espessura (0 disco, 1 esfera)', 0.02), L('spiral', 'Cair em espiral', 0.05), L('hole', 'Centro que esconde (0-1)', 0.02, 'As luzes que passam atrás desta parte do centro ficam escondidas.'));
     const g = sub(key + 'g', 'Tamanho e posição', false);
     g.body.append(L('size', 'Tamanho', 0.05), L('sx', 'Largura (x)', 0.05), L('sy', 'Altura (y)', 0.05), L('sz', 'Fundo (z)', 0.05), check(l, 'grow', 'Acompanha o tamanho do poder', { onChange: changed }),

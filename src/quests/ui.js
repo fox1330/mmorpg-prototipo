@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { keyParts } from '../ui/keytext.js';
 import { npcQuestIds, activeObjectives, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests, baseName } from './core.js';
 import { terrainHeight } from '../terrain.js';
 
@@ -16,9 +17,24 @@ css.textContent = `
   #qtrack .t { font-weight: 700; color: #ffd76a; display: flex; justify-content: space-between; gap: 6px; }
   #qtrack .t button { pointer-events: auto; background: none; border: 0; color: #f3ead8; opacity: .45; cursor: pointer; font: 700 12px system-ui; padding: 0 2px; }
   #qtrack .t button:hover { opacity: 1; }
+  #qtrack .t span { pointer-events: auto; cursor: pointer; }
+  #qtrack .hd { pointer-events: auto; cursor: pointer; display: inline-flex; gap: 8px; align-items: center; margin-bottom: 6px; padding: 3px 9px; border-radius: 8px; background: rgba(12,10,8,.45); font-weight: 700; color: #ffd76a; user-select: none; }
+  #qtrack .hd small { font-weight: 600; color: #f3ead8; opacity: .75; }
+  #qtrack .ab { padding: 4px 0 0 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #qtrack .ab button { pointer-events: auto; cursor: pointer; border-radius: 6px; padding: 2px 9px; font: 600 11.5px system-ui; color: #fff; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); }
+  #qtrack .ab button.no { background: rgba(200,60,40,.45); border-color: rgba(255,120,100,.6); }
+  /* celular: na lateral esquerda, abaixo da vida (a direita é dos botões de ação). Só o cabeçalho, o nome e o ✕
+     pegam o toque: o resto deixa o dedo passar para o joystick que fica embaixo */
+  body.touch #qtrack { z-index: 8; left: 14px; right: auto; top: 174px; transform: none; width: 190px; max-height: calc(100% - 184px); overflow: hidden; font-size: 11.5px; }
+  body.touch #qtrack .t button { font-size: 17px; padding: 2px 8px; margin: -4px -6px -4px 0; opacity: .7; }
+  body.touch #qtrack .hd { padding: 6px 12px; }
+  /* em pé: acima da barra de poderes */
+  @media (orientation: portrait) { body.touch #qtrack { max-height: calc(100% - 174px - 360px); } }
   #qtrack .o { padding-left: 10px; opacity: .92; }
   #qtrack .o.ok { color: #9fe58a; opacity: .8; }
   #qtrack .o.later { opacity: .5; }
+  #qtrack .tip { padding: 1px 0 2px 22px; font-size: 11.5px; opacity: .85; }
+  #qtrack .tip kbd { display: inline-block; padding: 0 5px; margin: 0 1px; font: 700 10.5px/1.5 system-ui, sans-serif; color: #241a0c; background: #f3dfb2; border-radius: 4px; text-shadow: none; }
   #qtrack .ready { padding-left: 10px; color: #ffe86a; font-weight: 600; }
   #qtoast { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); z-index: 8; pointer-events: none; text-align: center;
     font: 700 22px Georgia, serif; color: #ffe2a0; text-shadow: 0 2px 8px #000, 0 0 3px #000; opacity: 0; transition: opacity .35s; }
@@ -132,19 +148,66 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
 
   // ---------- lista no canto e avisos (comparando com o estado anterior) ----------
   let lastSig = '', prev = null, t = 0, skipId = null;
+  // o que o jogador escondeu da lista (só a lista: a quest continua valendo). Fica salvo neste aparelho.
+  //   ✕ no cartão = esconde a quest · cabeçalho "Tarefas" = recolhe / abre a lista toda
+  //   tocar no nome da quest = opções (abandonar, com confirmação na própria lista: confirm() some no celular)
+  const KEY = 'qtrack-ui';
+  const ui = (() => { try { const v = JSON.parse(localStorage.getItem(KEY)); return { hidden: v.hidden || [], collapsed: !!v.collapsed }; } catch { return { hidden: [], collapsed: false }; } })();
+  const saveUi = () => { try { localStorage.setItem(KEY, JSON.stringify(ui)); } catch { /* sem armazenamento */ } };
+  let showHidden = false, menu = null, sure = null;
+  // o toque também solta mousedown no jogo (ataque): o botão segura o evento
+  const tap = (el, fn) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.onclick = (e) => { e.stopPropagation(); fn(); render(); }; return el; };
   function render() {
     track.innerHTML = '';
     track.style.display = settings.enabled && settings.tracker ? 'block' : 'none';
     const defs = getDefs(), st = getState();
-    for (const q of defs) {
+    const active = defs.filter((q) => st.active[q.id]);
+    // quest que não está mais ativa sai da lista de escondidas (aceitar de novo = aparece)
+    const keep = ui.hidden.filter((id) => st.active[id]);
+    if (keep.length !== ui.hidden.length) { ui.hidden = keep; saveUi(); }
+    if (!active.length) return;
+    const nHid = active.filter((q) => ui.hidden.includes(q.id)).length;
+    const hd = document.createElement('div'); hd.className = 'hd';
+    hd.innerHTML = `<span>📜 Tarefas ${ui.collapsed ? '▸' : '▾'}</span>`;
+    if (ui.collapsed) hd.insertAdjacentHTML('beforeend', `<small>${active.length}</small>`);
+    else if (nHid) hd.insertAdjacentHTML('beforeend', `<small>${showHidden ? 'esconder de novo' : '+' + nHid + ' escondida' + (nHid > 1 ? 's' : '')}</small>`);
+    tap(hd, () => { showHidden = false; ui.collapsed = !ui.collapsed; saveUi(); });
+    // texto pequeno "+N escondidas": mostra / esconde as que o jogador tirou da lista
+    const sm = hd.querySelector('small');
+    if (sm && !ui.collapsed && nHid) tap(sm, () => { showHidden = !showHidden; });
+    track.append(hd);
+    if (ui.collapsed) return;
+    for (const q of active) {
       const a = st.active[q.id];
-      if (!a) continue;
+      const hid = ui.hidden.includes(q.id);
+      if (hid && !showHidden) continue;
       const box = document.createElement('div'); box.className = 'q';
+      if (hid) box.style.opacity = '.55';
       const tt = document.createElement('div'); tt.className = 't';
       const nm = document.createElement('span'); nm.textContent = q.title;
-      const x = document.createElement('button'); x.textContent = '✕'; x.title = 'Abandonar quest';
-      x.onclick = () => { if (confirm(`Abandonar "${q.title}"?`)) actions.abandon(q.id); };
+      tap(nm, () => { menu = menu === q.id ? null : q.id; sure = null; });
+      const x = document.createElement('button'); x.textContent = hid ? '👁' : '✕'; x.title = hid ? 'Mostrar de novo' : 'Esconder da lista';
+      tap(x, () => {
+        ui.hidden = hid ? ui.hidden.filter((id) => id !== q.id) : [...ui.hidden, q.id];
+        saveUi();
+      });
       tt.append(nm, x); box.append(tt);
+      if (menu === q.id) {
+        const ab = document.createElement('div'); ab.className = 'ab';
+        if (sure === q.id) {
+          ab.append('Abandonar mesmo?');
+          const y = document.createElement('button'); y.className = 'no'; y.textContent = 'Sim, abandonar';
+          tap(y, () => { menu = sure = null; actions.abandon(q.id); });
+          const n = document.createElement('button'); n.textContent = 'Não';
+          tap(n, () => { sure = null; });
+          ab.append(y, n);
+        } else {
+          const b = document.createElement('button'); b.className = 'no'; b.textContent = 'Abandonar quest';
+          tap(b, () => { sure = q.id; });
+          ab.append(b);
+        }
+        box.append(ab);
+      }
       if (isComplete(st, q)) {
         const r = document.createElement('div'); r.className = 'ready'; r.textContent = `➜ Entregar a ${q.turnIn}`; box.append(r);
       }
@@ -154,6 +217,12 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
         const d = document.createElement('div'); d.className = 'o' + (have >= o.count ? ' ok' : q.ordered && !now.includes(i) ? ' later' : '');
         d.textContent = (have >= o.count ? '✔ ' : '• ') + objectiveText(o, have);
         box.append(d);
+        // lição do tutorial (o que era o cartão do topo): a instrução com as teclas, só no objetivo da vez
+        if (o.tip && have < o.count && now.includes(i)) {
+          const tp = document.createElement('div'); tp.className = 'tip';
+          for (const p of keyParts(o.tip)) if (p.key) { const k = document.createElement('kbd'); k.textContent = p.key; tp.append(k); } else tp.append(p);
+          box.append(tp);
+        }
       });
       track.append(box);
     }

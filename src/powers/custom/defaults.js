@@ -75,6 +75,7 @@ export const LAYER_DEFAULTS = {
   fadeIn: 0.15, fadeOut: 0.25, pulse: 0, pulseSpeed: 4,
   copies: 1, orbitR: 0, orbitSpeed: 90, orbitTilt: 0, // cópias girando em volta
   count: 300, inner: 0.4, thick: 0.15, spiral: 0.2, dot: 0.05, tail: 6, hole: 0, // enxame: luzes, raio de dentro, espessura, queda em espiral, tamanho, rastro; hole: parte do centro que tapa as luzes de trás
+  swarmShape: 'disk', far: 3, streak: 1,       // enxame: forma (SWARM_SHAPES) · de quantas vezes o raio vêm as sugadas · comprimento do rastro (x)
   model: '', anim: '', clip: '', animSpeed: 1, animLoop: true, useShader: false, tint: '#ffffff', glow: 0,
   shader: SHADER_DEFAULTS,
 };
@@ -82,8 +83,11 @@ export const LAYER_LIMITS = {
   size: [0.01, 200], sx: [0.001, 200], sy: [0.001, 200], sz: [0.001, 200], ox: [-100, 100], oy: [-100, 100], oz: [-100, 100], rx: [-360, 360], ry: [-360, 360], rz: [-360, 360],
   spinX: [-2000, 2000], spinY: [-2000, 2000], spinZ: [-2000, 2000], life: [0.03, 30], from: [0, 20], to: [0, 20], fadeIn: [0, 10], fadeOut: [0, 10], pulse: [0, 1], pulseSpeed: [0, 60],
   copies: [1, 24], orbitR: [0, 60], orbitSpeed: [-2000, 2000], orbitTilt: [-180, 180], animSpeed: [0, 10], glow: [0, 20],
-  count: [1, 3000], inner: [0, 1], thick: [0, 1], spiral: [0, 5], dot: [0.001, 5], tail: [1, 16], hole: [0, 1],
+  count: [1, 3000], inner: [0, 1], thick: [0, 1], spiral: [0, 5], dot: [0.001, 5], tail: [1, 16], hole: [0, 1], far: [1, 10], streak: [0.1, 10],
 };
+// enxame: disco (órbitas quase no mesmo plano) · nuvem (órbitas em todas as direções, em volta como uma bola)
+// · sugadas (vêm de longe, de todos os lados, girando cada vez mais rápido até o centro)
+export const SWARM_SHAPES = [['disk', 'Disco girando'], ['cloud', 'Nuvem em órbita (todas as direções)'], ['inflow', 'Sugadas de longe (espiral até o centro)']];
 
 // ---------- eventos ----------
 export const EVENT_TRIGGERS = [
@@ -153,6 +157,9 @@ export const POWER_DEFAULTS = {
   // sugar: raio (radius), puxão (pull), quem tem resistência >= resistMin não é engolido: fica lento (slowK)
   hold: false, // feixe: dura enquanto a tecla está apertada
   capture: false, resistMin: 0.4, slowK: 0.4, maxHeld: 8, coreK: 1.2, swirl: 1,
+  // orbe x prédios do mapa: arranca pedaços (rip por segundo, raio ripSize) até ripRange x o raio da sucção,
+  // objetos até ripWhole m³ saem inteiros; tudo cresce com o orbe. Os destroços são puxados e engolidos.
+  ripRange: 1.6, rip: 5, ripSize: 1.4, ripWhole: 60,
   // distorção da imagem em volta do poder (lente)
   lens: false, lensPower: 1, lensSize: 3,
   // rajada em cone
@@ -201,7 +208,7 @@ export const POWER_LIMITS = {
   turn: [0.2, 20], pull: [0, 60], liftForce: [0, 60], edgeDamage: [0, 1],
   steer: [0, 1080], homing: [0, 1080], homingRange: [1, 80], pierce: [0, 50], bounces: [0, 20], bounceK: [0, 1.5], accel: [-200, 400], shotDelay: [0, 2],
   upkeep: [0, 500], upkeepGrow: [0, 5], growTo: [0.1, 20], growSecs: [0.1, 120], floorGap: [0, 20],
-  resistMin: [0, 1.01], slowK: [0, 1], maxHeld: [0, 30], coreK: [0.1, 10], swirl: [0, 5], lensPower: [0, 5], lensSize: [1, 12],
+  resistMin: [0, 1.01], slowK: [0, 1], maxHeld: [0, 30], coreK: [0.1, 10], swirl: [0, 5], ripRange: [0, 5], rip: [0, 60], ripSize: [0.3, 6], ripWhole: [0, 2000], lensPower: [0, 5], lensSize: [1, 12],
   scorch: [0, 3], fires: [0, 40], fireTime: [0, 60], chargeArcs: [0, 60], chain: [0, 12], chainRange: [1, 60],
 };
 export const SHADER_LIMITS = { intensity: [0, 20], noise: [0.1, 20], speed: [-10, 10], fresnel: [0.2, 8], opacity: [0, 1] };
@@ -273,7 +280,7 @@ export function normalizeLayer(raw) {
   const out = nums(r, LAYER_LIMITS, d, {
     name: str(r.name, d.name), on: r.on !== false, when: pick(r.when, LAYER_WHEN, d.when), geo: pick(r.geo, LAYER_GEOS, d.geo), grow: r.grow !== false,
     billboard: !!r.billboard, align: !!r.align, model: file(r.model), anim: file(r.anim), clip: str(r.clip, '', 80), animLoop: r.animLoop !== false, useShader: !!r.useShader,
-    tint: hex(r.tint, d.tint), shader: normalizeShader(r.shader),
+    tint: hex(r.tint, d.tint), shader: normalizeShader(r.shader), swarmShape: pick(r.swarmShape, SWARM_SHAPES, d.swarmShape),
   });
   for (const k of ['copies', 'count', 'tail']) out[k] = Math.round(out[k]);
   return out;

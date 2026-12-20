@@ -11,7 +11,7 @@ import { VILLAGE } from '../village.js';
 //   ev.update(dt) · ev.onPower() (lançou um poder) · ev.start('estrelas') (painel/teste) · ev.settings
 // ---------------------------------------------------------------------------
 export const EVENT_DEFAULTS = {
-  enabled: true,
+  enabled: false,   // desligado por padrão: ligar no painel dev → Mundo → Eventos
   firstDelay: 60,   // s até o primeiro evento
   minGap: 150,      // s entre eventos (sorteado entre min e max)
   maxGap: 260,

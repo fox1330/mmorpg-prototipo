@@ -5,14 +5,17 @@ import { keybinds } from './keybinds.js';
 //   - joystick à esquerda (aparece onde o dedo encosta). Empurrar até o fim = correr
 //   - arrastar no resto da tela gira a câmera; pinça (dois dedos) aproxima / afasta
 //   - botões à direita; os quadrados da barra de poderes viram botões (tocar = usar,
-//     segurar o 4 = Power Up)
+//     segurar o Z = Power Up)
 // Cada botão "aperta" a mesma tecla / botão do mouse do teclado (keybinds.js): o jogo não
 // precisa saber que é toque, e uma tecla trocada no keybinds vale também aqui.
 //
 //   isTouchDevice()  → true no celular (?touch=1 força ligado, ?touch=0 desligado)
 //   const touch = createTouchControls({ keyboard, tpc, canvas, player, settings })
 //   touch.update()   a cada quadro (mostra / esconde botões: voando, com espada...)
-//   touch.addButton({ id, icon, label, key | action, hold, show, place })  botão novo
+//   touch.addButton({ id, icon, label, key | action, hold, show, badge, place })  botão novo
+//   hooks: { learnable() → nós para aprender (número no botão da árvore), talking() → conversando com NPC,
+//            canInteract() → tem algo perto para interagir (NPC...): só então aparece o botão Interagir }
+//   place.px / place.py: posição com a tela em pé (qualquer botão)
 // ---------------------------------------------------------------------------
 export function isTouchDevice() {
   const q = new URLSearchParams(location.search).get('touch');
@@ -42,7 +45,7 @@ export function virtualKey(code, down) {
 // segura o dedo no elemento (se o navegador recusar, segue sem)
 function capture(el, id) { try { el.setPointerCapture(id); } catch { /* id que o navegador não conhece */ } }
 
-export function createTouchControls({ keyboard, tpc, canvas, player = null, settings = { ...TOUCH_DEFAULTS } }) {
+export function createTouchControls({ keyboard, tpc, canvas, player = null, settings = { ...TOUCH_DEFAULTS }, hooks = {} }) {
   const S = settings;
   document.body.classList.add('touch');
   const css = document.createElement('style');
@@ -65,10 +68,16 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
     #touchui .btn small { position: absolute; bottom: -14px; left: 50%; transform: translateX(-50%); font-size: 9px; white-space: nowrap; text-shadow: 0 1px 2px #000; opacity: .9; }
     #touchui .btn.on { background: rgba(255,210,90,.55); border-color: #ffe7a0; transform: scale(.93); }
     #touchui .btn.hide { display: none; }
+    #touchui .btn .bd { position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; box-sizing: border-box; border-radius: 9px;
+      background: #e8452f; border: 1px solid #fff; font: 800 10px/15px system-ui, sans-serif; text-align: center; display: none; }
+    #touchui .btn .bd.on { display: block; }
     body.touch #powerbar { pointer-events: auto; bottom: 10px; z-index: 9; }
     body.touch #powerbar .slot { touch-action: none; }
     body.touch #powerel { pointer-events: auto; z-index: 9; }
+    /* deitado: o joystick descansa mais para a direita (a lista de quests fica no canto esquerdo) */
+    @media (orientation: landscape) { #touchui .joy { left: calc(270px * var(--s)); } }
     @media (orientation: portrait) {
+      #touchui .btn.pp { right: calc(var(--px) * var(--s)); bottom: calc(var(--py) * var(--s)); }
       #touchui .btn.top { right: calc(var(--px, var(--x)) * var(--s)); top: calc(var(--py, var(--y)) * var(--s)); }
       body.touch #powerbar { bottom: calc(260px * var(--ts, 1)); }
       body.touch #powerel { bottom: calc(340px * var(--ts, 1)) !important; }
@@ -153,14 +162,14 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
 
   // ---------- botões ----------
   const buttons = [];
-  function addButton({ id, icon, label = '', key = null, action = null, hold = true, toggle = false, show = null, place, onPress = null }) {
+  function addButton({ id, icon, label = '', key = null, action = null, hold = true, toggle = false, show = null, badge = null, place, onPress = null }) {
     const el = document.createElement('div');
-    el.className = 'btn' + (place.top ? ' top' : '');
+    el.className = 'btn' + (place.top ? ' top' : place.px != null ? ' pp' : '');
     el.style.setProperty('--w', (place.w || 56) + 'px');
     el.style.setProperty('--x', place.x + 'px');
     el.style.setProperty('--y', place.y + 'px');
     if (place.px != null) { el.style.setProperty('--px', place.px + 'px'); el.style.setProperty('--py', place.py + 'px'); }
-    el.innerHTML = `<i>${icon}</i>${label ? `<small>${label}</small>` : ''}`;
+    el.innerHTML = `<i>${icon}</i>${label ? `<small>${label}</small>` : ''}${badge ? '<b class="bd"></b>' : ''}`;
     const code = () => key || keybinds.keysOf(action)[0];
     let pid = null;
     el.addEventListener('pointerdown', (e) => {
@@ -174,6 +183,7 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
     });
     const up = (e) => {
       if (e.pointerId !== pid) return;
+      try { el.releasePointerCapture(pid); } catch { /* já solto */ }
       pid = null;
       el.classList.remove('on');
       if (!onPress && hold) virtualKey(code(), false);
@@ -181,7 +191,9 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
     root.appendChild(el);
-    const b = { id, el, show };
+    // botão que some com o dedo em cima (ex.: pulo → queda no ar): solta a tecla, senão ela fica presa
+    const release = () => { if (pid !== null) up({ pointerId: pid }); };
+    const b = { id, el, show, badge, bd: el.querySelector('.bd'), release };
     buttons.push(b);
     return b;
   }
@@ -194,23 +206,33 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
   addButton({ id: 'grab', icon: '✋', label: 'Agarrar', action: 'combat.grab', hold: false, place: { x: 190, y: 40, w: 50 } });
   addButton({ id: 'parry', icon: '🛡', label: 'Aparar', action: 'combat.parry', hold: true, place: { x: 190, y: 100, w: 50 } });
   addButton({ id: 'launch', icon: '⤴', label: 'Lançar (segurar)', action: 'combat.launch', hold: true, show: () => !flying(), place: { x: 206, y: 162, w: 48 } });
-  addButton({ id: 'jump', icon: '⤒', label: 'Pular / subir (segurar = pulo forte)', key: 'Space', hold: true, place: { x: 30, y: 122, w: 60 } });
+  // no ar (sem voar, com a queda rápida aprendida): o pulo vira queda rápida (Ctrl / C no teclado)
+  const falling = () => !!player && !player.grounded && !flying() && (player.heightAboveGround || 0) > 1.2 && player.canSkill?.('fastFall') !== false;
+  addButton({ id: 'jump', icon: '⤒', label: 'Pular / subir (segurar = pulo forte)', key: 'Space', hold: true, show: () => !falling(), place: { x: 30, y: 122, w: 60 } });
+  addButton({ id: 'fall', icon: '☄', label: 'Queda rápida (segurar)', key: 'ControlLeft', hold: true, show: falling, place: { x: 30, y: 122, w: 60 } });
   addButton({ id: 'down', icon: '⤓', label: 'Descer', key: 'KeyC', show: flying, place: { x: 112, y: 100, w: 52 } });
   addButton({ id: 'dodge', icon: '↯', label: 'Esquiva', action: 'combat.dodge', show: () => !flying(), place: { x: 112, y: 100, w: 52 } });
-  addButton({ id: 'lock', icon: '◎', label: 'Alvo', action: 'combat.lock', hold: false, place: { x: 104, y: 178, w: 44 } });
+  const talking = () => !!hooks.talking?.();
+  addButton({ id: 'lock', icon: '◎', label: 'Alvo', action: 'combat.lock', hold: false, show: () => !talking(), place: { x: 104, y: 178, w: 44 } });
+  // conversando: sair da conversa (Esc no teclado)
+  addButton({ id: 'bye', icon: '✕', label: 'Sair da conversa', key: 'Escape', hold: false, show: talking, place: { x: 104, y: 178, w: 44 } });
   addButton({ id: 'next', icon: '⇄', label: 'Trocar', action: 'combat.next', hold: false, show: () => !!tpc.lock, place: { x: 160, y: 150, w: 40 } });
   addButton({ id: 'fly', icon: '🕊', label: 'Voar', key: 'KeyF', hold: false, place: { x: 36, y: 206, w: 44 } });
   // linha de cima (direita, embaixo do painel dev)
   // (tela em pé: vira coluna na direita, para não cobrir a vida)
   const col = (i) => ({ top: true, x: 14 + i * 54, y: 58, w: 42, px: 12, py: 64 + i * 62 });
   addButton({ id: 'weapon', icon: '🗡', label: 'Arma', action: 'combat.weapon', hold: false, place: col(0) });
-  addButton({ id: 'talk', icon: '💬', label: 'Falar', key: 'KeyE', hold: false, place: col(1) });
+  // árvore de habilidades (K): o número vermelho = quantas dá para aprender agora
+  addButton({ id: 'tree', icon: '🌳', label: 'Árvore', action: 'ui.powers', hold: false, badge: () => hooks.learnable?.() || 0, place: col(1) });
   addButton({ id: 'attrs', icon: '★', label: 'Atributos', action: 'ui.attrs', hold: false, place: col(2) });
   addButton({ id: 'perf', icon: '📊', label: 'Gráficos', action: 'ui.perf', hold: false, place: col(3) });
   addButton({ id: 'full', icon: '⛶', label: 'Tela cheia', place: col(4), onPress() {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {});
   } });
+
+  // interagir (E): só aparece com algo perto para interagir (NPC) ou no meio de uma conversa (próxima fala)
+  addButton({ id: 'use', icon: '💬', label: 'Interagir', key: 'KeyE', hold: false, show: () => talking() || !!hooks.canInteract?.(), place: { x: 262, y: 30, w: 62, px: 70, py: 400 } });
 
   // barra de poderes: cada quadrado vira botão (a tecla é a que está escrita nele)
   function hookPowerbar() {
@@ -222,11 +244,13 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
         const slot = e.target.closest('.slot');
         if (!slot) return;
         e.preventDefault();
+        // quadrado do Power Up: a tecla dele (keybinds); os outros: o número da tecla
         const n = slot.querySelector('.key')?.textContent.trim();
-        if (!/^\d$/.test(n || '')) return;
+        const code = slot.classList.contains('pu') ? keybinds.keysOf('powers.powerup')[0] : /^\d$/.test(n || '') ? 'Digit' + n : null;
+        if (!code) return;
         capture(bar, e.pointerId);
-        pressed.set(e.pointerId, 'Digit' + n);
-        virtualKey('Digit' + n, true);
+        pressed.set(e.pointerId, code);
+        virtualKey(code, true);
       });
       const up = (e) => { const c = pressed.get(e.pointerId); if (c) { pressed.delete(e.pointerId); virtualKey(c, false); } };
       bar.addEventListener('pointerup', up);
@@ -247,7 +271,10 @@ export function createTouchControls({ keyboard, tpc, canvas, player = null, sett
     root.style.setProperty('--o', S.opacity);
     if (!S.enabled) { if (joyId !== null) joyEnd(); return; }
     hookPowerbar();
-    for (const b of buttons) if (b.show) b.el.classList.toggle('hide', !b.show());
+    for (const b of buttons) {
+      if (b.show) { const hide = !b.show(); if (hide && !b.el.classList.contains('hide')) b.release(); b.el.classList.toggle('hide', hide); }
+      if (b.bd) { const n = b.badge(); const t = n > 0 ? String(n) : ''; if (b.bd.textContent !== t) { b.bd.textContent = t; b.bd.classList.toggle('on', n > 0); } }
+    }
   }
 
   return { settings: S, update, addButton, stick, root };

@@ -265,9 +265,11 @@ export const TRACKS = {
     name: 'Ação no jogo', icon: '🎲', color: '#c0a0ff', group: 'Mundo', mode: 'event', game: true,
     fields: [
       s('action', 'O que acontece', 'spawn', [['spawn', 'Surgir uma criatura de verdade'], ['boss', 'Surgir um boss de verdade'], ['destroy', 'Destruir casas na área'], ['rebuild', 'Reconstruir o vilarejo'], ['heal', 'Curar o jogador'], ['xp', 'Dar XP ao jogador'], ['money', 'Dar moedas ao jogador']],
-        { hint: 'Só acontece quando a cena toca no jogo (na prévia do editor, não). Criaturas e bosses surgem quando a cena acaba.' }),
+        { hint: 'Só acontece quando a cena toca no jogo (na prévia do editor, não). Criaturas e bosses surgem quando a cena acaba (no multiplayer, para todos).' }),
       { k: 'ref', label: 'Criatura', type: 'creature', def: '', show: (o) => o.action === 'spawn' },
       { k: 'boss', label: 'Boss', type: 'boss', def: '', show: (o) => o.action === 'boss' },
+      n('count', 'Quantas', 1, 1, 20, 1, { show: (o) => o.action === 'spawn' || o.action === 'boss', hint: 'Mais de uma: aparecem espalhadas em volta do ponto.' }),
+      n('spread', 'Espalhar (m)', 2.5, 0, 40, 0.5, { show: (o) => (o.action === 'spawn' || o.action === 'boss') && o.count > 1 }),
       actorF('at', 'No lugar do ator', { none: 'Ponto do mundo', show: (o) => ['spawn', 'boss', 'destroy'].includes(o.action), hint: 'O ator some e a criatura de verdade fica no lugar dele.' }),
       ...pos('', (o) => !o.at && ['spawn', 'boss', 'destroy'].includes(o.action)),
       n('radius', 'Raio (m)', 8, 1, 80, 0.5, { show: (o) => o.action === 'destroy' }),

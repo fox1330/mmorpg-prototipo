@@ -13,6 +13,7 @@ import { loadServerConfig, isLocal } from './server/admin.js';
 import { createCreatureStore } from './server/creature-store.js';
 import { applyPlayerDef } from './src/playerdef/defaults.js';
 import { createQuestStore } from './server/quest-store.js';
+import { createSkillTreeStore } from './server/skilltree-store.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const config = loadServerConfig();
@@ -53,7 +54,11 @@ const quests = createQuestStore({ root: ROOT,
   onChange: (data) => lobby?.questsChanged(data) });
 // perfil do jogador (editor → Jogador): golpes e velocidades valem no servidor também
 applyPlayerDef(creatures.data.player);
-lobby = createLobby({ config, creatures: creatures.data, quests });
+// árvore de habilidades (editor → Árvore): assets/skilltree/tree.json; mudou → todas as salas recebem
+const skillTree = createSkillTreeStore({ root: ROOT,
+  allowed: (req) => isLocal(req) || !!lobby?.canSaveConfig(req.headers['x-save-token']),
+  onChange: (data) => lobby?.skillTreeChanged(data) });
+lobby = createLobby({ config, creatures: creatures.data, quests, skillTree });
 
 // Configurações salvas pelo painel dev (botão Salvar): grava src/config.json.
 // Só do próprio computador (modo solo) ou de host/admin conectados.
@@ -92,6 +97,7 @@ const server = http.createServer((req, res) => {
   }
   if (creatures.handle(req, res, urlPath)) return;
   if (quests.handle(req, res, urlPath)) return;
+  if (skillTree.handle(req, res, urlPath)) return;
   if (urlPath === '/') urlPath = '/index.html';
   const top = urlPath.split('/')[1];
   if (urlPath !== '/index.html' && !PUBLIC.includes(top)) { res.writeHead(404); return res.end('404'); }

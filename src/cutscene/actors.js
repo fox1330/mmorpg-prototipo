@@ -7,6 +7,17 @@ import { CLIPS } from '../combat/anim/clips.js';
 import { sampleClip, applyPose } from '../combat/anim/animator.js';
 import { createCreatureVisual } from '../creatures/view.js';
 import { normalizeCreature } from '../creatures/defaults.js';
+import { buildAnimal } from '../animals.js';
+import { BOSS_TYPES } from '../bosses/index.js';
+import { loadModel } from '../models.js';
+
+// criaturas que vêm do próprio jogo (não do catálogo do editor): ref = 'game:<id>'
+export const GAME_CREATURES = [
+  ...BOSS_TYPES.map((b) => ['game:boss:' + b.id, `👹 ${b.name} (boss)`]),
+  ['game:kheigar', '🐯 Kheigar (boss)'],
+  ['game:werewolf', '🐺 Lobisomem'],
+  ['game:cow', '🐄 Vaca'], ['game:ox', '🐂 Boi'], ['game:sheep', '🐑 Ovelha'],
+];
 
 // ---------------------------------------------------------------------------
 // Atores das cutscenes: o corpo que aparece na cena (só navegador).
@@ -31,8 +42,22 @@ export function createActor(def, env) {
   scene.add(group);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), E = new THREE.Euler();
   let ch = null, vis = null, cst = null, prop = null, looks = false, scale0 = 1, acting = null, height = 1.7;
+  const game = def.kind === 'creature' && String(def.ref || '').startsWith('game:') ? def.ref.slice(5) : null;
 
-  if (def.kind === 'player' || def.kind === 'human' || def.kind === 'npc') {
+  if (game === 'kheigar') {
+    ch = new Player([], { collider: false, tune: player.tune, model: { skinColor: 0x9e2a12, clothColor: 0x140c0a, pantsColor: 0x140c0a } });
+    createWeaponHolder(ch.model, { start: 'fists', owned: ['fists'] });
+    group.add(ch.object);
+    forms?.set(ch, 'tiger', { quiet: true });
+    scale0 = 1.35;
+  } else if (game) {
+    const B = game.startsWith('boss:') ? BOSS_TYPES.find((b) => 'boss:' + b.id === game) : null;
+    if (B) { prop = B.build().root; height = B.height || 4; group.add(prop); }
+    else if (game === 'werewolf') {
+      height = 2.7; prop = new THREE.Group(); group.add(prop);
+      loadModel('./assets/models/werewolf.fbx', { height }).then((m) => { if (prop) prop.add(m.root); }).catch(() => {});
+    } else { const an = buildAnimal(game, 7); prop = an.root; prop.scale.setScalar(an.size || 1); height = 1.5 * (an.size || 1); group.add(prop); }
+  } else if (def.kind === 'player' || def.kind === 'human' || def.kind === 'npc') {
     const npc = def.kind === 'npc' ? npcs?.defs?.find((d) => d.name === def.ref) : null;
     const mats = player.model.mats, isP = def.kind === 'player';
     ch = new Player([], { collider: false, tune: player.tune, model: isP
@@ -184,7 +209,8 @@ export function createActor(def, env) {
         if (looks) playerLooks.detach(ch);
       }
       vis?.dispose();
-      if (prop) { prop.geometry.dispose(); prop.material.dispose(); }
+      if (prop && !game) { prop.geometry.dispose(); prop.material.dispose(); }
+      prop = null;
       scene.remove(group);
     },
   };

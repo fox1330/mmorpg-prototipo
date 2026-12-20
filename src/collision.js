@@ -124,6 +124,13 @@ export function inside(c, x, z, pad = 0) {
   return Math.hypot(x - c.x, z - c.z) <= c.r + pad;
 }
 
+// O colisor ocupa a altura y? (projéteis: passam por cima e por baixo de vãos/buracos)
+export function solidAt(c, y, pad = 0.2) {
+  const top = topOf(c);
+  if (y > top + pad) return false;
+  return !(c.lift > 0.3 && y < top - (c.hh ?? c.h) - pad);
+}
+
 // topo de uma rampa no ponto (x, z)
 export function rampTop(c, x, z) {
   const cos = Math.cos(c.rot || 0), sin = Math.sin(c.rot || 0);
@@ -135,9 +142,13 @@ export function rampTop(c, x, z) {
 // Empurra um corpo (pés em pos.y) para fora dos colisores que ele não consegue passar por cima.
 // Devolve a altura do chão embaixo dele (terreno ou topo de algo em que ele subiu).
 //   step: quanto ele sobe sozinho (degrau); onPush(n) para corrigir a velocidade.
-export function resolve(list, pos, radius, { step = 0.35, skip = null, onPush = null, filter = null } = {}) {
+//   prevY: altura dos pés ANTES do movimento deste passo. Caindo rápido, o pé pode passar do topo
+//   mais que um degrau num passo só; se no passo anterior ele estava acima do topo, é pouso (não empurra).
+//   info: objeto opcional; info.c = colisor que virou o chão (null = terreno)
+export function resolve(list, pos, radius, { step = 0.35, skip = null, onPush = null, filter = null, prevY = null, info = null } = {}) {
   const ground = terrainHeight(pos.x, pos.z);
   let floor = ground;
+  if (info) info.c = null;
   for (let pass = 0; pass < 2; pass++) {
     const cand = nearby(list, pos.x, pos.z, radius + 1);
     for (const c of cand) {
@@ -154,10 +165,11 @@ export function resolve(list, pos, radius, { step = 0.35, skip = null, onPush = 
         else if (n && onPush) onPush(n, c);
         continue;
       }
-      if (c.lift > 0.3 && pos.y + 1.75 < topOf(c) - (c.hh ?? c.h)) continue;
-      if (pos.y >= top - step) {
+      const landed = prevY !== null && prevY >= top - Math.max(step, 0.05);
+      if (!landed && c.lift > 0.3 && pos.y + 1.75 < topOf(c) - (c.hh ?? c.h)) continue;
+      if (pos.y >= top - step || (landed && inside(c, pos.x, pos.z, radius * 0.5))) {
         // em cima (ou quase): vira chão se estiver sobre a área dele
-        if (pass === 1 && top > floor && inside(c, pos.x, pos.z, radius * 0.5)) floor = top;
+        if (pass === 1 && top > floor && inside(c, pos.x, pos.z, radius * 0.5)) { floor = top; if (info) info.c = c; }
         continue;
       }
       const n = pushOut(pos, radius, c);

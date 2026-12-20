@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { el, num, check, select, text, color, button, isolateKeys } from './form.js';
 import { terrainHeight } from '../terrain.js';
-import { MAP_TYPES, newMapObject, normalizeMapObject } from '../map/defaults.js';
+import { MAP_TYPES, MAP_LOOKS, newMapObject, normalizeMapObject, cleanFolder } from '../map/defaults.js';
 import { loadCreatureAssets } from '../creatures/view.js';
 import { SUPPORTED } from '../models.js';
 
@@ -14,6 +14,8 @@ import { SUPPORTED } from '../models.js';
 //   • ferramenta de face: clique numa face da forma e puxe a seta (a face oposta fica parada);
 //   • painel com as propriedades (posição, giro, tamanho, cor, colisão...);
 //   • Shift/Ctrl + clique: seleciona vários (as setas mexem todos juntos; Ctrl+D duplica todos no mesmo lugar);
+//   • pastas (lista "Pastas e objetos"): organizam os objetos; clique numa pasta seleciona tudo dela
+//     e os novos objetos vão para ela; arraste objetos para uma pasta; o olho esconde só no editor;
 //   • atalhos: V mover · S tamanho · R girar · C face · F focar · Del apaga · Ctrl+D duplica · Esc sai;
 //   • câmera livre: botão direito segurado olha em volta e WASD/Q/E voa (Shift rápido) ·
 //     botão do meio arrasta · rodinha anda para frente/trás. O jogador fica parado.
@@ -26,14 +28,15 @@ const safeFile = (s) => String(s || '').replace(/^.*[\\/]/, '').replace(/[^A-Za-
 export function createMapBuilder(E) {
   const { api, say, camera, scene, tpc, player } = E;
   const map = E.mapObjects;
-  const st = { on: false, sel: null, multi: new Set(), placing: null, mode: 'translate', snap: true, files: [], model: '' };
+  const st = { on: false, sel: null, multi: new Set(), placing: null, mode: 'translate', snap: true, files: [], model: '',
+    folder: '', open: new Set(), hiddenF: new Set(), adding: false, renaming: null };
   let saveTimer = 0, drag0 = null;
 
   // ---------- salvar ----------
   async function saveNow() {
     clearTimeout(saveTimer);
     try {
-      const saved = await api.saveMap({ version: 1, objects: map.data.objects });
+      const saved = await api.saveMap({ version: 1, folders: map.data.folders, objects: map.data.objects });
       map.markSaved(saved);
       say(`Mapa salvo ✓ (${saved.objects.length} objeto${saved.objects.length === 1 ? '' : 's'})`, 'ok');
       setStatus('salvo ✓');
@@ -55,13 +58,18 @@ export function createMapBuilder(E) {
     #mapbuilder .ed-btn:hover{filter:brightness(1.25)}#mapbuilder .ed-btn.on,#mapbuilder .ed-btn.pri{background:#2f6fd6}#mapbuilder .ed-btn.go{background:#3c8d4a}#mapbuilder .ed-btn.bad{background:#8a3030}
     #mapbuilder .ed-hint{display:inline-block;margin-left:4px;width:13px;height:13px;line-height:13px;text-align:center;border-radius:50%;background:rgba(255,255,255,.12);font-size:9px;cursor:help}
     #mapbuilder .ed-sub{font-size:11px;opacity:.6}#mapbuilder h4{margin:8px 0 4px;font-size:11px;color:#8fc3ff;text-transform:uppercase;letter-spacing:.7px}
+    #mapbuilder .ol-row{display:flex;align-items:center;gap:4px;padding:2px 4px;border-radius:5px;cursor:pointer;white-space:nowrap;font-size:12px}
+    #mapbuilder .ol-row:hover{background:rgba(255,255,255,.06)}#mapbuilder .ol-row.cur{background:rgba(64,160,255,.18)}#mapbuilder .ol-row.sel{background:rgba(64,160,255,.3)}
+    #mapbuilder .ol-row.drop{outline:1px dashed #8fc3ff}#mapbuilder .ol-name{flex:1;overflow:hidden;text-overflow:ellipsis}
+    #mapbuilder .ol-i{border:0;background:none;color:#cfd8e3;cursor:pointer;padding:0 3px;font-size:12px;opacity:.65}#mapbuilder .ol-i:hover{opacity:1}
     #mapbuilder .ed-mini{cursor:pointer;border:0;border-radius:5px;padding:2px 6px;font-size:11px;color:#fff;background:rgba(255,255,255,.1)}`;
   document.head.append(style);
   const statusEl = el('div', { class: 'ed-sub', style: 'padding:6px 10px;border-top:1px solid rgba(255,255,255,.08)' });
   const setStatus = (t) => { statusEl.textContent = t; };
   const tools = el('div', { style: 'padding:10px;border-bottom:1px solid rgba(255,255,255,.08)' });
   const props = el('div', { style: 'flex:1;overflow:auto;padding:6px 10px' });
-  panel.append(tools, props, statusEl);
+  const outline = el('div', { style: 'max-height:36vh;min-height:90px;overflow:auto;padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.08)' });
+  panel.append(tools, outline, props, statusEl);
   document.body.append(layer, panel);
   isolateKeys(panel);
   for (const t of ['pointerdown', 'mousedown', 'click', 'wheel']) panel.addEventListener(t, (e) => e.stopPropagation());
@@ -97,8 +105,152 @@ export function createMapBuilder(E) {
         'Câmera livre: segure o botão direito + WASD (Q/E desce/sobe, Shift rápido) · meio: arrastar · rodinha: frente/trás'));
   }
 
+  // ---------- pastas ----------
+  const folders = () => map.data.folders || (map.data.folders = []);
+  const parentOf = (p) => p.split('/').slice(0, -1).join('/');
+  const baseName = (p) => p.split('/').pop();
+  const inFolder = (o, p, deep = true) => o.folder === p || (deep && p && o.folder.startsWith(p + '/'));
+  const subOf = (p) => folders().filter((f) => parentOf(f) === p);
+  function ensureFolder(p) {
+    const parts = cleanFolder(p).split('/').filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) { const f = parts.slice(0, i).join('/'); if (!folders().includes(f)) folders().push(f); }
+    folders().sort((a, b) => a.localeCompare(b));
+  }
+  function addFolder(name) {
+    const nm = cleanFolder(name).replace(/\//g, '-');
+    if (!nm) return;
+    const p = st.folder ? st.folder + '/' + nm : nm;
+    if (folders().includes(p)) { say('Já existe uma pasta com esse nome aqui.', 'err'); return; }
+    ensureFolder(p);
+    if (st.folder) st.open.add(st.folder);
+    st.folder = p;
+    saveSoon(); renderOutline();
+  }
+  // troca o prefixo old → nw em pastas, objetos e estado da lista
+  function repath(old, nw) {
+    const fix = (f) => (f === old ? nw : f.startsWith(old + '/') ? nw + f.slice(old.length) : f);
+    map.data.folders = [...new Set(folders().map(fix))].sort((a, b) => a.localeCompare(b));
+    for (const o of map.data.objects) o.folder = fix(o.folder);
+    st.open = new Set([...st.open].map(fix)); st.hiddenF = new Set([...st.hiddenF].map(fix));
+    st.folder = fix(st.folder);
+  }
+  function renameFolder(p, name) {
+    const nm = cleanFolder(name).replace(/\//g, '-');
+    if (!nm || nm === baseName(p)) return;
+    const nw = (parentOf(p) ? parentOf(p) + '/' : '') + nm;
+    if (folders().includes(nw)) { say('Já existe uma pasta com esse nome aqui.', 'err'); return; }
+    repath(p, nw);
+    saveSoon(); renderProps();
+  }
+  // apaga só a pasta: o que estava dentro (objetos e subpastas) sobe um nível
+  function deleteFolder(p) {
+    const up = parentOf(p);
+    for (const o of map.data.objects) if (o.folder === p) o.folder = up;
+    for (const f of subOf(p)) repath(f, (up ? up + '/' : '') + baseName(f));
+    map.data.folders = folders().filter((f) => f !== p);
+    st.open.delete(p); st.hiddenF.delete(p);
+    if (st.folder === p) st.folder = up;
+    applyHidden(); saveSoon(); renderProps();
+  }
+  function moveTo(ids, p) {
+    if (!ids.length) return;
+    if (p) ensureFolder(p);
+    for (const id of ids) { const o = map.byId(id); if (o) o.folder = p; }
+    if (p) { let q = p; while (q) { st.open.add(q); q = parentOf(q); } }
+    say(`${ids.length} objeto(s) movido(s) para ${p ? '“' + p.replace(/\//g, ' › ') + '”' : 'fora das pastas'}`, 'ok');
+    applyHidden(); saveSoon(); renderProps();
+  }
+  // olho fechado: esconde (só no editor) tudo da pasta e das subpastas
+  function applyHidden() {
+    const hid = [...st.hiddenF];
+    map.setHidden?.(map.data.objects.filter((o) => hid.some((p) => inFolder(o, p))).map((o) => o.id));
+  }
+  function selectFolder(p) {
+    st.folder = p;
+    const ids = map.data.objects.filter((o) => inFolder(o, p, !!p)).map((o) => o.id);
+    if (!p || !ids.length) { select_(null); return; }
+    st.multi = new Set(ids); st.sel = ids[ids.length - 1];
+    attach(); renderProps();
+    setStatus(`${ids.length} objeto(s) na pasta selecionados`);
+  }
+  let dragIds = null;
+  function dropTarget(row, p) {
+    row.addEventListener('dragover', (e) => { if (dragIds) { e.preventDefault(); row.classList.add('drop'); } });
+    row.addEventListener('dragleave', () => row.classList.remove('drop'));
+    row.addEventListener('drop', (e) => { e.preventDefault(); row.classList.remove('drop'); if (dragIds) moveTo(dragIds, p); dragIds = null; });
+  }
+  function renderOutline() {
+    const scroll = outline.scrollTop;
+    let focusMe = null; // campo de nome: recebe o foco assim que entra na tela
+    outline.innerHTML = '';
+    const objs = map.data.objects, sel = new Set(selectedIds());
+    const count = (p) => objs.reduce((n, o) => n + (inFolder(o, p) ? 1 : 0), 0);
+    const icon = (t, title, fn) => el('button', { class: 'ol-i', title, onclick: (e) => { e.stopPropagation(); fn(e); } }, t);
+    const nameInput = (val, ok) => {
+      const inp = el('input', { type: 'text', value: val, maxlength: 40, style: 'flex:1', placeholder: 'nome da pasta' });
+      let fired = false; // Enter e depois blur (a lista se redesenha): só vale uma vez
+      const done = (go) => { if (fired) return; fired = true; if (go && inp.value.trim()) ok(inp.value); else { st.adding = false; st.renaming = null; renderOutline(); } };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') { e.stopPropagation(); done(false); } });
+      inp.addEventListener('blur', () => done(true));
+      focusMe = inp;
+      return inp;
+    };
+    const objRow = (o, depth) => {
+      const T = MAP_TYPES[o.type];
+      const row = el('div', { class: 'ol-row' + (sel.has(o.id) ? ' sel' : ''), draggable: 'true', style: `padding-left:${8 + depth * 14}px`, title: 'Clique: selecionar · Shift/Ctrl: vários · arraste para uma pasta' },
+        el('span', { class: 'ol-name' }, `${T.icon} ${o.name || T.name}`));
+      row.addEventListener('click', (e) => { select_(o.id, e.shiftKey || e.ctrlKey || e.metaKey); });
+      row.addEventListener('dblclick', () => { select_(o.id); focusSel(); });
+      row.addEventListener('dragstart', (e) => { dragIds = sel.has(o.id) ? [...sel] : [o.id]; e.dataTransfer.setData('text/plain', o.id); e.dataTransfer.effectAllowed = 'move'; });
+      return row;
+    };
+    const folderRow = (p, depth) => {
+      const open = st.open.has(p), hid = st.hiddenF.has(p);
+      const row = el('div', { class: 'ol-row' + (st.folder === p ? ' cur' : ''), style: `padding-left:${depth * 14}px${hid ? ';opacity:.5' : ''}`, title: 'Clique: selecionar tudo da pasta (e novos objetos vão para ela)' },
+        icon(open ? '▾' : '▸', open ? 'Fechar' : 'Abrir', () => { open ? st.open.delete(p) : st.open.add(p); renderOutline(); }),
+        st.renaming === p ? nameInput(baseName(p), (v) => { st.renaming = null; renameFolder(p, v); })
+          : el('span', { class: 'ol-name' }, `📁 ${baseName(p)} `, el('span', { class: 'ed-sub' }, `(${count(p)})`)),
+        sel.size ? icon('⇲', 'Mover os selecionados para esta pasta', () => moveTo([...sel], p)) : null,
+        icon(hid ? '◌' : '👁', hid ? 'Mostrar (está escondida no editor)' : 'Esconder no editor (no jogo continua aparecendo)', () => { hid ? st.hiddenF.delete(p) : st.hiddenF.add(p); applyHidden(); renderOutline(); }),
+        icon('✎', 'Renomear', () => { st.renaming = p; renderOutline(); }),
+        icon('✕', 'Apagar a pasta (os objetos ficam, sobem um nível)', () => deleteFolder(p)));
+      row.addEventListener('click', () => { if (st.renaming !== p) selectFolder(p); });
+      dropTarget(row, p);
+      outline.append(row);
+      if (!open) return;
+      for (const f of subOf(p)) folderRow(f, depth + 1);
+      for (const o of objs) if (o.folder === p) outline.append(objRow(o, depth + 1));
+    };
+    outline.append(el('div', { style: 'display:flex;align-items:center;gap:6px;margin-bottom:4px' },
+      el('b', { style: 'font-size:12px' }, '📁 Pastas e objetos'), el('span', { style: 'flex:1' }),
+      button('+ Pasta', () => { st.adding = true; renderOutline(); })));
+    if (st.adding) {
+      outline.append(el('div', { class: 'ol-row' }, el('span', { class: 'ed-sub' }, st.folder ? `em ${baseName(st.folder)}:` : 'nova:'),
+        nameInput('', (v) => { st.adding = false; addFolder(v); })));
+    }
+    const rootRow = el('div', { class: 'ol-row' + (st.folder === '' ? ' cur' : ''), title: 'Novos objetos ficam fora das pastas · solte aqui para tirar da pasta' },
+      el('span', { class: 'ol-name' }, '🗺 Mapa (raiz) ', el('span', { class: 'ed-sub' }, `(${objs.length})`)));
+    rootRow.addEventListener('click', () => { st.folder = ''; renderOutline(); });
+    dropTarget(rootRow, '');
+    outline.append(rootRow);
+    for (const f of subOf('')) folderRow(f, 1);
+    const loose = objs.filter((o) => !o.folder);
+    if (loose.length) {
+      const open = st.open.has('\u0000');
+      const row = el('div', { class: 'ol-row', style: 'padding-left:14px' },
+        el('span', { class: 'ol-name ed-sub' }, `${open ? '▾' : '▸'} sem pasta (${loose.length})`));
+      row.addEventListener('click', () => { open ? st.open.delete('\u0000') : st.open.add('\u0000'); renderOutline(); });
+      outline.append(row);
+      if (open) for (const o of loose) outline.append(objRow(o, 2));
+    }
+    outline.append(el('div', { class: 'ed-sub', style: 'margin-top:4px' }, 'Novos objetos vão para: ', el('b', {}, st.folder ? st.folder.replace(/\//g, ' › ') : 'raiz')));
+    outline.scrollTop = scroll;
+    if (focusMe) { focusMe.focus(); focusMe.select(); }
+  }
+
   // ---------- propriedades do selecionado ----------
   function renderProps() {
+    renderOutline();
     props.innerHTML = '';
     const o = st.sel ? map.byId(st.sel) : null;
     if (!o) {
@@ -123,6 +275,8 @@ export function createMapBuilder(E) {
       N('y', 'Altura da base', { min: -10, max: 60, step: 0.05, hint: 'Acima do chão (m). Acima de 0,3 dá para passar por baixo (ponte, plataforma).' }),
       N('ry', 'Giro (°)', { min: -180, max: 180, step: 1 }),
       el('div', { class: 'ed-row' }, button('Assentar no chão', () => { o.y = 0; ch(); renderProps(); }), button('Ir até ele', () => goTo(o))),
+      select({ v: o.folder }, 'v', 'Pasta', [['', '— sem pasta —'], ...map.data.folders.map((f) => [f, f.replace(/\//g, ' › ')])],
+        { hint: 'Vale para todos os selecionados.', onChange: (v) => moveTo(selectedIds(), v) }),
       el('h4', {}, o.type === 'model' ? 'Modelo' : 'Tamanho'));
     if (o.type === 'model') {
       props.append(
@@ -136,6 +290,7 @@ export function createMapBuilder(E) {
       props.append(
         N('w', 'Largura (m)', { min: 0.05, max: 100, step: 0.05 }), N('h', 'Altura (m)', { min: 0.02, max: 60, step: 0.05 }), N('d', 'Profundidade (m)', { min: 0.05, max: 100, step: 0.05 }),
         color(o, 'color', 'Cor', { onChange: ch }),
+        select(o, 'look', 'Acabamento', Object.entries(MAP_LOOKS), { hint: 'Desenho na superfície (sem textura): janelas de prédio, asfalto, lajotas...', onChange: ch }),
         check(o, 'grid', 'Quadriculado', { hint: 'Linhas a cada 1 m (e 5 m), para medir o espaço.', onChange: ch }));
     }
     props.append(
@@ -373,6 +528,7 @@ export function createMapBuilder(E) {
     const ids = new Set(map.data.objects.map((o) => o.id));
     const o = newMapObject(st.placing.type, spot.x, spot.z, ids);
     o.y = +spot.y.toFixed(3);
+    o.folder = st.folder;
     o.ry = Math.round(R2D(fc.yaw) / 15) * 15; // de frente para a câmera
     o.ry = ((o.ry + 540) % 360) - 180;
     if (st.placing.type === 'model') { o.model = st.placing.model; o.name = o.model.replace(/\.[^.]+$/, ''); }
@@ -579,6 +735,8 @@ export function createMapBuilder(E) {
   async function start() {
     if (!map) { say('O jogo não passou os objetos do mapa para o editor.', 'err'); return; }
     st.on = true;
+    map.setEditing?.(true);
+    applyHidden();
     E.hide();
     document.exitPointerLock?.();
     layer.style.display = 'block';
@@ -597,6 +755,7 @@ export function createMapBuilder(E) {
     if (!st.on) return;
     if (saveTimer) saveNow();
     st.on = false;
+    map.setEditing?.(false);
     stopPlacing();
     gizmo.detach(); helper.visible = false;
     layer.style.display = 'none';
@@ -617,14 +776,29 @@ export function createMapBuilder(E) {
         button('✏️ Editar no mundo', () => start(), 'go')),
       el('div', { class: 'ed-note' }, 'Monte o cenário dentro do jogo: greybox (caixas, rampas, plataformas...) para testar o espaço, ou modelos importados. Tudo tem colisão e dá para subir em cima. Salva sozinho e vale para todos.'));
     if (objs.length) {
-      const list = el('div', { style: 'max-height:220px;overflow:auto;display:grid;grid-template-columns:1fr auto auto auto;gap:3px 10px;align-items:center' });
-      for (const o of objs) {
-        const T = MAP_TYPES[o.type];
-        list.append(el('span', {}, `${T.icon} ${o.name || T.name}`), el('span', { class: 'ed-sub' }, `${o.x.toFixed(1)}, ${o.z.toFixed(1)}`),
-          el('button', { class: 'ed-mini', onclick: () => { start(); select_(o.id); } }, 'editar'),
-          el('button', { class: 'ed-mini', onclick: () => { map.remove(o.id); saveNow(); E.tabs.map?.onShow?.(); } }, '✕'));
+      // agrupado por pasta (cada pasta abre/fecha)
+      const wrap = el('div', { style: 'max-height:260px;overflow:auto' });
+      const groupsBy = new Map();
+      for (const o of objs) { const k = o.folder || ''; if (!groupsBy.has(k)) groupsBy.set(k, []); groupsBy.get(k).push(o); }
+      const keys = [...new Set([...(map.data.folders || []), ...groupsBy.keys()])].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+      for (const k of keys) {
+        const list = groupsBy.get(k) || [];
+        const det = el('details', { style: 'margin:2px 0' }, el('summary', { style: 'cursor:pointer' }, `${k ? '📁 ' + k.replace(/\//g, ' › ') : '🗺 sem pasta'} `, el('span', { class: 'ed-sub' }, `(${list.length})`)));
+        det.addEventListener('toggle', () => {
+          if (!det.open || det.dataset.done) return;
+          det.dataset.done = '1';
+          const grid = el('div', { style: 'display:grid;grid-template-columns:1fr auto auto auto;gap:3px 10px;align-items:center;padding:3px 0 6px 18px' });
+          for (const o of list) {
+            const T = MAP_TYPES[o.type];
+            grid.append(el('span', {}, `${T.icon} ${o.name || T.name}`), el('span', { class: 'ed-sub' }, `${o.x.toFixed(1)}, ${o.z.toFixed(1)}`),
+              el('button', { class: 'ed-mini', onclick: () => { start(); select_(o.id); } }, 'editar'),
+              el('button', { class: 'ed-mini', onclick: () => { map.remove(o.id); saveNow(); E.tabs.map?.onShow?.(); } }, '✕'));
+          }
+          det.append(grid);
+        });
+        wrap.append(det);
       }
-      box.append(list);
+      box.append(wrap);
     }
     page.append(box);
   }

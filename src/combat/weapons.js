@@ -167,7 +167,7 @@ export function registerWeapon(def) { WEAPONS[def.id] = def; }
 // ---------------------------------------------------------------------------
 export function createWeaponHolder(model, { start = 'fists', owned = ['fists', 'sword'] } = {}) {
   // sockets: mão direita (arma em uso) e costas (arma guardada)
-  if (!model.handR) { model.handR = new THREE.Group(); model.handR.position.set(0, -0.66, 0.02); model.armR.add(model.handR); }
+  if (!model.handR) { model.handR = new THREE.Group(); model.handR.position.set(0, model.handY ?? -0.66, 0.02); (model.elbowR || model.armR).add(model.handR); }
   if (!model.back) { model.back = new THREE.Group(); model.torso.add(model.back); }
   const meshes = {};
   let current = start;

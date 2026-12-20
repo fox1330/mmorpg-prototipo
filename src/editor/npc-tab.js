@@ -4,10 +4,15 @@ import { buildNpcModel } from '../npcs.js';
 import { normalizeNpc, MODES, HATS, BUILDS } from '../npcdata/index.js';
 import { terrainHeight } from '../terrain.js';
 import { createPlacer } from './placer.js';
+import { createModelLookEditor } from './model-look.js';
+import { createModelSkin } from '../modelskin/skin.js';
+import { NPC_SLOTS } from '../modelskin/defaults.js';
 
 // ---------------------------------------------------------------------------
 // Aba NPCs do editor: cria e edita os aldeões do jogo.
 //   • Aparência: cores, chapéu, tamanho, saia/avental — com pré-visualização girando ao lado;
+//   • Modelo importado (opcional): FBX/GLB/GLTF/OBJ + qual animação é cada estado (parado, andando,
+//     conversando, no ar...) — o mesmo bloco da aba Criaturas do jogo (editor/model-look.js);
 //   • Movimento: anda pelo vilarejo (caminhos, casas, dorme) · anda por aí perto de um ponto ·
 //     sempre parado no ponto (ponto = onde o jogador está agora, ou digitado);
 //   • Falas (uma por linha);
@@ -28,6 +33,9 @@ export function createNpcTab(E) {
   let dirty = false;
   const mark = (v = true) => { dirty = v; saveBtn.disabled = !dirty; saveBtn.textContent = dirty ? '💾 Salvar NPCs (alterado)' : '💾 Salvar NPCs'; };
   const saveBtn = button('💾 Salvar NPCs', () => save(), 'pri');
+  // modelo importado: o formulário redesenha quando o arquivo termina de carregar
+  const ml = createModelLookEditor(E, { onChange: () => mark(), onModel: (look, fit) => { if (fit && pskin) pskin.applyLook(); else rebuildPreview(); } });
+  const redraw = () => { const k = formEl.scrollTop; renderForm(); formEl.scrollTop = k; };
   saveBtn.disabled = true;
 
   function load() {
@@ -38,6 +46,7 @@ export function createNpcTab(E) {
   }
   async function save() {
     try {
+      for (const n of list) if (n.look) await ml.commit(n.look); // arquivos novos do modelo primeiro
       say('Salvando NPCs...');
       const saved = await api.saveNpcs({ version: 1, npcs: list });
       if (!E.MP) npcs.setDefs(saved); // multiplayer: o servidor manda para todos
@@ -91,7 +100,9 @@ export function createNpcTab(E) {
 
   // ---------- pré-visualização ----------
   const view = el('canvas', { width: 240, height: 320, style: 'width:240px;height:320px;border-radius:10px;background:radial-gradient(#2a3442,#141a22)' });
-  let renderer = null, pscene = null, pcam = null, pivot = null, raf = 0, shown = false;
+  let renderer = null, pscene = null, pcam = null, pivot = null, raf = 0, shown = false, pskin = null, last = 0;
+  const pslot = { v: 'idle' };   // estado mostrado na pré-visualização (modelo importado)
+  const slotRow = select(pslot, 'v', 'Animação', Object.entries(NPC_SLOTS));
   function initPreview() {
     renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
@@ -107,14 +118,21 @@ export function createNpcTab(E) {
   function rebuildPreview() {
     const n = list[sel];
     if (!renderer) { try { initPreview(); } catch { return; } }
+    pskin?.dispose(); pskin = null;
     for (const c of [...pivot.children]) { pivot.remove(c); c.traverse((o) => { o.geometry?.dispose(); }); }
     if (!n) return;
-    pivot.add(buildNpcModel(n, sel).model.root);
+    const root = buildNpcModel(n, sel).model.root;
+    pivot.add(root);
+    const A = n.look?.useModel ? ml.assets(n.look) : null;
+    if (A) pskin = createModelSkin(root, n.look, { assets: A });
   }
   function loop() {
     raf = 0;
     if (!shown || !renderer) return;
     pivot.rotation.y += 0.012;
+    const now = performance.now(), dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+    last = now;
+    pskin?.update(dt, pslot.v);
     renderer.render(pscene, pcam);
     raf = requestAnimationFrame(loop);
   }
@@ -197,10 +215,10 @@ export function createNpcTab(E) {
     };
     drawQuests();
 
-    left.append(sId, sMove, sLines, sQ);
+    left.append(sId, ...ml.sections(n, 'look', NPC_SLOTS, 1.75 * n.scale, redraw), sMove, sLines, sQ);
     formEl.append(
       el('div', { style: 'display:flex;gap:18px;align-items:flex-start' },
-        el('div', { style: 'flex-shrink:0' }, view, el('div', { class: 'ed-sub', style: 'text-align:center;margin-top:4px' }, 'pré-visualização')),
+        el('div', { style: 'flex-shrink:0;width:240px' }, view, el('div', { class: 'ed-sub', style: 'text-align:center;margin-top:4px' }, 'pré-visualização'), n.look?.useModel ? slotRow : null),
         el('div', { style: 'flex:1;min-width:0' }, nameRow, left)));
     rebuildPreview();
   }

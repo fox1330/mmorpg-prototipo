@@ -11,6 +11,9 @@ import { invalidate } from '../collision.js';
 //   w, h, d: tamanho (m). Formas simples: o próprio tamanho. Modelo: tamanho da COLISÃO.
 //   model (arquivo em assets/creatures/models/), size (altura do modelo, m)
 //   color, grid (quadriculado de greybox), solid (bloqueia), shape: 'auto' | 'box' | 'circle' | 'none'
+//   look: acabamento das formas simples ('' = liso · janelas · asfalto · calcada · grama · faixa · telhado · agua)
+//   folder: pasta no editor ('' = sem pasta; 'Cidade/Prédios' = subpasta). Só organiza, não muda o jogo.
+// Arquivo também guarda folders: [caminhos] (para pastas vazias continuarem existindo).
 // ---------------------------------------------------------------------------
 
 export const MAP_TYPES = {
@@ -32,7 +35,12 @@ export const MAP_OBJECT_DEFAULTS = {
   w: 2, h: 2, d: 2,
   model: '', size: 2,
   color: '#8f98a3', grid: true, solid: true, shape: 'auto',
+  look: '', folder: '',
 };
+// acabamentos (desenhados em src/map/index.js)
+export const MAP_LOOKS = { '': 'Liso', janelas: 'Prédio (janelas)', asfalto: 'Asfalto', calcada: 'Calçada (lajotas)', grama: 'Grama', faixa: 'Faixa tracejada', telhado: 'Telhado (telhas)', agua: 'Água' };
+// caminho de pasta limpo: 'A / B/' → 'A/B'
+export const cleanFolder = (s) => String(s || '').split('/').map((p) => p.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40)).filter(Boolean).slice(0, 6).join('/');
 const SHAPES = ['auto', 'box', 'circle', 'none'];
 
 const isObj = (o) => o && typeof o === 'object' && !Array.isArray(o);
@@ -49,6 +57,8 @@ export function normalizeMapObject(o, i = 0) {
   }
   if (!MAP_TYPES[out.type]) out.type = 'box';
   if (!SHAPES.includes(out.shape)) out.shape = 'auto';
+  if (!(out.look in MAP_LOOKS)) out.look = '';
+  out.folder = cleanFolder(out.folder);
   out.id = String(out.id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'o' + (i + 1);
   out.model = safeFile(out.model);
   out.w = clamp(out.w, 0.05, 500); out.h = clamp(out.h, 0.02, 300); out.d = clamp(out.d, 0.05, 500);
@@ -60,13 +70,18 @@ export function normalizeMapObject(o, i = 0) {
 export function normalizeMap(data) {
   const list = Array.isArray(data?.objects) ? data.objects : [];
   const ids = new Set();
-  const objects = list.slice(0, 3000).map((o, i) => {
+  const objects = list.slice(0, 6000).map((o, i) => {
     const n = normalizeMapObject(o, i);
     while (ids.has(n.id)) n.id += '_';
     ids.add(n.id);
     return n;
   });
-  return { version: 1, objects };
+  // pastas: as salvas + as usadas pelos objetos (e todas as pastas-mãe delas)
+  const folders = new Set();
+  const addPath = (p) => { const parts = cleanFolder(p).split('/').filter(Boolean); for (let i = 1; i <= parts.length; i++) folders.add(parts.slice(0, i).join('/')); };
+  for (const f of Array.isArray(data?.folders) ? data.folders.slice(0, 500) : []) if (typeof f === 'string') addPath(f);
+  for (const o of objects) if (o.folder) addPath(o.folder);
+  return { version: 1, folders: [...folders].sort((a, b) => a.localeCompare(b)), objects };
 }
 // objeto novo de um tipo, no ponto (x, z)
 export function newMapObject(type, x, z, ids = new Set()) {

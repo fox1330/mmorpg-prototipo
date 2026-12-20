@@ -5565,6 +5565,162 @@
           ]
         }
       ]
+    },
+    {
+      "id": "cutscene-nova-2",
+      "name": "boss spawnando",
+      "duration": 10,
+      "fps": 30,
+      "bars": 0.11,
+      "hideHud": true,
+      "skippable": true,
+      "freeze": true,
+      "protect": true,
+      "hideNpcs": false,
+      "hideCreatures": false,
+      "after": "back",
+      "ax": 0,
+      "az": 0,
+      "ary": 0,
+      "next": "",
+      "trigger": {
+        "type": "quest",
+        "key": "KeyL",
+        "x": 0,
+        "z": 0,
+        "r": 5,
+        "ref": "",
+        "repeat": "session",
+        "delay": 0
+      },
+      "actors": [
+        {
+          "id": "aimvsb18v",
+          "name": "Boss",
+          "kind": "creature",
+          "ref": "",
+          "x": -7.14,
+          "y": 1.94,
+          "z": 54.23,
+          "ry": 121,
+          "scale": 1,
+          "ground": false,
+          "hidden": false,
+          "skin": "#f0c9a0",
+          "cloth": "#8a3030",
+          "pants": "#2a2a35",
+          "weapon": "fists",
+          "shape": "box",
+          "color": "#8a94a8",
+          "w": 1,
+          "h": 1,
+          "d": 1,
+          "glow": 0,
+          "size": 2,
+          "yaw": 0
+        }
+      ],
+      "tracks": [
+        {
+          "id": "tisp0286o",
+          "type": "camera",
+          "actor": "",
+          "name": "",
+          "mute": false,
+          "lock": false,
+          "smooth": true,
+          "keys": [
+            {
+              "id": "kit5mmqtw",
+              "t": 0,
+              "ease": "smooth",
+              "attach": "",
+              "turn": false,
+              "x": 4.32,
+              "y": 3.3,
+              "z": 44.52,
+              "look": "",
+              "lookY": 1.3,
+              "yaw": 116.39,
+              "pitch": -2.31,
+              "roll": 0,
+              "fov": 60,
+              "sway": 0
+            },
+            {
+              "id": "kj3xo1ug7",
+              "t": 2.5333,
+              "ease": "smooth",
+              "attach": "",
+              "turn": false,
+              "x": -8.21,
+              "y": 4.05,
+              "z": 25.63,
+              "look": "",
+              "lookY": 1.3,
+              "yaw": 163.56,
+              "pitch": -4.04,
+              "roll": 0,
+              "fov": 60,
+              "sway": 0
+            },
+            {
+              "id": "kj2s2rt7",
+              "t": 5.2333,
+              "ease": "smooth",
+              "attach": "",
+              "turn": false,
+              "x": -27.92,
+              "y": 4.05,
+              "z": 43.52,
+              "look": "",
+              "lookY": 1.3,
+              "yaw": -133,
+              "pitch": -4,
+              "roll": 0,
+              "fov": 60,
+              "sway": 0
+            }
+          ]
+        },
+        {
+          "id": "tiogfi2fr",
+          "type": "fx",
+          "actor": "",
+          "name": "",
+          "mute": false,
+          "lock": false,
+          "smooth": false,
+          "keys": []
+        },
+        {
+          "id": "tiow7246s",
+          "type": "screen",
+          "actor": "",
+          "name": "",
+          "mute": false,
+          "lock": false,
+          "smooth": false,
+          "keys": [
+            {
+              "id": "kiow7256u",
+              "t": 0,
+              "ease": "smooth",
+              "fade": 1,
+              "color": "#000000",
+              "bars": 0
+            },
+            {
+              "id": "kird6m7oz",
+              "t": 3.5,
+              "ease": "smooth",
+              "fade": 0,
+              "color": "#000000",
+              "bars": 0
+            }
+          ]
+        }
+      ]
     }
   ]
 }

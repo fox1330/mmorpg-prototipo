@@ -25,6 +25,8 @@
 //   tip    instrução que aparece num cartão enquanto ele é o objetivo da vez ({light}, {dodge}... viram as teclas)
 //   praise frase ao cumprir     scene  id da cutscene que toca quando ele vira o objetivo da vez
 //   say    (objetivo "falar com") o que o aldeão responde nessa conversa
+//   spawn  [invocação, ...] criaturas de verdade que surgem quando ele passa a valer (src/summon.js):
+//          { ref: id do catálogo | 'game:boss:<id>' | 'game:kheigar' | 'game:werewolf', count, at: 'near'|'point', x, z, dist, spread }
 // Campos extras da quest:
 //   auto: true         começa sozinha assim que der (sem falar com ninguém; ex.: a primeira quest do jogo)
 //   ask / askLabel     pergunta e botão na hora de entregar (padrão: "Fez tudo o que eu pedi?" / "Entregar")
@@ -40,6 +42,7 @@
 // ---------------------------------------------------------------------------
 
 import { ECONOMY, formatMoney, addMoney } from '../economy/index.js';
+import { normalizeSummons } from '../summon.js';
 
 export const QUEST_DEFAULTS = {
   enabled: true,
@@ -47,7 +50,7 @@ export const QUEST_DEFAULTS = {
   giveRange: 4,       // m: distância do aldeão para aceitar/entregar (servidor confere)
   xpMul: 1,           // multiplica o XP de todas as recompensas
   tracker: true,      // lista de quests no canto da tela
-  guide: true,        // cartão de lição dos tutoriais (instrução com as teclas)
+  guide: false,       // cartão de lição dos tutoriais no topo da tela (desligado: a instrução vai para a lista lateral)
   markers: true,      // ! e ? sobre os aldeões, itens para coletar, destino no mapa
 };
 
@@ -65,6 +68,8 @@ function normObjective(o) {
   const out = normBase(o);
   for (const k of ['tip', 'praise', 'scene', 'say']) if (o?.[k]) out[k] = str(o[k]).slice(0, 600);
   if (o?.with) out.with = true; // vale ao mesmo tempo que o anterior (quest em ordem)
+  const sp = normalizeSummons(o?.spawn);
+  if (sp.length) out.spawn = sp;
   return out;
 }
 function normBase(o) {

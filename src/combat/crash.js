@@ -7,7 +7,7 @@ import { terrainHeight } from '../terrain.js';
 // cratera escura e pedras voando (instanciadas, com gravidade e quique no chão).
 //
 //   const crash = createCrashFx({ scene, fx })
-//   crash.spawn({ pos, normal, speed, kind })   kind: 'wall' | 'ground'
+//   crash.spawn({ pos, normal, speed, kind, through })   kind: 'wall' | 'ground'; through = atravessou (sem rachadura)
 //   crash.update(dt)
 // ---------------------------------------------------------------------------
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -67,7 +67,7 @@ export function createCrashFx({ scene, fx }) {
     items.push({ mesh, mat, t: 0, life, fadeAt, a0: mat.opacity });
   }
 
-  function spawn({ pos, normal, speed = 14, kind = 'ground' }) {
+  function spawn({ pos, normal, speed = 14, kind = 'ground', through = false }) {
     const k = THREE.MathUtils.clamp(speed / 18, 0.7, 3.2);
     const n = normal.clone().normalize();
     const at = pos.clone();
@@ -78,12 +78,14 @@ export function createCrashFx({ scene, fx }) {
     // raios brancos (rápidos) em estilhaços — o "estouro" da referência
     const rayMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     addPlane(shardGeometry(Math.round(16 + 5 * k), 0.9 * k, 3.4 * k, 0.05 * k, 0.16 * k, 0.05), rayMat, at, n, 0.38, 0.0, rnd(0, 6.28));
-    // rachaduras pretas que ficam um tempo
-    const crackMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    addPlane(shardGeometry(Math.round(12 + 6 * k), 0.8 * k, 3 * k, 0.025 * k, 0.1 * k, 0.04), crackMat, at, n, 7, 4.5, rnd(0, 6.28));
-    // cratera escura no centro
-    const holeMat = new THREE.MeshBasicMaterial({ color: 0x14110e, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    addPlane(new THREE.CircleGeometry(0.55 * k, 14), holeMat, at, n, 7, 4.5, 0);
+    // rachaduras pretas que ficam um tempo (atravessou a parede: o buraco de verdade já está lá, sem mancha por cima)
+    if (!through) {
+      const crackMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      addPlane(shardGeometry(Math.round(12 + 6 * k), 0.8 * k, 3 * k, 0.025 * k, 0.1 * k, 0.04), crackMat, at, n, 7, 4.5, rnd(0, 6.28));
+      // cratera escura no centro
+      const holeMat = new THREE.MeshBasicMaterial({ color: 0x14110e, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      addPlane(new THREE.CircleGeometry(0.55 * k, 14), holeMat, at, n, 7, 4.5, 0);
+    }
 
     // poeira
     const tan1 = new THREE.Vector3().crossVectors(n, Math.abs(n.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();

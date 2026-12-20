@@ -6,6 +6,7 @@ import { ELEMENTS, elementInfo } from './powers/elements.js';
 import { CLOUD_MODES } from './clouds.js';
 import { buildCombatPanel } from './combat/panel.js';
 import { buildCameraPanel } from './camera-panel.js';
+import { GAIT } from './anim/gait.js';
 
 // ---------------------------------------------------------------------------
 // Painel dev: abas no topo, busca, visual escuro e compacto.
@@ -335,7 +336,7 @@ GUI.prototype.add = function (...a) {
 };
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ character = null, unlocks = null, training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ character = null, unlocks = null, worldEvents = null, training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, mapCarve = null, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -383,6 +384,7 @@ export function createDevPanel({ character = null, unlocks = null, training, cut
   expandable(fsky.add(dn, 'sunIntensity', 0, 6, 0.05).name('Intensidade do sol'));
   expandable(fsky.add(dn, 'moonIntensity', 0, 2, 0.01).name('Intensidade da lua'));
   fsky.add(dn, 'stars', 0, 2, 0.01).name('Estrelas');
+  fsky.add(dn, 'nightLight', 0, 2, 0.01).name('Claridade da noite');
   const jump = (h) => () => { dn.time = h; };
   fsky.add({ f: jump(6) }, 'f').name('Ir para amanhecer (6h)');
   fsky.add({ f: jump(12) }, 'f').name('Ir para meio-dia (12h)');
@@ -523,6 +525,16 @@ export function createDevPanel({ character = null, unlocks = null, training, cut
   expandable(fn.add(npcs.settings, 'windForce', 0.1, 4, 0.05).name('Força do arrasto'));
   fn.add({ go: () => npcs.respawn() }, 'go').name('Reposicionar aldeões');
 
+  // eventos do mundo (src/events/): chuva de estrelas, baú, fenda, colosso. Desligados por padrão; só no jogo solo
+  if (worldEvents) {
+    const fe = world.addFolder('Eventos do mundo'), es = worldEvents.settings;
+    fe.add(es, 'enabled').name('Ativo');
+    fe.add(es, 'firstDelay', 0, 600, 5).name('1º evento depois de (s)');
+    fe.add(es, 'minGap', 10, 1200, 5).name('Intervalo mínimo (s)');
+    fe.add(es, 'maxGap', 10, 1800, 5).name('Intervalo máximo (s)');
+    fe.add(es, 'rewardMul', 0, 5, 0.1).name('Recompensa (x)');
+    fe.close();
+  }
   const fw = world.addFolder('Vento');
   expandable(fw.add(wind, 'strength', 0, 3, 0.01).name('Intensidade').listen());
   fw.add(wind, 'direction', 0, 360, 1).name('Direção base (°)');
@@ -586,6 +598,33 @@ export function createDevPanel({ character = null, unlocks = null, training, cut
   fd.add(ds, 'debris').name('Destroços ativos').listen().disable();
   fd.add(destruction, 'rebuild').name('Reconstruir vilarejo');
   fd.add(destruction, 'clearDebris').name('Limpar destroços');
+
+  // ----- Destruição dos objetos do mapa (cidade etc.; src/map/carve.js) -----
+  if (mapCarve) {
+    const fm = world.addFolder('Destruição do mapa');
+    const cs = mapCarve.carver.settings;
+    fm.add(cs, 'enabled').name('Ativa');
+    expandable(fm.add(cs, 'radiusMul', 0.1, 4, 0.05).name('Tamanho das crateras'));
+    expandable(fm.add(cs, 'maxRadius', 0.5, 15, 0.1).name('Cratera máxima (m)'));
+    expandable(fm.add(cs, 'minRadius', 0.1, 5, 0.05).name('Golpe mínimo (m)'));
+    fm.add(cs, 'cell', 0.5, 3, 0.25).name('Tamanho do cubinho (m)');
+    fm.add(cs, 'minHeight', 0, 3, 0.05).name('Altura mín. p/ quebrar');
+    expandable(fm.add(cs, 'looseMax', 0, 2000, 10).name('Pedaços soltos caem até (cubos)'));
+    expandable(fm.add(cs, 'regen', 0, 1800, 10).name('Reconstrói após (s, 0 = nunca)'));
+    fm.add(cs, 'debris').name('Pedaços voando');
+    expandable(fm.add(cs, 'debrisMax', 0, 120, 1).name('Pedaços por golpe'));
+    expandable(fm.add(cs, 'debrisLife', 1, 30, 0.5).name('Vida dos pedaços (s)'));
+    fm.add(cs, 'interior').name('Prédios ocos (interior)');
+    fm.add(cs, 'floorH', 2.2, 6, 0.1).name('Altura do andar (m)');
+    expandable(fm.add(cs, 'breakSpeed', 12, 200, 1).name('Arremesso atravessa a partir de (m/s)'));
+    fm.add(cs, 'plowRadius', 0.6, 3, 0.05).name('Largura do buraco do arremesso (m)');
+    expandable(fm.add(cs, 'plowLoss', 0, 60, 0.5).name('Freio por metro de parede (m/s)'));
+    expandable(fm.add(cs, 'plowStop', 2, 100, 1).name('Para de atravessar abaixo de (m/s)'));
+    fm.add(cs, 'damaged').name('Objetos danificados').listen().disable();
+    fm.add(cs, 'colliders').name('Colisores dos danificados').listen().disable();
+    fm.add(mapCarve, 'rebuild').name('Reconstruir mapa');
+    fm.add(mapCarve, 'clearDebris').name('Limpar pedaços');
+  }
 
   // ----- Cutscenes (src/cutscene/; para criar e editar: F4 → Cutscenes) -----
   if (cutscenes) {
@@ -781,6 +820,7 @@ export function createDevPanel({ character = null, unlocks = null, training, cut
     const fu = pw.addFolder('Desbloqueio de poderes'), us = unlocks;
     fu.add(us, 'enabled').name('Ativo (desligado: tudo liberado)');
     fu.add(us, 'oneElement').name('Só o elemento do personagem');
+    fu.add(us, 'popups').name('Avisos de desbloqueio (popup)');
     fu.add(us, 'slot1Quest').name('Tecla 1: quest');
     fu.add(us, 'slot1Step', 0, 10, 1).name('Tecla 1: a partir do objetivo');
     fu.add(us, 'slot2Level', 1, 100, 1).name('Tecla 2: level');
@@ -825,7 +865,7 @@ export function createDevPanel({ character = null, unlocks = null, training, cut
     const ps = powers.settings, pfx = powers.fx.settings;
     const fpe = pw.addFolder('Efeitos');
     if (powerUp) {
-      const fu = pw.addFolder('Power Up  ·  segurar 4'), us = powerUp.settings;
+      const fu = pw.addFolder('Power Up  ·  segurar Z'), us = powerUp.settings;
       fu.add(us, 'enabled').name('Ativo');
       expandable(fu.add(us, 'maxHold', 2, 30, 0.5).name('Tempo máximo (s)'));
       expandable(fu.add(us, 'minHold', 0, 3, 0.05).name('Tempo mínimo (s)'));
@@ -878,6 +918,7 @@ export function createDevPanel({ character = null, unlocks = null, training, cut
     fp.add(ps, 'element', Object.fromEntries(powers.elements.map((id) => [`${ELEMENTS[id]?.icon || ''} ${ELEMENTS[id]?.name || id}`, id]))).name('Elemento ativo').listen();
     fp.add(ps, 'noCooldown').name('Sem recarga');
     fp.add(ps, 'hud').name('Mostrar barra');
+    fp.add(ps, 'showLocked').name('Barra: mostrar bloqueados (cadeado)');
     fp.add(ps, 'crosshair').name('Mostrar mira');
     fp.add(ps, 'followFocus').name('Poderes vão no alvo travado');
     expandable(fp.add(ps, 'damage', 0, 4, 0.05).name('Dano nas casas (x)'));
@@ -984,6 +1025,10 @@ export function createDevPanel({ character = null, unlocks = null, training, cut
   if (health) {
     const hs = health.settings;
     const me = health.entities.find((e) => e.kind === 'player');
+    // animação do corpo (anim/gait.js): vale para jogador, NPCs e bonecos
+    const fan = life.addFolder('Animação do corpo');
+    for (const [k, n] of [['cadence', 'Passos por segundo (x)'], ['stride', 'Tamanho do passo (x)'], ['armSwing', 'Balanço dos braços (x)'], ['bounce', 'Sobe e desce do corpo (x)'],
+      ['lean', 'Inclinação (correr, curva) (x)'], ['twist', 'Giro dos ombros (x)'], ['knees', 'Dobra dos joelhos (x)'], ['landing', 'Agachada ao aterrissar (x)'], ['idle', 'Respiração parado (x)']]) fan.add(GAIT, k, 0, 2, 0.05).name(n);
     const fme = life.addFolder('Jogador');
     fme.add(hs, 'godMode').name('Invencível');
     expandable(fme.add(hs, 'playerHp', 1, 1000, 1).name('Vida máxima'));

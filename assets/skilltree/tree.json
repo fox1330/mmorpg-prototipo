@@ -1,0 +1,397 @@
+{
+  "version": 1,
+  "tabs": [
+    {
+      "id": "combate",
+      "name": "Combate",
+      "icon": "⚔️",
+      "nodes": []
+    },
+    {
+      "id": "habilidades",
+      "name": "Habilidades",
+      "icon": "🦘",
+      "nodes": [
+        {
+          "id": "dash",
+          "name": "Dash no ar",
+          "icon": "💨",
+          "desc": "No ar, aperte Shift para dar um impulso na direção em que está andando.",
+          "branch": "Movimento",
+          "requires": [],
+          "level": 5,
+          "quest": "",
+          "step": 0,
+          "grants": "ability:dash",
+          "auto": false
+        },
+        {
+          "id": "queda-rapida",
+          "name": "Queda rápida",
+          "icon": "☄️",
+          "desc": "No ar, segure Ctrl (ou C) para despencar rápido. Chegando no chão bem rápido, causa um impacto em volta.",
+          "branch": "Movimento",
+          "requires": [
+            "dash"
+          ],
+          "level": 10,
+          "quest": "",
+          "step": 0,
+          "grants": "ability:fastFall",
+          "auto": false
+        },
+        {
+          "id": "super-pulo",
+          "name": "Super pulo",
+          "icon": "🦘",
+          "desc": "No chão, segure Shift + Espaço para carregar e solte para um pulo bem mais alto (com impacto na queda).",
+          "branch": "Movimento",
+          "requires": [
+            "dash"
+          ],
+          "level": 30,
+          "quest": "",
+          "step": 0,
+          "grants": "ability:superJump",
+          "auto": false
+        }
+      ]
+    },
+    {
+      "id": "poderes",
+      "name": "Poderes",
+      "icon": "✨",
+      "nodes": [
+        {
+          "id": "poder-1",
+          "name": "",
+          "icon": "",
+          "desc": "Desperta durante o primeiro desafio do Mestre Baltar.",
+          "branch": "Elemento",
+          "requires": [],
+          "level": 1,
+          "quest": "o-despertar",
+          "step": 2,
+          "grants": "slot:1",
+          "auto": true
+        },
+        {
+          "id": "poder-2",
+          "name": "",
+          "icon": "",
+          "desc": "Uma lição do Mestre Baltar.",
+          "branch": "Elemento",
+          "requires": [
+            "poder-1"
+          ],
+          "level": 4,
+          "quest": "chama-interior",
+          "step": 0,
+          "grants": "slot:2",
+          "auto": false
+        },
+        {
+          "id": "poder-3",
+          "name": "",
+          "icon": "",
+          "desc": "",
+          "branch": "Elemento",
+          "requires": [
+            "poder-2"
+          ],
+          "level": 10,
+          "quest": "",
+          "step": 0,
+          "grants": "slot:3",
+          "auto": false
+        },
+        {
+          "id": "fogo-projetil-1",
+          "name": "",
+          "icon": "",
+          "desc": "Lança uma pequena esfera de fogo contra o inimigo. Desperta durante o primeiro desafio do Mestre Baltar.",
+          "branch": "Projétil",
+          "requires": [],
+          "level": 1,
+          "quest": "o-despertar",
+          "step": 2,
+          "grants": "power:fogo-projetil-1",
+          "auto": true
+        },
+        {
+          "id": "fogo-projetil-2",
+          "name": "",
+          "icon": "",
+          "desc": "O projétil explode ao atingir o alvo, causando dano numa pequena área.",
+          "branch": "Projétil",
+          "requires": [
+            "fogo-projetil-1"
+          ],
+          "level": 15,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-projetil-2",
+          "auto": false
+        },
+        {
+          "id": "fogo-projetil-3",
+          "name": "",
+          "icon": "",
+          "desc": "Cria uma grande esfera de fogo. Explode ao atingir um inimigo, ou aperte a tecla de novo para detonar.",
+          "branch": "Projétil",
+          "requires": [
+            "fogo-projetil-2"
+          ],
+          "level": 35,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-projetil-3",
+          "auto": false
+        },
+        {
+          "id": "fogo-punho-1",
+          "name": "",
+          "icon": "",
+          "desc": "Envolve os punhos em fogo: por um tempo, seus golpes causam mais dano e queimam. Uma lição do Mestre Baltar.",
+          "branch": "Punho",
+          "requires": [],
+          "level": 4,
+          "quest": "chama-interior",
+          "step": 0,
+          "grants": "power:fogo-punho-1",
+          "auto": false
+        },
+        {
+          "id": "fogo-punho-2",
+          "name": "",
+          "icon": "",
+          "desc": "Por um tempo, cada golpe que acerta provoca uma pequena explosão.",
+          "branch": "Punho",
+          "requires": [
+            "fogo-punho-1"
+          ],
+          "level": 18,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-punho-2",
+          "auto": false
+        },
+        {
+          "id": "fogo-punho-3",
+          "name": "",
+          "icon": "",
+          "desc": "Concentra uma enorme quantidade de fogo num único soco: explosão devastadora no impacto.",
+          "branch": "Punho",
+          "requires": [
+            "fogo-punho-2"
+          ],
+          "level": 40,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-punho-3",
+          "auto": false
+        },
+        {
+          "id": "fogo-coluna-1",
+          "name": "",
+          "icon": "",
+          "desc": "Cria uma pequena explosão de fogo sob os pés do inimigo mirado.",
+          "branch": "Coluna",
+          "requires": [],
+          "level": 10,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-coluna-1",
+          "auto": false
+        },
+        {
+          "id": "fogo-coluna-2",
+          "name": "",
+          "icon": "",
+          "desc": "Invoca uma coluna de fogo que atinge uma área maior e joga os inimigos para cima.",
+          "branch": "Coluna",
+          "requires": [
+            "fogo-coluna-1"
+          ],
+          "level": 22,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-coluna-2",
+          "auto": false
+        },
+        {
+          "id": "fogo-coluna-3",
+          "name": "",
+          "icon": "",
+          "desc": "Provoca várias erupções seguidas na região mirada.",
+          "branch": "Coluna",
+          "requires": [
+            "fogo-coluna-2"
+          ],
+          "level": 45,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-coluna-3",
+          "auto": false
+        },
+        {
+          "id": "fogo-investida-1",
+          "name": "",
+          "icon": "",
+          "desc": "Uma explosão sob os pés te lança rapidamente para a frente.",
+          "branch": "Investida",
+          "requires": [],
+          "level": 12,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-investida-1",
+          "auto": false
+        },
+        {
+          "id": "fogo-investida-2",
+          "name": "",
+          "icon": "",
+          "desc": "Avança envolto em chamas, causando dano aos inimigos que atravessa.",
+          "branch": "Investida",
+          "requires": [
+            "fogo-investida-1"
+          ],
+          "level": 25,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-investida-2",
+          "auto": false
+        },
+        {
+          "id": "fogo-investida-3",
+          "name": "",
+          "icon": "",
+          "desc": "Salta alto e despenca contra o chão, com uma grande explosão ao aterrissar.",
+          "branch": "Investida",
+          "requires": [
+            "fogo-investida-2"
+          ],
+          "level": 55,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-investida-3",
+          "auto": false
+        },
+        {
+          "id": "fogo-laminas-1",
+          "name": "",
+          "icon": "",
+          "desc": "Cria uma lâmina de fogo lançada contra o inimigo.",
+          "branch": "Lâminas",
+          "requires": [],
+          "level": 16,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-laminas-1",
+          "auto": false
+        },
+        {
+          "id": "fogo-laminas-2",
+          "name": "",
+          "icon": "",
+          "desc": "Lança três lâminas seguidas, que podem atingir alvos diferentes.",
+          "branch": "Lâminas",
+          "requires": [
+            "fogo-laminas-1"
+          ],
+          "level": 30,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-laminas-2",
+          "auto": false
+        },
+        {
+          "id": "fogo-laminas-3",
+          "name": "",
+          "icon": "",
+          "desc": "Cria várias lâminas de fogo que perseguem os inimigos próximos.",
+          "branch": "Lâminas",
+          "requires": [
+            "fogo-laminas-2"
+          ],
+          "level": 60,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-laminas-3",
+          "auto": false
+        },
+        {
+          "id": "fogo-dominio-1",
+          "name": "",
+          "icon": "",
+          "desc": "Por um tempo, deixa um rastro de fogo no chão que queima os inimigos.",
+          "branch": "Domínio",
+          "requires": [],
+          "level": 20,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-dominio-1",
+          "auto": false
+        },
+        {
+          "id": "fogo-dominio-2",
+          "name": "",
+          "icon": "",
+          "desc": "Cobre de chamas a região mirada por alguns segundos.",
+          "branch": "Domínio",
+          "requires": [
+            "fogo-dominio-1"
+          ],
+          "level": 35,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-dominio-2",
+          "auto": false
+        },
+        {
+          "id": "fogo-dominio-3",
+          "name": "",
+          "icon": "",
+          "desc": "Transforma uma grande área em volta num campo de combustão, com dano contínuo e explosões periódicas.",
+          "branch": "Domínio",
+          "requires": [
+            "fogo-dominio-2"
+          ],
+          "level": 70,
+          "quest": "",
+          "step": 0,
+          "grants": "power:fogo-dominio-3",
+          "auto": false
+        },
+        {
+          "id": "power-up",
+          "name": "Power Up",
+          "icon": "💥",
+          "desc": "Segure Z para juntar poder: por um tempo, golpes e técnicas ficam maiores e mais fortes.",
+          "branch": "Power Up",
+          "requires": [],
+          "level": 50,
+          "quest": "",
+          "step": 0,
+          "grants": "ability:powerUp",
+          "auto": false
+        },
+        {
+          "id": "transformacao",
+          "name": "Transformação",
+          "icon": "🐯",
+          "desc": "Com o Power Up carregado até o máximo, ao soltar você se transforma: fica maior, mais forte e mais resistente. Aperte Z duas vezes seguidas para voltar ao normal.",
+          "branch": "Power Up",
+          "requires": [
+            "power-up"
+          ],
+          "level": 60,
+          "quest": "",
+          "step": 0,
+          "grants": "ability:transform",
+          "auto": false
+        }
+      ]
+    }
+  ]
+}

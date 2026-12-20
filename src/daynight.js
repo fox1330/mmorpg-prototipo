@@ -12,11 +12,11 @@ const C = (hex) => new THREE.Color(hex);
 const PAL = {
   dayZenith: C(0x2f6fd0), dayHorizon: C(0xa8cdf0),
   sunsetZenith: C(0x3d5290), sunsetHorizon: C(0xf0a070),
-  nightZenith: C(0x02040c), nightHorizon: C(0x0c1428),
+  nightZenith: C(0x050c22), nightHorizon: C(0x1a2a4a),
   sunDay: C(0xfff1d6), sunLow: C(0xff9a50),
-  moon: C(0x9fb4ff),
-  hemiDay: C(0xbfd9ff), hemiNight: C(0x2a3a66),
-  groundDay: C(0x4a6b2a), groundNight: C(0x0d1408),
+  moon: C(0xb4c6ff),
+  hemiDay: C(0xbfd9ff), hemiNight: C(0x5066a0),
+  groundDay: C(0x4a6b2a), groundNight: C(0x1e2a24),
 };
 
 const smooth = THREE.MathUtils.smoothstep;
@@ -29,7 +29,8 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
     sunHeight: 62,     // altura máxima do sol ao meio-dia (graus)
     direction: 25,     // direção do nascente/poente (graus)
     sunIntensity: 2.6,
-    moonIntensity: 0.4,
+    moonIntensity: 0.9,
+    nightLight: 1.0,   // claridade da noite (luz ambiente azulada; 0 = breu)
     stars: 1.0,
   };
 
@@ -109,13 +110,16 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
 
     hemiLight.color.copy(PAL.hemiNight).lerp(PAL.hemiDay, state.day).lerp(PAL.sunsetHorizon, state.sunset * 0.3);
     hemiLight.groundColor.copy(PAL.groundNight).lerp(PAL.groundDay, state.day);
-    hemiLight.intensity = (0.35 + 0.65 * state.day) * (1 - 0.35 * state.storm);
+    // noite: luz ambiente azul clara o bastante para enxergar o caminho (nightLight)
+    const nightAmb = 0.55 * settings.nightLight;
+    hemiLight.intensity = (nightAmb + (1 - nightAmb) * state.day) * (1 - 0.35 * state.storm);
 
     if (scene.fog) scene.fog.color.copy(state.horizon).multiplyScalar(0.95);
 
     // superfícies com shader próprio (grama, folhas)
     const tint = env.uniforms.uLightTint.value;
-    tint.setRGB(0.11, 0.14, 0.26).lerp(tmp.setRGB(1, 1, 1), state.day);
+    const nl = Math.min(1, settings.nightLight);
+    tint.setRGB(0.12 + 0.2 * nl, 0.15 + 0.23 * nl, 0.27 + 0.27 * nl).lerp(tmp.setRGB(1, 1, 1), state.day);
     tint.multiply(tmp.setRGB(1, 1, 1).lerp(tmp.clone().setRGB(1.05, 0.8, 0.62), state.sunset));
     tint.multiplyScalar(1 - 0.35 * state.storm);
 

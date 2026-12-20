@@ -310,6 +310,12 @@ export function createBoss(def, { id, scene, colliders, health, emit = () => {},
     }
     if (st.mode === 'dead') p = def.deathPose(st.deadT, p);
     model.apply(p);
+    // modelo importado (editor → Criaturas do jogo): st.skin é ligado pelo navegador (main.js)
+    if (st.skin) {
+      const a = st.attack;
+      const slot = st.mode === 'dead' ? 'death' : st.mode === 'intro' || a?.def?.id === 'roar' ? 'intro' : a ? 'attack' : spd > 0.3 ? 'walk' : 'idle';
+      st.skin.update(dt, slot, { speed: slot === 'walk' ? Math.max(0.6, Math.min(1.8, spd / Math.max(0.5, S.speed))) : 1 });
+    }
     model.root.updateMatrixWorld(true);
     collider.x = st.mode === 'dead' ? 1e6 : st.pos.x; collider.z = st.pos.z;
     collider.r = def.colliderRadius * S.scale; collider.h = def.height * S.scale;

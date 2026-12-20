@@ -145,8 +145,8 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
   core.on('escape', escape);
   core.on('slam', slam);
   // arremessado bateu forte numa parede / no chão
-  function crash({ attacker: att, target: L, kind, speed, x, y, z, nx, ny, nz }) {
-    crashFx.spawn({ pos: V(x, y, z), normal: V(nx, ny, nz), speed, kind });
+  function crash({ attacker: att, target: L, kind, speed, x, y, z, nx, ny, nz, plow }) {
+    crashFx.spawn({ pos: V(x, y, z), normal: V(nx, ny, nz), speed, kind, through: !!plow });
     const big = Math.min(2, speed / 25);
     hud.pop(V(x, y + 0.8, z), 'Impacto!', '#ffd27a');
     wind?.addBlast?.({ x, z, radius: 4 + big * 2, strength: 4, speed: 35, width: 3 });

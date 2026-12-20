@@ -11,10 +11,13 @@
 //                      x, z, facing, radius, speed (m/s andando),
 //           firm: true = nunca sai do lugar com vento/golpes e nunca morre (instrutor, vendedor importante)
 //           falas: lines: [texto, ...],
+//           look: modelo importado (opcional) → src/modelskin/defaults.js (useModel, model, animFiles, anims...)
 //           quests: [id, ...]  quais quests ele dá e recebe (se ausente: as quests cujo "giver" é o nome dele) }
 //
 //   normalizeNpcs(json) → lista limpa · hexNum('#ff8800') → número · DEFAULT_NPCS (os 12 aldeões originais)
 // ---------------------------------------------------------------------------
+import { normalizeModelLook } from '../modelskin/defaults.js';
+
 const num = (v, d) => (Number.isFinite(+v) ? +v : d);
 const str = (v, d = '') => (v == null ? d : String(v));
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -50,6 +53,7 @@ export function normalizeNpc(n, i = 0) {
     lines: lines.length ? lines : ['Olá, viajante!'],
   };
   if (Array.isArray(n?.quests)) out.quests = n.quests.map(String);
+  if (n?.look && (n.look.useModel || n.look.model)) out.look = normalizeModelLook(n.look, 1.75 * out.scale);
   return out;
 }
 

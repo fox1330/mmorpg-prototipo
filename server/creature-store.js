@@ -6,6 +6,7 @@ import { normalizeMap } from '../src/map/defaults.js';
 import { normalizePowerData } from '../src/powers/custom/defaults.js';
 import { normalizeNpcs } from '../src/npcdata/index.js';
 import { normalizeCutscenes } from '../src/cutscene/defaults.js';
+import { normalizeGameModels } from '../src/modelskin/defaults.js';
 
 // ---------------------------------------------------------------------------
 // Catálogo de criaturas no servidor: lê/grava assets/creatures/ (pasta do projeto: vai junto
@@ -19,6 +20,7 @@ import { normalizeCutscenes } from '../src/cutscene/defaults.js';
 //   POST /__creatures/map (JSON) → assets/map/map.json (objetos do mapa: greybox e modelos)
 //   POST /__creatures/npcs (JSON) → assets/creatures/npcs.json (aldeões: aparência, movimento, falas e quests)
 //   POST /__creatures/powers (JSON) → assets/powers/powers.json (poderes e elementos do Criador de poder)
+//   POST /__creatures/models (JSON) → assets/creatures/game-models.json (modelo importado das criaturas do jogo)
 //   POST /__creatures/cutscenes (JSON) → assets/cutscenes/cutscenes.json (editor de cutscenes)
 //   GET  /__creatures/audio → { files } · POST /__creatures/audio?name=x.mp3 (bytes) → assets/cutscenes/audio/
 //   POST /__creatures/file?name=x.glb   (bytes do arquivo)
@@ -34,11 +36,11 @@ export function createCreatureStore({ root, allowed, onChange = () => {} }) {
   const textures = path.join(models, 'textures');
   const CAT = path.join(dir, 'catalog.json'), SPAWNS = path.join(dir, 'spawns.json'), PLAYER = path.join(dir, 'player.json');
   const MAPF = path.join(root, 'assets', 'map', 'map.json');
-  const NPCS = path.join(dir, 'npcs.json');
+  const NPCS = path.join(dir, 'npcs.json'), GMODELS = path.join(dir, 'game-models.json');
   const POWERS = path.join(root, 'assets', 'powers', 'powers.json');
   const CUTS = path.join(root, 'assets', 'cutscenes', 'cutscenes.json'), audio = path.join(root, 'assets', 'cutscenes', 'audio');
   const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
-  const data = { cutscenes: normalizeCutscenes(readJson(CUTS)), catalog: normalizeCatalog(readJson(CAT)), spawns: normalizeSpawns(readJson(SPAWNS)), player: normalizePlayerDef(readJson(PLAYER)), map: normalizeMap(readJson(MAPF)), powers: normalizePowerData(readJson(POWERS)), npcs: normalizeNpcs(readJson(NPCS)) };
+  const data = { cutscenes: normalizeCutscenes(readJson(CUTS)), catalog: normalizeCatalog(readJson(CAT)), spawns: normalizeSpawns(readJson(SPAWNS)), player: normalizePlayerDef(readJson(PLAYER)), map: normalizeMap(readJson(MAPF)), powers: normalizePowerData(readJson(POWERS)), npcs: normalizeNpcs(readJson(NPCS)), models: normalizeGameModels(readJson(GMODELS)) };
 
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   function readBody(req, max, cb) {
@@ -70,11 +72,12 @@ export function createCreatureStore({ root, allowed, onChange = () => {} }) {
     if (!ok) { json(res, 403, { ok: false, error: 'só o administrador pode editar criaturas' }); return true; }
 
     if (route === 'files' && req.method === 'GET') { json(res, 200, { files: listFiles() }); return true; }
-    if ((route === 'catalog' || route === 'spawns' || route === 'player' || route === 'map' || route === 'powers' || route === 'npcs' || route === 'cutscenes') && req.method === 'POST') {
+    if ((route === 'catalog' || route === 'spawns' || route === 'player' || route === 'map' || route === 'powers' || route === 'npcs' || route === 'cutscenes' || route === 'models') && req.method === 'POST') {
       readBody(req, 8e6, (buf) => {
         try {
           const raw = JSON.parse(buf.toString('utf8'));
           if (route === 'catalog') { data.catalog = normalizeCatalog(raw); writeJson(CAT, data.catalog); }
+          else if (route === 'models') { data.models = normalizeGameModels(raw); writeJson(GMODELS, data.models); }
           else if (route === 'npcs') { data.npcs = normalizeNpcs(raw); writeJson(NPCS, { version: 1, npcs: data.npcs }); }
           else if (route === 'powers') { data.powers = normalizePowerData(raw); writeJson(POWERS, data.powers); }
           else if (route === 'cutscenes') { data.cutscenes = normalizeCutscenes(raw); writeJson(CUTS, data.cutscenes); }

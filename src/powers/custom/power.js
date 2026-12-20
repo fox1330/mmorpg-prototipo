@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../../terrain.js';
-import { pushOut, nearby, topOf } from '../../collision.js';
+import { pushOut, nearby, topOf, solidAt } from '../../collision.js';
 import { powerMesh, GEO } from './shader.js';
 import { explosionCfg } from '../explosion.js';
 import { createHold } from '../../combat/hold.js';
@@ -346,7 +346,7 @@ function castCustom(def, ctx, s0) {
         if (p.y < ground(p.x, p.z) + s.size * 0.4) { p.y = ground(p.x, p.z) + 0.3; return 'ground'; }
         if (sh.traveled < 1.5) return false;
         for (const c of nearby(ctx.world.colliders || [], p.x, p.z, 1.5)) {
-          if (c === body.selfCollider || p.y > topOf(c) + 0.2) continue;
+          if (c === body.selfCollider || !solidAt(c, p.y)) continue;
           tmp.copy(p);
           if (pushOut(tmp, s.size * 0.6, c)) { sh.wallN = tmp2.subVectors(tmp, p).setY(0).clone(); return 'wall'; }
         }
@@ -957,7 +957,7 @@ function castCustom(def, ctx, s0) {
     },
     hitsWall(p, r) {
       for (const c of nearby(ctx.world.colliders || [], p.x, p.z, r + 1.5)) {
-        if (c === body.selfCollider || p.y - r > topOf(c)) continue;
+        if (c === body.selfCollider || !solidAt(c, p.y, r)) continue;
         _v.copy(p);
         if (pushOut(_v, r * 0.6, c)) return true;
       }

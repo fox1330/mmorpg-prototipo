@@ -3,6 +3,7 @@ import { normalizeQuest, objectiveText, rewardText, ACTIONS, TARGET_GROUPS } fro
 import { ECONOMY } from '../economy/index.js';
 import { createPlacer } from './placer.js';
 import { listTargets, targetName, legacyTarget } from '../quests/targets.js';
+import { summonFields } from './summon-fields.js';
 
 // ---------------------------------------------------------------------------
 // Aba Quests do editor: cria e edita as quests sem mexer em código nem em JSON.
@@ -12,6 +13,7 @@ import { listTargets, targetName, legacyTarget } from '../quests/targets.js';
 //   • Objetivos: matar · falar com alguém · ir até um lugar · coletar itens (lugares escolhidos
 //     clicando no mapa, igual aos pontos das criaturas);
 //   • Recompensas: XP, pontos de atributo, dinheiro, vida e essência cheias.
+//   • Invocar criaturas: cada objetivo pode fazer criaturas de verdade surgirem quando passa a valer.
 // "Salvar quests" grava assets/quests/quests.json (o mesmo arquivo do editor de JSON do painel dev).
 // ---------------------------------------------------------------------------
 const TYPES = [['kill', '⚔ Derrotar'], ['talk', '💬 Falar com alguém'], ['goto', '🚩 Ir até um lugar'], ['collect', '🌿 Coletar itens'], ['action', '🥊 Fazer uma ação de combate']];
@@ -257,6 +259,8 @@ export function createQuestTab(E) {
       drawSpots();
     }
     if (q.ordered) card.append(...lessonFields(ob, re));
+    card.append(summonFields(ob, 'spawn', { E, onChange: touch, pick,
+      hint: q.ordered ? 'Surgem quando este objetivo vira o da vez (o primeiro: ao aceitar a quest).' : 'Surgem ao aceitar a quest (todos os objetivos valem juntos).' }));
     return card;
   }
 

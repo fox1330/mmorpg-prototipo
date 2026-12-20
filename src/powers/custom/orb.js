@@ -23,8 +23,8 @@ export function orbKind(P) {
   const { def, ctx, s, body, look, vis, mirror } = P;
   const H = ctx.world.health;
   const pos = new THREE.Vector3(), vel = new THREE.Vector3(), want = new THREE.Vector3(), srv = new THREE.Vector3(), tmp = new THREE.Vector3(), dir = look.clone(), last = new THREE.Vector3();
-  let started = false, released = false, life = 0, fade = 0, g = 1, srvG = 1, maxed = false, netT = 0, tickT = 0, windT = 0, houseT = 0, floorT = 0, wallT = 0;
-  let body3 = null, floor = null, glow = null, lens = null, swirl = null, core = null;
+  let started = false, released = false, life = 0, fade = 0, g = 1, srvG = 1, maxed = false, netT = 0, tickT = 0, windT = 0, houseT = 0, floorT = 0, wallT = 0, ripAcc = 0;
+  let body3 = null, floor = null, glow = null, lens = null, swirl = null, core = null, sink = null;
   const holds = []; // { hold, a, r, h } engolidos
   const acc = new Map(), seen = new Map(); // dano juntando · posição no último puxão
   const OUT = 0.45; // segundos para sumir
@@ -63,6 +63,7 @@ export function orbKind(P) {
     P.holdPose(def.lockMove);
     P.burst('impact', pos, 0.5);
     if (vis && def.lens) lens = lensField.add({ pos, radius: 0.01, power: 0, reach: s.lensSize });
+    if (vis && (s.ripRange ?? 0) > 0) sink = vortexField.addSink({ x: pos.x, y: pos.y, z: pos.z, radius: 1, pull: 0, eat: 0.5 });
     if (vis && s.swirl > 0) swirl = vortexField.add({ x: pos.x, y: pos.y, z: pos.z, radius: 1, height: 1, spin: 0, pull: 0, lift: 0, grip: 4 });
     if (released) { released = false; release(); }
   }
@@ -102,6 +103,13 @@ export function orbKind(P) {
     tickT += dt; houseT -= dt;
     const tick = tickT >= 0.1, step = tickT;
     if (tick) tickT = 0;
+    // prédios do mapa: arranca pedaços (e objetos pequenos inteiros) num alcance maior que a sucção
+    const ripR = R * (s.ripRange ?? 0);
+    if (ripR > 0 && ctx.world.mapCarve?.rip && k > 0.5) {
+      ripAcc += dt * (s.rip ?? 0) * (0.5 + 0.5 * g) * k;
+      const n = Math.min(12, Math.floor(ripAcc));
+      if (n > 0) { ripAcc -= n; ctx.world.mapCarve.rip(pos, ripR, { n, r: (s.ripSize ?? 1.4) * Math.sqrt(g) * (0.8 + 0.4 * Math.random()), whole: (s.ripWhole ?? 0) * g }); }
+    }
     if (houseT <= 0 && s.damage > 0) { houseT = 0.4; ctx.world.destruction?.damageAt?.(pos.x, pos.z, R * 0.6, s.damage * 0.4 * k, { sphere: true, y: pos.y, coneCos: -2, minR: 0, dir: null, vTol: Infinity }); }
     if (!H) { if (tick) P.hit({ center: pos, radius: R, power: 0, force: 0, damage: 0, sphere: true }); return; }
     for (let i = holds.length - 1; i >= 0; i--) {
@@ -192,6 +200,7 @@ export function orbKind(P) {
       if (vis) {
         const R = suck(), z = size() * Math.max(0.02, fade), grown = s.growTo > 1 ? (g - 1) / (s.growTo - 1) : 1;
         if (s.wind > 0) wind.setGust(tmp.set(pos.x, P.ground(pos.x, pos.z), pos.z), R * 2, s.wind * fade, 1, R * 1.5);
+        if (sink) Object.assign(sink, { x: pos.x, y: pos.y, z: pos.z, radius: R * (s.ripRange ?? 0) * 1.15, pull: (14 + s.pull * 1.5) * (0.6 + 0.4 * grown) * fade, eat: z * Math.max(0.6, s.coreK) });
         if (swirl) Object.assign(swirl, { x: pos.x, y: pos.y - R * 0.6, z: pos.z, radius: R, height: R * 1.6, spin: 9 * s.swirl * fade, pull: 10 * s.swirl * fade, lift: 5 * s.swirl * fade });
         if (lens) { lens.radius = z; lens.power = s.lensPower * fade; lens.reach = s.lensSize; }
         if (glow?.l) { glow.peak = def.lightPower * (0.6 + 0.4 * g) * fade; glow.l.distance = R * 2; }
@@ -210,6 +219,7 @@ export function orbKind(P) {
       if (glow) glow.t = glow.dur;
       if (lens) lensField.remove(lens);
       if (swirl) vortexField.remove(swirl);
+      if (sink) vortexField.removeSink(sink);
       if (vis && started && s.wind > 0) wind.setGust(pos, 1, 0);
       for (const x of holds.splice(0)) x.hold.release(null);
     },

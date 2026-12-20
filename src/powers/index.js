@@ -29,7 +29,9 @@ import { ELEMENTS, ELEMENT_IDS, elementInfo } from './elements.js';
 //   ctx.net(dados) servidor → navegadores: chega em inst.onNet(dados) do mesmo poder lá
 // Instância (opcional): liveAim (manda a mira ao servidor enquanto dura), recast() (tecla de novo),
 //   onNet(dados), release() (soltou a tecla: poderes seguráveis, ex.: Tornado).
-// Novos poderes: crie um arquivo em powers/<elemento>/ e registre em main.js.
+// Técnicas com níveis: family: 'fogo-punho', tier: 1..3 (mesma tecla). A tecla usa o nível mais alto
+//   liberado (slotPower); a barra mostra só ele. hidden: true = fora da barra e das teclas (só NPCs/cutscenes).
+// Novos poderes: crie um arquivo em powers/<elemento>/ e registre em all.js.
 // ---------------------------------------------------------------------------
 
 const _ray = new THREE.Raycaster();
@@ -46,6 +48,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     force: 1,         // multiplicador global de empurrão
     noCooldown: false,
     hud: true,
+    showLocked: false,  // barra: mostra as técnicas ainda bloqueadas (com cadeado); desligado = só as liberadas
     crosshair: true,
     followFocus: true, // com alvo travado, os poderes vão nele (não na mira)
     element: 'fire',  // elemento ativo (tecla Q troca)
@@ -167,6 +170,8 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       const T = visual(e.pos, e.kind);
       if (T) health.addDot(e, element === 'shock' ? health.settings.shockDps : health.settings.fireDps, T);
     }
+    // objetos do mapa (cidade): cratera só onde o golpe encostou; ondas (reach) quebram onde a frente passa (src/map/carve.js)
+    if (world.mapCarve && damage > 0) count += world.mapCarve.hit(center, radius, { dir, coneCos, minR, power: damage * settings.damage, wave: !!reach || minR > 0, vTol, reach: R });
     for (const h of world.destruction.damageAt(center.x, center.z, radius, damage * settings.damage, opts)) {
       const key = Math.round(h.x) + ',' + Math.round(h.z);
       let p = houseFire.get(key);
@@ -258,11 +263,23 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     if (p.settings.cooldown === undefined) p.settings.cooldown = 1;
     if (!elementOrder.includes(p.element)) elementOrder.push(p.element);
     registry.push(p);
-    hud.add(p);
+    if (!p.hidden) hud.add(p);
     return p;
   }
 
   // tira um poder (poderes do editor trocados ao vivo). Quem já está no ar termina normalmente.
+  // poder que a tecla (slot) do elemento lança agora: o nível mais alto liberado da técnica
+  // (nada liberado: o nível mais baixo, para a barra mostrar o cadeado)
+  function slotPower(element, slot) {
+    let best = null, low = null;
+    for (const p of registry) {
+      if (p.hidden || p.element !== element || p.slot !== slot) continue;
+      if (!low || (p.tier || 1) < (low.tier || 1)) low = p;
+      if ((!world.canUse || world.canUse(p)) && (!best || (p.tier || 1) > (best.tier || 1))) best = p;
+    }
+    return best || low;
+  }
+
   function unregister(id) {
     const i = registry.findIndex((p) => p.id === id);
     if (i < 0) return false;
@@ -353,7 +370,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     const a = new THREE.Vector3().fromArray(aimPt || [0, 0, 0]);
     const fakeCam = { position: caster.position.clone().addScaledVector(d, -4).setY(caster.position.y + 2), getWorldDirection: (v) => v.copy(d) };
     const ray = () => liveRay?.() || { origin: fakeCam.position.clone(), dir: d.clone() };
-    const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife, spare }),
+    const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife, spare: o.spare && spare ? (e) => spare(e) || o.spare(e) : (o.spare || spare) }),
       aimRay: ray, damage: (e, n, o) => (spare?.(e) ? { killed: false } : damageLife(e, n, o, casterLife)), self: casterLife, spare, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
     const s = scaleSettings(p.settings, scale);
     tagPower(caster, p.id);
@@ -407,7 +424,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     if (e.code === 'KeyQ') { cycleElement(1); return; }
     const m = /^(Digit|Numpad)([1-9])$/.exec(e.code);
     if (!m) return;
-    const p = registry.find((x) => x.element === settings.element && x.slot === +m[2]);
+    const p = slotPower(settings.element, +m[2]);
     if (p && use(p)) keyPower.set(e.code, p.id);
   });
 
@@ -486,15 +503,20 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
         bar.style.display = settings.hud ? 'flex' : 'none';
         const E = elementInfo(settings.element);
         elLabel.style.display = settings.hud ? 'block' : 'none';
-        const none = !registry.some((p) => p.element === settings.element);
+        const free = (p) => !world.canUse || world.canUse(p);
+        const none = !registry.some((p) => !p.hidden && p.element === settings.element && (settings.showLocked || free(p)));
         const text = `${E.icon} ${E.name}${none ? ' · sem poderes ainda' : ''}${elementOrder.length > 1 ? '  ·  Q troca' : ''}`;
         if (elLabel.dataset.t !== text) { // só mexe no DOM quando muda
           elLabel.dataset.t = text;
           elLabel.textContent = text;
         }
         cross.style.display = settings.hud && settings.crosshair && !focusPoint() ? 'block' : 'none'; // com alvo focado, a marca do alvo é a mira
+        const shown = new Set();
+        for (const p of slots.keys()) if (p.element === settings.element) { const sp = slotPower(p.element, p.slot); if (settings.showLocked || free(sp)) shown.add(sp); }
         for (const [p, s] of slots) {
-          s.el.style.display = p.element === settings.element ? '' : 'none';
+          const vis = shown.has(p) ? '' : 'none';
+          if (s.el.style.display !== vis) s.el.style.display = vis;
+          if (vis) continue; // escondido: outro elemento ou outro nível da técnica
           const left = settings.noCooldown ? 0 : p.cooldownLeft;
           const k = p.settings.cooldown > 0 ? left / p.settings.cooldown : 0;
           s.cd.style.setProperty('--p', `${k * 100}%`);
@@ -536,5 +558,5 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   function scaleOf(body) { return combineScales(scalers.map((f) => f(body))); }
   function attachPowerUp(pu) { addScale((body) => pu.buffOf(body)); }
 
-  return { get assetBase() { return world.assetBase || ''; }, settings, fx, explosions, ctx, register, unregister, setElements, use, castRemote, deliver, recastRemote, release, releaseRemote, activeOf, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, elements: elementOrder, list: registry, active };
+  return { get assetBase() { return world.assetBase || ''; }, settings, fx, explosions, ctx, register, unregister, setElements, use, castRemote, deliver, recastRemote, release, releaseRemote, activeOf, update, warmup, attachPowerUp, addScale, scaleOf, cycleElement, slotPower, elements: elementOrder, list: registry, active };
 }

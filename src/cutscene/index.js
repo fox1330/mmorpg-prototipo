@@ -4,6 +4,7 @@ import { normalizeCutscenes } from './defaults.js';
 import { createCutsceneRuntime } from './runtime.js';
 import { createCutsceneOverlay } from './overlay.js';
 import { createCutsceneAudio } from './sound.js';
+import { summonAt } from '../summon.js';
 
 // ---------------------------------------------------------------------------
 // Cutscenes no jogo (só navegador): guarda as cenas, decide quando tocam e cuida do jogo enquanto isso.
@@ -20,7 +21,7 @@ const SEEN = 'mmorpg.cutscenes';
 const SKIP_HOLD = 0.9; // segundos segurando para pular
 
 export function createCutscenes(env) {
-  const { MP, player, me, health, npcs, tpc, camera, keybinds, keyboard, powers, creatures, bosses, kheigars, khView, werewolf, animals, dummy, destruction, progress, quests } = env;
+  const { MP, player, me, health, npcs, tpc, camera, keybinds, keyboard, powers, creatures, bosses, kheigars, khView, werewolf, wolfLife, animals, dummy, destruction, progress, quests } = env;
   const settings = { enabled: true, volume: 1 };
   const audio = createCutsceneAudio({ base: () => env.assetBase });
   const overlay = createCutsceneOverlay({ onSkip: () => skip() });
@@ -31,7 +32,8 @@ export function createCutscenes(env) {
   let god0 = false, holdT = -1, inCam = null, yaw0 = 0, pitch0 = 0;
   const played = new Set(); // nesta partida
   const waitingList = [];   // gatilhos com atraso: { id, left }
-  const hooks = { onStart: [], onEnd: [] };
+  // net: multiplayer (net/mp-game.js) — pede ao servidor as criaturas que a cena invoca
+  const hooks = { onStart: [], onEnd: [], net: null };
   // o que a tecla já faz no jogo ('' = livre): o editor avisa, porque a tecla faria as duas coisas
   const keyUse = (code) => [...(keybinds?.list?.().values() || [])].flat().find((a) => a.keys?.includes(code))?.label || '';
 
@@ -112,7 +114,7 @@ export function createCutscenes(env) {
     if (s.trigger.repeat === 'once') markSeen(s.id);
     leaveScene();
     mode = null;
-    for (const k of spawn) worldAction(k);
+    for (const k of spawn) worldAction(k, s.id);
     for (const f of hooks.onEnd) f(s);
     if (next) play(next);
   }
@@ -121,13 +123,18 @@ export function createCutscenes(env) {
   function stop() { if (mode !== 'game') return; leaveScene(); mode = null; }
 
   // ---------- ações no jogo de verdade (solo) ----------
-  function worldAction(k) {
-    if (MP) return;
+  // ref de invocação (src/summon.js) do item "Ação no jogo"
+  const summonRef = (k) => (k.action === 'boss' ? (k.boss === 'kheigar' ? 'game:kheigar' : 'game:boss:' + k.boss) : k.ref);
+  function worldAction(k, sceneId = rt.scene?.id) {
+    if (MP) {
+      // multiplayer: quem invoca é o servidor (confere que a cena tem mesmo esse item)
+      if ((k.action === 'spawn' || k.action === 'boss') && sceneId) hooks.net?.({ s: sceneId, k: k.id, x: k.x, z: k.z, f: k.facing || 0 });
+      return;
+    }
     switch (k.action) {
-      case 'spawn': creatures?.spawnTest(k.ref, { x: k.x, z: k.z }, k.facing || 0); break;
+      case 'spawn':
       case 'boss':
-        if (k.boss === 'kheigar') kheigars?.spawn({ x: k.x, z: k.z }, k.facing || 0);
-        else bosses.spawn(k.boss, { x: k.x, z: k.z }, k.facing || 0);
+        summonAt({ ref: summonRef(k), count: k.count, spread: k.spread }, { x: k.x, z: k.z }, k.facing || 0, { creatures, bosses, kheigars, werewolf, wolfLife, health });
         break;
       case 'destroy': destruction.damageAt(k.x, k.z, k.radius, 5); break;
       case 'rebuild': destruction.rebuild(); break;

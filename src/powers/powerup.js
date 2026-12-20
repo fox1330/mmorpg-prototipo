@@ -150,7 +150,7 @@ export function createPowerUp({ powers, scene = null }) {
         const k = c.k, beam = c.beamK;
         const j = (a) => (Math.random() - 0.5) * a * (0.3 + k);
         const set = smooth(t, 0, 0.4);
-        L(m.torso.position, 'y', 0.82 - (0.1 + 0.05 * k) * set + j(0.015));
+        L(m.torso.position, 'y', (m.hipY ?? 0.82) - (0.1 + 0.05 * k) * set + j(0.015));
         L(m.torso.rotation, 'x', (0.22 * (1 - beam) - 0.14 * beam) * set + j(0.06));
         L(m.armL.rotation, 'x', (0.3 - 0.15 * beam) * set + j(0.1));
         L(m.armR.rotation, 'x', (0.3 - 0.15 * beam) * set + j(0.1));

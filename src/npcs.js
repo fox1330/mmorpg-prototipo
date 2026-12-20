@@ -1,11 +1,13 @@
 import { keyText } from './ui/keytext.js';
 import * as THREE from 'three';
 import { terrainHeight } from './terrain.js';
-import { pushOut, nearby, invalidate, topOf } from './collision.js';
-import { buildModel } from './player.js';
+import { pushOut, nearby, invalidate } from './collision.js';
+import { buildModel, HEAD_Y, HEAD_R } from './player.js';
+import { gait } from './anim/gait.js';
 import { wind } from './wind.js';
 import { terrainHeight as groundAt, WORLD_HALF } from './terrain.js';
 import { normalizeNpcs, hexNum, BUILD_SCALE } from './npcdata/index.js';
+import { flyMove } from './combat/fly.js';
 
 // ---------------------------------------------------------------------------
 // Aldeões do vilarejo.
@@ -27,26 +29,31 @@ function decorate(model, look) {
     parent.add(o);
     return o;
   };
+  // cabelo, barba e chapéus: feitos no tamanho da cabeça antiga (raio 0,22) e encolhidos para a de agora
+  const acc = new THREE.Group();
+  const K = HEAD_R / 0.22;
+  acc.scale.set(K * 0.95, K * 1.1, K * 1.04); acc.position.y = HEAD_Y - 0.12 * K * 1.1;
+  m.head.add(acc);
   if (look.hair) {
-    const cap = add(new THREE.SphereGeometry(0.235, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(look.hair), m.head, 0, 0.13, -0.02);
+    const cap = add(new THREE.SphereGeometry(0.235, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(look.hair), acc, 0, 0.13, -0.02);
     cap.rotation.x = -0.25;
   }
-  if (look.beard) add(new THREE.ConeGeometry(0.13, 0.25, 10), mat(look.beard), m.head, 0, -0.05, 0.15).rotation.x = Math.PI + 0.35;
+  if (look.beard) add(new THREE.ConeGeometry(0.13, 0.25, 10), mat(look.beard), acc, 0, -0.05, 0.15).rotation.x = Math.PI + 0.35;
   if (look.hat === 'straw') {
-    add(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 20), mat(0xd9c27a), m.head, 0, 0.27, 0);
-    add(new THREE.ConeGeometry(0.22, 0.22, 16), mat(0xd9c27a), m.head, 0, 0.39, 0);
+    add(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 20), mat(0xd9c27a), acc, 0, 0.27, 0);
+    add(new THREE.ConeGeometry(0.22, 0.22, 16), mat(0xd9c27a), acc, 0, 0.39, 0);
   } else if (look.hat === 'cap') {
-    add(new THREE.CylinderGeometry(0.23, 0.24, 0.14, 16), mat(0x2b3a4a), m.head, 0, 0.3, 0);
+    add(new THREE.CylinderGeometry(0.23, 0.24, 0.14, 16), mat(0x2b3a4a), acc, 0, 0.3, 0);
   } else if (look.hat === 'tall') {
-    add(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 18), mat(0x1c1c1c), m.head, 0, 0.27, 0);
-    add(new THREE.CylinderGeometry(0.17, 0.19, 0.32, 16), mat(0x1c1c1c), m.head, 0, 0.44, 0);
+    add(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 18), mat(0x1c1c1c), acc, 0, 0.27, 0);
+    add(new THREE.CylinderGeometry(0.17, 0.19, 0.32, 16), mat(0x1c1c1c), acc, 0, 0.44, 0);
   }
-  if (look.hood) add(new THREE.SphereGeometry(0.26, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), mat(look.hood), m.head, 0, 0.1, -0.03);
+  if (look.hood) add(new THREE.SphereGeometry(0.26, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), mat(look.hood), acc, 0, 0.1, -0.03);
   if (look.skirt) {
     // saia cobre as pernas (as pernas continuam animando por baixo)
-    add(new THREE.CylinderGeometry(0.22, 0.38, 0.62, 16, 1, true), m.mats.cloth, m.root, 0, 0.5, 0).material.side = THREE.DoubleSide;
+    add(new THREE.CylinderGeometry(0.17, 0.3, 0.6, 16, 1, true), m.mats.cloth, m.root, 0, (m.hipY ?? 0.82) - 0.27, 0).material.side = THREE.DoubleSide;
   }
-  if (look.apron) add(new THREE.BoxGeometry(0.36, 0.5, 0.02), mat(0xf2efe6), m.torso, 0, 0.18, 0.25);
+  if (look.apron) add(new THREE.BoxGeometry(0.3, 0.5, 0.02), mat(0xf2efe6), m.torso, 0, 0.22, 0.12);
 }
 
 // corpo + roupas do NPC a partir da definição (jogo e preview do editor). i = posição na lista (varia a altura)
@@ -76,6 +83,27 @@ export function createNPCs({ scene, village, colliders }) {
   scene.add(group);
   let npcs = [];
   let defsList = normalizeNpcs(null); // dados dos NPCs (setDefs troca)
+  // modelo importado (aba NPCs do editor): o navegador liga com setSkinKit (o servidor não desenha)
+  let skinKit = null;
+  function attachSkin(n) {
+    n.skin?.dispose(); n.skin = null;
+    if (skinKit && n.def.look?.useModel && n.def.look.model) n.skin = skinKit(n.object, n.def.look);
+  }
+  // estado → animação do modelo importado
+  function skinSlot(n) {
+    if (n.state === 'air') return 'air';
+    if (n.dead) return 'death';
+    if (n.state === 'down' || n.state === 'getup') return 'down';
+    if (talking === n || n.netTalk) return 'talk';
+    if (n.bracing) return 'brace';
+    const hs = Math.hypot(n.vel.x, n.vel.z);
+    return hs > 0.25 ? (n.running ? 'run' : 'walk') : 'idle';
+  }
+  function updateSkin(n, dt, slot = skinSlot(n)) {
+    if (!n.skin) return;
+    const hs = Math.hypot(n.vel.x, n.vel.z), base = Math.max(0.3, n.def.speed * (slot === 'run' ? 2.6 : 1));
+    n.skin.update(dt, slot, { speed: slot === 'walk' || slot === 'run' ? Math.max(0.6, Math.min(1.8, hs / base)) : 1 });
+  }
 
   // ---------- rede de caminhos ----------
   const P = (a, r) => new THREE.Vector3(nav.cx + Math.cos(a) * r, 0, nav.cz + Math.sin(a) * r);
@@ -163,6 +191,7 @@ export function createNPCs({ scene, village, colliders }) {
   // ---------- criação ----------
   function spawn() {
     for (const n of npcs) {
+      n.skin?.dispose();
       group.remove(n.object);
       const ci = colliders.indexOf(n.collider);
       if (ci >= 0) colliders.splice(ci, 1);
@@ -196,6 +225,7 @@ export function createNPCs({ scene, village, colliders }) {
       });
       if (village) vi++;
       registerLife(npcs[npcs.length - 1]);
+      attachSkin(npcs[npcs.length - 1]);
     });
   }
   spawn();
@@ -402,6 +432,7 @@ export function createNPCs({ scene, village, colliders }) {
 
   function launch(n, eff) {
     if (talking === n) closeDialog();
+    n.restY = undefined;
     n.state = 'air';
     n.running = false;
     n.air = {
@@ -414,7 +445,7 @@ export function createNPCs({ scene, village, colliders }) {
   // No ar (arrastado e girando), caído no chão, ou levantando
   function updateBlown(n, dt, eff) {
     const o = n.object;
-    const ground = groundAt(n.pos.x, n.pos.z);
+    const ground = Math.max(groundAt(n.pos.x, n.pos.z), n.restY ?? -Infinity); // restY: caiu em cima de algo (telhado)
     const t = performance.now() * 0.001 + n.phase;
     if (n.state === 'air') {
       const fl = n.air.fling;
@@ -427,19 +458,18 @@ export function createNPCs({ scene, village, colliders }) {
       const excess = eff - settings.windLift * n.resist * 0.8;
       n.air.vy += (!fl && excess > 0 ? excess * 11 * settings.windForce * (1 - Math.min(h / 22, 1)) : 0) * dt - 9.8 * dt;
       if (!fl) n.air.vy += Math.sin(t * 3.1) * 4 * dt; // turbulência
-      n.pos.x += n.vel.x * dt;
-      n.pos.z += n.vel.z * dt;
-      n.pos.y += n.air.vy * dt;
+      // voo com colisão de verdade (combat/fly.js): paredes em qualquer altura, impacto ao bater forte, atravessa prédios
+      const fb = (n._fly ??= { pos: n.pos, vel: { x: 0, y: 0, z: 0 } });
+      fb.vel.x = n.vel.x; fb.vel.y = n.air.vy; fb.vel.z = n.vel.z;
+      const fr = flyMove(fb, dt, colliders, { radius: 0.3, crash: n.life?.crash, ignore: (c) => c.npc || c.body || c === n.collider, mid: 0.9 * n.scale });
+      n.vel.x = fb.vel.x; n.air.vy = fb.vel.y; n.vel.z = fb.vel.z;
       n.pos.x = THREE.MathUtils.clamp(n.pos.x, -WORLD_HALF, WORLD_HALF);
       n.pos.z = THREE.MathUtils.clamp(n.pos.z, -WORLD_HALF, WORLD_HALF);
-      // perto do chão ainda bate nas casas
-      if (h < 4.5) for (const c of nearby(colliders, n.pos.x, n.pos.z, 1.5)) if (!c.npc && n.pos.y < topOf(c) && pushOut(n.pos, 0.3, c)) n.vel.multiplyScalar(0.6);
       o.rotation.x += n.air.spin.x * dt;
       o.rotation.z += n.air.spin.z * dt;
       n.facing += n.air.spin.y * dt;
-      const ng = groundAt(n.pos.x, n.pos.z);
-      if (n.pos.y <= ng && n.air.vy < 0) {
-        n.pos.y = ng;
+      if (fr.landed) {
+        n.restY = fr.floor > groundAt(n.pos.x, n.pos.z) + 0.3 ? fr.floor : undefined;
         n.state = 'down';
         n.timer = 2.5 + Math.random() * 2.5;
         n.vel.set(0, 0, 0);
@@ -489,6 +519,7 @@ export function createNPCs({ scene, village, colliders }) {
     const o = n.object, m = n.model;
     o.position.copy(n.pos);
     o.rotation.y = n.facing;
+    updateSkin(n, dt);
     if (n.state === 'air' && n.life?.held) {
       // agarrado: corpo solto e pendurado (sem se debater como se flutuasse)
       const kk = 1 - Math.exp(-9 * dt), t = performance.now() * 0.001 + n.phase;
@@ -513,20 +544,15 @@ export function createNPCs({ scene, village, colliders }) {
     }
     const hs = Math.hypot(n.vel.x, n.vel.z), bracing = n.bracing;
     // animação de caminhada (mesma ideia do jogador)
-    n.phase += dt * (3 + hs * 2.2);
-    const sw = Math.sin(n.phase) * Math.min(hs / 1.2, 1) * (n.running ? 0.8 : 0.45);
-    m.legL.rotation.x = sw; m.legR.rotation.x = -sw;
-    m.armL.rotation.x = -sw * 0.8; m.armR.rotation.x = sw * 0.8;
-    m.armL.rotation.z = -0.08; m.armR.rotation.z = 0.08;
-    m.torso.position.y = 0.82 + Math.abs(Math.cos(n.phase)) * 0.05 * Math.min(hs / 1.5, 1) + Math.sin(n.phase * 0.3) * 0.006;
-    m.torso.rotation.x = n.running ? 0.15 : 0;
+    n.phase += dt;
+    gait(m, n.gait || (n.gait = {}), dt, { speed: hs, runSpeed: n.running ? Math.max(hs, 3) : 5, grounded: true });
     // conversando: gesticula com um braço e mexe a cabeça
     if (talking === n) {
       const t = performance.now() * 0.001;
       m.armR.rotation.x = -0.6 + Math.sin(t * 3.1) * 0.35;
       m.armR.rotation.z = 0.3;
       m.head.rotation.z = Math.sin(t * 2.3) * 0.08;
-    } else m.head.rotation.z *= 0.9;
+    }
     // vento forte: segura o chapéu/cabeça e se inclina contra o vento
     if (bracing && talking !== n) {
       m.armL.rotation.x = -2.7 + Math.sin(n.phase * 2) * 0.1; m.armR.rotation.x = -2.7;
@@ -549,6 +575,7 @@ export function createNPCs({ scene, village, colliders }) {
       if (n.dead) {
         // morto: o corpo cai e fica no chão (ou já virou poeira)
         if (n.object.visible && (n.state === 'air' || n.state === 'down')) updateBlown(n, dt, 0);
+        else updateSkin(n, dt);
         n.collider.x = 1e6;
         continue;
       }
@@ -756,6 +783,7 @@ export function createNPCs({ scene, village, colliders }) {
     get list() { return npcs; },
     update,
     get talking() { return talking; },
+    get nearest() { return nearest; }, // NPC perto o bastante para conversar (E)
     closeDialog,
     interact, netState, applyNet, hooks,
     // multiplayer (servidor): alguém está conversando com o aldeão i (ele fica parado)
@@ -763,6 +791,8 @@ export function createNPCs({ scene, village, colliders }) {
     respawn() { closeDialog(); spawn(); },
     // dados novos dos NPCs (editor / servidor): refaz todos
     setDefs(data) { defsList = normalizeNpcs(data); closeDialog(); spawn(); },
+    // navegador: (parent, look) → skin do modelo importado (src/modelskin/skin.js)
+    setSkinKit(fn) { skinKit = fn; for (const n of npcs) attachSkin(n); },
     get defs() { return defsList; },
     attachHealth(h) { health = h; for (const n of npcs) registerLife(n); },
     // Explosões/poderes: arremessa quem estiver no raio (para longe do centro, ou na direção dada)
