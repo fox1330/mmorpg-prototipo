@@ -5,6 +5,7 @@ import { createPlayerTab } from './player-tab.js';
 import { createMapBuilder } from './map-builder.js';
 import { createPowerTab } from './power-tab.js';
 import { createNpcTab } from './npc-tab.js';
+import { createBanditTab } from './bandit-tab.js';
 import { createQuestTab } from './quest-tab.js';
 import { createCutsceneTab } from './cutscene-tab.js';
 import { createSkillTreeTab } from './skilltree-tab.js';
@@ -101,6 +102,7 @@ export function createEditor(ctx) {
     saveMap: (data) => call('map', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.map),
     savePowers: (data) => call('powers', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.powers),
     saveGameModels: (data) => call('models', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.models),
+    saveBandits: (data) => call('bandits', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.bandits),
     saveNpcs: (data) => call('npcs', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.npcs),
     saveCutscenes: (data) => call('cutscenes', { method: 'POST', body: JSON.stringify(data) }).then((j) => j.cutscenes),
     audioFiles: () => call('audio').then((j) => j.files || []),
@@ -138,6 +140,7 @@ export function createEditor(ctx) {
     ['map', '🗺️ Mapa', createMapTab(shell)],
     ['powers', '✨ Criador de poder', createPowerTab(shell)],
     ['npcs', '🧑 NPCs', createNpcTab(shell)],
+    ['bandits', '🗡️ Bandidos', createBanditTab(shell)],
     ['gamemodels', '🐺 Criaturas do jogo', createGameModelsTab(shell)],
     ['quests', '📜 Quests', createQuestTab(shell)],
     ['cutscenes', '🎬 Cutscenes', createCutsceneTab(shell)],

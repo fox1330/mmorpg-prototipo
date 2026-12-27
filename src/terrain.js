@@ -8,7 +8,7 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 
 // Cidade (greybox no editor de mapa): dentro deste retângulo o chão é plano na altura h,
 // sem grama nem árvores soltas; fora dele volta ao relevo normal numa faixa de 'edge' metros.
-export const CITY = { x0: -150, x1: 128, z0: 210, z1: 462, h: 0.5, edge: 25 };
+export const CITY = { x0: -150, x1: 175, z0: 210, z1: 462, h: 0.5, edge: 25 };
 // 1 dentro da cidade, 0 longe dela
 export function cityK(x, z) {
   const dx = Math.max(CITY.x0 - x, 0, x - CITY.x1), dz = Math.max(CITY.z0 - z, 0, z - CITY.z1);
@@ -57,6 +57,26 @@ export function terrainHeight(x, z) {
   }
   const k = cityK(x, z);
   return k > 0 ? h + (CITY.h - h) * k : h;
+}
+
+// Altura APROXIMADA (erro de poucos cm), dezenas de vezes mais barata: tabela de 2 em 2 m preenchida
+// conforme é usada, com interpolação. Só para efeitos (partículas, poeira, destroços): são milhares por
+// quadro. Corpos, colisões e o servidor continuam na conta exata.
+const HM = 2, HR = 640, HN = (HR * 2) / HM + 1;
+let hTab = null;
+function hAt(i, j) {
+  const k = i + j * HN;
+  let v = hTab[k];
+  if (v !== v) v = hTab[k] = terrainHeight(i * HM - HR, j * HM - HR); // NaN = ainda não calculado
+  return v;
+}
+export function terrainHeightFast(x, z) {
+  const fx = (x + HR) / HM, fz = (z + HR) / HM;
+  if (!(fx >= 0 && fz >= 0 && fx < HN - 1 && fz < HN - 1)) return terrainHeight(x, z);
+  if (!hTab) hTab = new Float32Array(HN * HN).fill(NaN);
+  const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j;
+  const a = hAt(i, j), b = hAt(i + 1, j), c = hAt(i, j + 1), d = hAt(i + 1, j + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
 const f = (v) => v.toFixed(3);

@@ -24,11 +24,10 @@ import { batchStatic, createHouseProxies } from './batch.js';
 import { createMountains } from './mountains.js';
 import { createNPCs } from './npcs.js';
 import { createDestruction } from './destruction.js';
-import { loadModel, enableDropImport, pickFiles } from './models.js';
+import { loadModel, enableDropImport, pickFiles, modelsPending, modelsIdle } from './models.js';
 import { createPowerSystem } from './powers/index.js';
 import { linkCreaturePowers, mirrorCreaturePowers } from './creatures/powers.js';
 import { registerAllPowers } from './powers/all.js';
-import { bindFireFist } from './powers/fire/punho.js';
 import { applyCustomPowers } from './powers/custom/index.js';
 import { createPowerUp, createPowerUpHud } from './powers/powerup.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress, unpackProgress } from './progress.js';
@@ -61,6 +60,7 @@ import { createPerfPanel } from './ui/perf.js';
 import { buildWorldLayout } from './world/layout.js';
 import { dummySettings } from './combat/dummy.js';
 import { openLobby } from './ui/lobby.js';
+import { showLoading } from './ui/loading.js';
 import { createMultiplayer } from './net/mp-game.js';
 import { ECONOMY, addMoney } from './economy/index.js';
 import { rivalStage } from './quests/core.js';
@@ -68,7 +68,7 @@ import { createQuestGame } from './quests/game.js';
 import { createQuestGuide } from './quests/guide.js';
 import { bindQuestActions } from './quests/actions.js';
 import { setKeybinds, setTextVars } from './ui/keytext.js';
-import { ensureCharacter } from './character/index.js';
+import { ensureCharacter, peekCharacter } from './character/index.js';
 import { elementInfo } from './powers/elements.js';
 import { createCutscenes } from './cutscene/index.js';
 import { createCutsceneAudio } from './cutscene/sound.js';
@@ -84,16 +84,30 @@ import { createModelSkin } from './modelskin/skin.js';
 import { createGameSkins } from './modelskin/world.js';
 import { gameModels } from './modelskin/game.js';
 import { summonFor } from './summon.js';
+import { createShopGame } from './shop/index.js';
+import { buildShopPanel, COMMERCE_SPOT } from './shop/panel.js';
+import { SHOP_SETTINGS } from './shop/items.js';
+import { createBandits, banditSettings, banditTypes } from './bandits/index.js';
+import { createBanditView } from './bandits/view.js';
+import { buildBanditPanel, BANDIT_PLACES } from './bandits/panel.js';
 
 // ---------- Tela inicial: sozinho ou multiplayer ----------
 // Personagem (src/character/): criação na primeira vez (nome, aparência e a roleta do elemento),
 // antes de entrar no jogo ou na sala (no multiplayer o jogador não fica parado no mundo enquanto cria)
 let charReady = null;
 const getCharacter = () => (charReady ||= ensureCharacter({ name: (() => { try { return JSON.parse(localStorage.getItem('mmorpg.lobby'))?.name || ''; } catch { return ''; } })() }));
-const session = await openLobby({ beforeEnter: getCharacter });
+const session = await openLobby({ beforeEnter: getCharacter, peek: peekCharacter });
 const MP = session.mode === 'mp';
 const character = await getCharacter();
 const myChar = character.char; // null: criação desligada no painel
+
+// ---------- Tela de carregamento (src/ui/loading.js) ----------
+// O que vem do servidor espera até o jogo estar montado (net.resume, em Multiplayer)
+if (MP) session.net.pause?.();
+const loading = showLoading();
+await loading.step('Preparando a tela...', 0.05);
+// daqui até o aquecimento o navegador fica ocupado de uma vez só: a barra anda sozinha (animação da placa de vídeo)
+await loading.toward(0.7, 8);
 
 // ---------- Renderer / cena ----------
 // high-performance: em PCs com duas placas (integrada + dedicada), pede a dedicada ao navegador
@@ -400,7 +414,16 @@ powers.ctx.training = training; // efeitos das cutscenes mexem neles
 const mapObjects = createMapObjects({ scene, colliders, base: () => assetBase,
   onChange: (objects) => { training.sync(objects); rival?.sync(objects); grass.setPatches(groundPatches(objects)); } });
 // destruição do mapa: poeira onde quebra; poderes e batidas cavam (multiplayer: quem cava é o servidor)
-mapObjects.hooks.onBreak = (c, r) => dust.burst(new THREE.Vector3(c.x, c.y, c.z), new THREE.Vector3(r * 1.4, r, r * 1.4));
+// (o mesmo sistema da poeira das casas do vilarejo; nuvem do tamanho do que caiu, maior nas explosões)
+const _bc = new THREE.Vector3(), _bs = new THREE.Vector3();
+mapObjects.hooks.onBreak = (c, r, info) => {
+  const mode = info?.mode | 0, cells = (info?.removed?.length || 0) + (info?.loose?.length || 0);
+  const w = Math.max(r * 2, Math.cbrt(Math.max(1, cells)) * 1.3) * (mode === 3 ? 1.35 : 1);
+  dust.burst(_bc.set(c.x, c.y, c.z), _bs.set(w, Math.max(r * 1.6, w * 0.8), w), mode === 1 ? 0.45 : mode === 3 ? 1.6 : 1, info?.vel);
+};
+mapObjects.debris.hooks.onLand = (x, y, z, size) => dust.puff(x, y, z, size);
+// reflexo dos lagos: o que está longe do lago não é desenhado de novo no espelho (pesava muito olhando a vila)
+lakes.cullInReflection.push(npcs.group, animals.group, village.group, rocks.group, trees.group, mapObjects.root);
 if (MP) mapObjects.carver.setRemote(true);
 powers.ctx.world.mapCarve = mapObjects;
 // arremesso: forte atravessa destruindo (player.js plow); fraco só racha a superfície (combat/crash.js)
@@ -438,6 +461,8 @@ const bossSource = {
     let b = bosses.nearest(pos, range);
     const kh = khNearest(pos, range);
     if (kh && (!b || Math.hypot(kh.st.pos.x - pos.x, kh.st.pos.z - pos.z) < Math.hypot(b.st.pos.x - pos.x, b.st.pos.z - pos.z))) b = kh;
+    const bb = banditBoss(pos, Math.min(range, 40));
+    if (bb && (!b || Math.hypot(bb.st.pos.x - pos.x, bb.st.pos.z - pos.z) < Math.hypot(b.st.pos.x - pos.x, b.st.pos.z - pos.z))) b = bb;
     const c = creatures.nearestBoss(pos, range);
     if (!c) return b;
     const dist = (p) => Math.hypot(p.x - pos.x, p.z - pos.z);
@@ -596,10 +621,50 @@ const quests = createQuestGame({ MP, health, me, player, progress, saveProgress,
   panel: { post: (...a) => panel.post(...a) },
   // objetivo com criaturas para invocar (editor de quests). No multiplayer quem invoca é o servidor
   onSpawn: (s) => summonFor(s, { pos: player.position, facing: player.facing }, { creatures, bosses, kheigars, werewolf, wolfLife, health }) });
+// ---------- Comércio (src/shop/): vendedores da cidade, bolsa (B) e item rápido (U) ----------
+// depois das quests: a conversa do vendedor começa oferecendo as mercadorias
+const shop = createShopGame({ MP, npcs, progress, saveProgress, health, me, powers, keybinds,
+  canAct: () => me.alive && !cutscenes?.active && !editor?.isOpen });
+shop.spot = COMMERCE_SPOT;
+// ---------- Bandidos (src/bandits/): galpões da cidade e esconderijo a leste; mini chefes com poderes ----------
+const bdSettings = banditSettings(), bdTypes = banditTypes();
+const bdView = createBanditView({ camera, getPos: () => player.position, bossHud, toast: (a, b) => shop.ui.toast(b ? a + ' · ' + b : a, true), settings: bdSettings, types: bdTypes });
+const bandits = MP ? null : createBandits({
+  scene, colliders, health, combat, settings: bdSettings, types: bdTypes, view: bdView,
+  targets: () => [{ id: 'me', life: me, fighter: playerFighter, character: player }],
+  castPower: (b, id, aim, dir) => !!powers.castRemote(id, { caster: b.character, casterLife: b.life, aim, dir, scale: powers.scaleOf(b.character) }),
+  emit: (ev) => {
+    bdView.event(ev, 'me', (id) => bandits?.byNetId(id)?.type);
+    if (ev.e === 'die' && ev.to?.includes('me')) { progress.actions.xp(ev.xp); addMoney(progress.state, ev.m); saveProgress(); }
+  },
+});
+// lista para nomes, barra de chefe e câmera (multiplayer: os corpos vindos do servidor)
+if (!MP) fetch(assetBase + 'assets/creatures/bandits.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && bandits.setData(d)); // editor F4 → Bandidos
+const banditList = () => (bandits ? bandits.list : mp ? [...mp.remotes.values()].filter((r) => r.bd).map((r) => r.bd) : []);
+const bdWrap = new WeakMap();
+function banditBoss(pos, range) {
+  let best = null, bd = range;
+  for (const b of banditList()) {
+    if (!b.T?.boss || !b.life.alive || !b.character.object.visible) continue;
+    const d = Math.hypot(b.character.position.x - pos.x, b.character.position.z - pos.z);
+    if (d < bd) { bd = d; best = b; }
+  }
+  if (!best) return null;
+  let w = bdWrap.get(best.life);
+  if (!w) { w = { def: { get name() { return best.T.name; } }, life: best.life, st: { pos: best.character.position, enraged: false }, settings: { enrageAt: 0 }, bandit: true }; bdWrap.set(best.life, w); }
+  return w;
+}
+const bdPanelActions = {
+  respawn: () => bandits?.respawnAll(),
+  goto: (to) => { const p = BANDIT_PLACES[to]; if (p) { player.position.set(p.x, terrainHeight(p.x, p.z) + 1, p.z); player.velocity.set(0, 0, 0); } },
+};
+shop.panelActions = {
+  give: (id) => { progress.state.items = { ...(progress.state.items || {}), [id]: ((progress.state.items || {})[id] | 0) + 1 }; saveProgress(); },
+  goto: () => { const p = COMMERCE_SPOT; player.position.set(p.x, terrainHeight(p.x, p.z) + 1, p.z); player.velocity.set(0, 0, 0); },
+};
 // tutoriais: ações de combate contam nas quests (no multiplayer quem conta é o servidor) e o cartão de lição
 setKeybinds(keybinds);
 if (!MP) {
-  bindFireFist(combat.core); // Punho Flamejante: golpes com fogo (no multiplayer, o servidor)
   bindQuestActions(combat.core, (f, kind, life) => { if (f === playerFighter) quests.action(kind, life); });
   powers.ctx.world.onCast = () => { if (!cutscenes?.playing) { quests.action('power'); worldEvents?.onPower(); } };
 }
@@ -659,7 +724,11 @@ cutscenes = createCutscenes({ MP, assetBase, scene, camera, tpc, keyboard, keybi
 cutscenes.hooks.onEnd.push((s) => quests.sceneEnded(s.id)); // a cena de abertura começa a quest ligada a ela
 if (!MP) fetch('assets/cutscenes/cutscenes.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => d && cutscenes.setData(d));
 const panel = createDevPanel({ character, unlocks: unlockSettings, worldEvents, training, cutscenes,  wind, shake, leaves, grass, werewolf, player, destruction, mapCarve: mapObjects, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch: touchSettings, health, hud, windstorm, importer: { settings: importSettings, pick: () => pickFiles(importModels) },
-  combatCtx: { combat, tpc, dummy, keyguide, player, playerLooks } });
+  combatCtx: { combat, tpc, dummy, keyguide, player, playerLooks },
+  extras: [
+    (ctx) => buildBanditPanel(ctx, { settings: bdSettings, types: bdTypes, actions: bdPanelActions }),
+    (ctx) => buildShopPanel(ctx, { actions: shop.panelActions, openShop: (id) => shop.ui.open(id, '') }),
+  ] });
 
 // ---------- Multiplayer ----------
 if (MP) {
@@ -678,6 +747,9 @@ if (MP) {
     ['quests', quests.settings],
     ['bosses', bosses.settings],
     ['kheigar', khSettings],
+    ['bandits', bdSettings],
+    ...Object.entries(bdTypes).map(([id, t]) => ['bd.' + id, t]),
+    ['shop', SHOP_SETTINGS],
     ...Object.entries(bosses.types).map(([id, T]) => ['boss_' + id, { s: T.settings, a: T.attacks }]),
     ['health', health.settings, Object.keys(health.settings).filter((k) => k !== 'alive' && k !== 'dead')],
     ['weapons', WEAPONS],
@@ -699,18 +771,20 @@ if (MP) {
   mp = createMultiplayer({
     net: session.net, joined: session.joined, me: session.me,
     game: { character: myChar, characterSettings: character.settings, scene, colliders, player, me, health, combat, powers, powerUp, forms, dive, progress, quests, skillTree, playerLooks, mapObjects, training, cutscenes, wind, dayNight, camera, panel, playerFighter, dummySettings: dummy.settings, toSync,
-      world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures, kheigar: { view: khView, settings: khSettings } }, shake,
+      world: { werewolf, wolfLife, animals, npcs, destruction, bosses, creatures, kheigar: { view: khView, settings: khSettings },
+        bandits: { view: bdView, types: bdTypes, settings: bdSettings, actions: bdPanelActions, places: BANDIT_PLACES } }, shake, shop,
       setSpawn: (p) => playerSpawn.copy(p) },
   });
+  session.net.resume?.(); // agora entrega o que chegou enquanto montava
 }
 
 // ---------- Modo editor (F4, só administrador): criaturas do catálogo e pontos no mapa ----------
-editor = createEditor({ cutscenes, cutsceneEnv: { forms, bosses }, MP, session, assetBase, npcs, quests, skillTree, skillTreeUI: powersUI, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
+editor = createEditor({ bandits, cutscenes, cutsceneEnv: { forms, bosses }, MP, session, assetBase, npcs, quests, skillTree, skillTreeUI: powersUI, creatures, playerLooks, mapObjects, powers, player, tpc, camera, scene, renderer, keybinds, getMp: () => mp, panel });
 
 // ---------- Desempenho (F3): medidas e qualidade gráfica deste computador ----------
 const perf = createPerfPanel({ renderer, gfx, keybinds, presets: PRESETS.filter((p) => p !== 'Personalizado'), getNet: () => mp?.netStats || null, mobile: MOBILE ? 'Equilibrado' : null });
 // a escolha salva neste navegador vale por cima do config.json (que é de quem hospeda)
-Promise.resolve(panel.ready).then(() => perf.applySaved());
+const gfxReady = Promise.resolve(panel.ready).then(() => perf.applySaved()).catch((e) => console.warn('[gráficos]', e));
 
 // ---------- Loop ----------
 const clock = new THREE.Clock();
@@ -741,6 +815,7 @@ function frame() {
     combat.update(dt);
     bosses.update(dt);
     if (kheigars) kheigars.update(dt); else khView.update(dt);
+    if (bandits) bandits.update(dt); else bdView.update(dt, banditList());
     gameSkins.update(dt);
     creatures.update(dt);
   }
@@ -763,7 +838,7 @@ function frame() {
   // perto de um boss a câmera se afasta (a luta cabe na tela)
   {
     const nb = bossSource.nearest(player.position, 80);
-    const pull = !nb ? 0 : nb.creature ? nb.creature.def.boss.cameraPull : nb.kheigar ? khSettings.cameraPull : bosses.settings.cameraPull;
+    const pull = !nb ? 0 : nb.creature ? nb.creature.def.boss.cameraPull : nb.kheigar ? khSettings.cameraPull : nb.bandit ? 1.5 : bosses.settings.cameraPull;
     tpc.extraDistance = (tpc.extraDistance || 0) + (pull - (tpc.extraDistance || 0)) * (1 - Math.exp(-2 * dt));
   }
   tpc.fovBoost = player.dashT > 0 && !player.grounded ? 1 : 0; // dash no ar: campo de visão maior
@@ -806,6 +881,7 @@ function frame() {
   progressUI.update();
   powersUI.update(dt);
   quests.update(dt);
+  shop.update(dt);
   worldEvents?.update(dt);
   questGuide.update(dt);
   touch?.update();
@@ -828,20 +904,73 @@ function frame() {
   clouds.update(dt, camera, renderer, ds);
   finishAllRigs(); // joelhos/cotovelos/quadril depois de tudo que mexe nos bonecos (poderes, formas...)
   perf.cpuEnd();
+  const culled = cullFar();
   gfx.render(ds.sunDir, THREE.MathUtils.smoothstep(ds.sunDir.y, -0.02, 0.08));
+  for (const o of culled) o.visible = true;
+  culled.length = 0;
   requestAnimationFrame(frame);
+}
+// NPCs, bandidos e animais longe da câmera não são desenhados (cada boneco são ~30 peças;
+// a 160 m+ quase não aparecem). Só esconde durante o desenho: a lógica continua igual.
+const CULL_DIST = 160, culledList = [];
+function cullFar() {
+  const c = camera.position, d2 = CULL_DIST * CULL_DIST;
+  for (const grp of [npcs.group, animals.group]) {
+    if (!grp) continue;
+    for (const o of grp.children) {
+      if (!o.visible) continue;
+      const dx = o.position.x - c.x, dz = o.position.z - c.z;
+      if (dx * dx + dz * dz > d2) { o.visible = false; culledList.push(o); }
+    }
+  }
+  return culledList;
 }
 // Aquece os shaders antes do 1º quadro (efeitos dos poderes, destroços das casas...):
 // sem isso a GPU compila no meio do jogo, na primeira vez que cada efeito aparece (travada).
+await loading.step('Preparando os efeitos dos poderes...', 0.74);
+// a qualidade escolhida entra ANTES de preparar os shaders (luzes e sombras diferentes = shaders diferentes)
+await Promise.race([gfxReady, new Promise((r) => setTimeout(r, 6000))]);
+try { powers.warmup({ onStep: () => gfx.compile() }); } catch (e) { console.warn("[aquecimento]", e); }
+await loading.step('Preparando o Power Up e os chefes...', 0.86);
 try {
-  powers.warmup({ onStep: () => gfx.compile() });
   powerUp.warmup({ onStep: () => gfx.compile() });
   bosses.warmup(() => gfx.compile());
+} catch (e) { console.warn("[aquecimento]", e); }
+await loading.step('Últimos ajustes...', 0.95);
+try {
   forms.warmup(scene, () => gfx.compile());
   gfx.compile();
 } catch (e) { console.warn("[aquecimento]", e); }
+shake.kick = 0; // nada do aquecimento treme a tela ao entrar
+// explosões (Power Up, chefes) e partículas que os aquecimentos deixaram lá longe acabam aqui
+for (let i = 0; i < 60 && powers.explosions.settings.count > 0; i++) powers.explosions.update(0.5);
+powers.fx.clearParticles?.();
+wind.blasts.length = 0; wind.boost = 0; // ondas de vento do aquecimento não chegam no mundo
+
+// modelos 3D (jogador, NPCs, chefes, objetos do mapa) que ainda estão chegando: espera e prepara na
+// placa de vídeo antes de entrar (senão cada um trava o jogo na primeira vez que aparece)
+if (modelsPending()) {
+  await loading.step('Carregando os modelos...', 0.97);
+  await modelsIdle(15000);
+}
+await loading.step('Últimos ajustes...', 0.99);
+try {
+  const sunD = dayNight.state?.sunDir || new THREE.Vector3(0, 1, 0);
+  gfx.warmAll(sunD);
+  // reflexo de cada lago: desenha uma vez agora (senão o jogo trava quando o primeiro lago aparece)
+  const cp = camera.position.clone(), cq = camera.quaternion.clone();
+  for (const l of lakes.lakes) {
+    camera.position.set(l.x + l.r + 12, l.level + 6, l.z); camera.lookAt(l.x, l.level, l.z); camera.updateMatrixWorld();
+    for (let i = 0; i < 2; i++) { if (dayNight.state) lakes.update(0, dayNight.state, sky.uniforms); gfx.render(sunD, 1); }
+  }
+  camera.position.copy(cp); camera.quaternion.copy(cq); camera.updateMatrixWorld();
+} catch (e) { console.warn("[aquecimento]", e); }
 
 requestAnimationFrame(frame);
+// alguns quadros de verdade atrás da tela de carregamento (sombras, nuvens, texturas sobem para a placa)
+await loading.step('Pronto!', 1);
+await new Promise((r) => setTimeout(r, 250));
+loading.done();
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -851,4 +980,4 @@ addEventListener('resize', () => {
   lakes.resize();
 });
 // Acesso para depuração no console
-window.__game = { training, rival, questGuide, cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, skillTree, powersUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };
+window.__game = { shop, bandits, bdView, training, rival, questGuide, cutscenes, frame, kheigars, khView, perf, player, playerLooks, mapObjects, tpc, fxScene, wind, shake, leaves, grass, werewolf, colliders, scene, destruction, village, renderer, camera, dayNight, clouds, gfx, sky, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, progressUI, quests, skillTree, powersUI, bosses, me, playerFighter, health, hud, windstorm, combat, dummy, keybinds, keyguide, creatures, editor, get mp() { return mp; } };

@@ -66,15 +66,18 @@ export function createPerfPanel({ renderer, gfx, keybinds, presets, getNet = () 
   // presets em ordem do mais leve ao mais bonito (o automático desce por esta lista)
   const auto = createAutoQuality({ gfx, levels: presets });
   const isAuto = () => !saved.preset || saved.preset === 'auto';
+  // o nível que o automático precisou usar vale por um dia: da próxima vez já ENTRA nele (completo, sem trocar jogando)
+  auto.hooks.onLevel = (level) => { saved.auto = { level, at: Date.now() }; try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* sem espaço */ } };
   // nível inicial do automático: placa integrada/sem placa começa mais leve
   function autoStart() {
     if (mobile) { auto.stop(); gfx.applyPreset(mobile); return; }
     const cur = presets.includes(gfx.settings.preset) ? gfx.settings.preset : presets[presets.length - 1];
     const cap = gpu.software ? presets[0] : gpu.integrated ? (presets.includes('Equilibrado') ? 'Equilibrado' : presets[Math.min(1, presets.length - 1)]) : cur;
-    auto.start(presets.indexOf(cap) < presets.indexOf(cur) ? cap : cur);
+    const last = saved.auto && Date.now() - saved.auto.at < 864e5 && presets.includes(saved.auto.level) ? saved.auto.level : cur;
+    auto.start([cap, cur, last].reduce((a, b) => (presets.indexOf(b) < presets.indexOf(a) ? b : a)));
   }
   function setQuality(preset, scale) {
-    if (preset === 'auto') { saved.preset = 'auto'; delete saved.scale; autoStart(); }
+    if (preset === 'auto') { saved.preset = 'auto'; delete saved.scale; delete saved.auto; autoStart(); }
     else {
       // escolha manual: desliga o automático (mantém o nível atual se só mudou a resolução)
       auto.stop();

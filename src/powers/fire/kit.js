@@ -151,7 +151,7 @@ export function orb(ctx, s, { from, aim, size = 0.4, speed = 40, gravity = 2.5, 
     ctx.scene.remove(core, halo);
     if (light) light.t = light.dur;
     if (!fromNet) ctx.net({ b: at.toArray().map((x) => +x.toFixed(2)) });
-    onBoom(at);
+    if (ctx.impact) ctx.impact(vel.clone(), () => onBoom(at)); else onBoom(at); // tudo do impacto segue a velocidade da bola
   }
   return {
     get done() { return done; }, pos,

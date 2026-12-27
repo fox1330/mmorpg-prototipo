@@ -11,6 +11,7 @@ import { createSettingsSync, createSettingsStore } from './settings-sync.js';
 import { packInput, unpackInput, canEdit, INTERP_DELAY } from './protocol.js';
 import { httpBaseOf } from './client.js';
 import { gameModels } from '../modelskin/game.js';
+import { applyBanditTypes, normalizeBandits } from '../bandits/defaults.js';
 import { newProgress, unpackProgress } from '../progress.js';
 import { createGrabber } from '../combat/grab.js';
 import { applySlow } from '../combat/slow.js';
@@ -117,6 +118,11 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       clear: () => net.send({ t: 'admin', a: 'bossClear' }),
       hurt: (k) => net.send({ t: 'admin', a: 'bossHurt:' + k }),
     };
+    // bandidos (src/bandits/): o servidor simula; o painel manda pedidos
+    if (world.bandits) Object.assign(world.bandits.actions, {
+      respawn: () => net.send({ t: 'admin', a: 'bdRespawn' }),
+      goto: (to) => teleport(world.bandits.places[to]),
+    });
     // Kheigar: o servidor simula; o painel manda pedidos
     if (world.bosses?.kheigar) world.bosses.kheigar.actions = {
       spawn: () => net.send({ t: 'admin', a: 'khSpawn' }),
@@ -127,6 +133,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (world.creatures) {
       if (joined.creatures) { world.creatures.setCatalog(joined.creatures.catalog); world.creatures.setSpawns(joined.creatures.spawns); }
       if (joined.creatures?.npcs) world.npcs?.setDefs(joined.creatures.npcs);
+      if (joined.creatures?.bandits && world.bandits) applyBanditTypes(world.bandits.types, normalizeBandits(joined.creatures.bandits).types);
       if (joined.creatures?.models) gameModels.set(joined.creatures.models);
       if (joined.creatures?.player) playerLooks?.set(joined.creatures.player);
       if (joined.creatures?.map) mapObjects?.set(joined.creatures.map);
@@ -134,7 +141,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       // criaturas que a cena invoca: o servidor faz surgir para todos
       if (cutscenes) cutscenes.hooks.net = (w) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'cs', ...w } });
       if (joined.creatures?.powers && powers) applyCustomPowers(powers, joined.creatures.powers);
-      net.on('creatures', (m) => { if (m.cutscenes) cutscenes?.setData(m.cutscenes); if (m.npcs) world.npcs?.setDefs(m.npcs); if (m.models) gameModels.set(m.models); if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
+      net.on('creatures', (m) => { if (m.cutscenes) cutscenes?.setData(m.cutscenes); if (m.npcs) world.npcs?.setDefs(m.npcs); if (m.bandits && world.bandits) applyBanditTypes(world.bandits.types, normalizeBandits(m.bandits).types); if (m.models) gameModels.set(m.models); if (m.catalog) world.creatures.setCatalog(m.catalog); if (m.spawns) world.creatures.setSpawns(m.spawns); if (m.player) playerLooks?.set(m.player); if (m.map) mapObjects?.set(m.map); if (m.powers && powers) applyCustomPowers(powers, m.powers); });
       world.creatures.actions = {
         spawn: (id) => net.send({ t: 'admin', a: 'crSpawn:' + id }),
         clear: () => net.send({ t: 'admin', a: 'crClear' }),
@@ -208,19 +215,37 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     world.npcs.list.forEach((n, i) => { if (n.life) n.life.netId = 'n' + i; });
     world.animals.animals.forEach((a, i) => { if (a.life) a.life.netId = 'a' + i; });
   }
+  // comércio (src/shop/): o servidor confere o vendedor, o dinheiro e aplica o item
+  const shop = game.shop;
+  if (shop) {
+    shop.actions = {
+      buy: (s, id, n = 1) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'buy', s, id, n } }),
+      use: (id) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'use', id } }),
+    };
+    Object.assign(shop.panelActions, { give: (id) => net.send({ t: 'admin', a: 'item:' + id }), goto: () => teleport(shop.spot) });
+  }
+  // painel (teste): leva o jogador a um lugar (o servidor move o corpo de verdade)
+  function teleport(p) {
+    if (!p) return;
+    player.position.set(p.x, p.y ?? player.position.y + 1, p.z);
+    player.velocity.set(0, 0, 0);
+    net.send({ t: 'admin', a: 'tp', x: p.x, y: player.position.y, z: p.z });
+  }
   const wbuf = []; // fotos do mundo (lobisomem, animais, aldeões) para interpolar
   function fighterOf(id) { return id === myId ? playerFighter : remotes.get(id)?.fighter || null; }
 
   function makeRemote(s) {
-    const isDummy = s.k === 'd';
+    const isDummy = s.k === 'd' || s.k === 'b';
     if (s.k === 'k') return makeKheigar(s);
+    const BT = s.k === 'b' ? world?.bandits?.types[s.ty] : null;
     const ch = new Player(colliders, {
       position: { x: s.x, z: s.z }, tune: isDummy ? undefined : PLAYER_TUNE,
-      model: s.id === RIVAL_ID ? RIVAL_LOOK : isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
+      model: BT ? { ...BT.look } : s.id === RIVAL_ID ? RIVAL_LOOK : isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
     });
     ch.position.set(s.x, s.y, s.z);
     scene.add(ch.object);
     if (s.id === RIVAL_ID) dressRival(ch.model);
+    else if (BT) { ch.model.root.scale.setScalar(BT.size || 1); ch.facing = s.f || 0; world.bandits.view.dress({ character: ch, type: s.ty }); }
     else if (isDummy) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.14, 20), new THREE.MeshBasicMaterial({ color: 0xc0392b, side: THREE.DoubleSide }));
       ring.position.set(0, 0.42, 0.27);
@@ -237,7 +262,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       get alive() { return r.life.alive; },
     };
     r.life = health.register({
-      kind: isDummy ? 'dummy' : 'rplayer', ...(s.id === RIVAL_ID ? { typeId: 'training:rival' } : {}), name: s.n, maxHp: s.mh, pos: ch.position, height: 1.8, radius: isDummy ? 0.45 : 0.4,
+      kind: BT ? 'bandit' : isDummy ? 'dummy' : 'rplayer', ...(s.id === RIVAL_ID ? { typeId: 'training:rival' } : BT ? { typeId: 'bandit:' + s.ty, boss: !!BT.boss, noRespawn: true } : {}), name: s.n, maxHp: s.mh, pos: ch.position, height: 1.8 * (BT?.size || 1), radius: isDummy ? 0.45 : 0.4,
       getRoot: () => ch.object, ownFall: true,
       knock() {}, // empurrão: o servidor calcula
       onDeath() {
@@ -253,6 +278,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       r.tag.className = 'nametag';
       document.body.appendChild(r.tag);
     }
+    if (BT) { r.type = s.ty; r.bd = { character: ch, life: r.life, type: s.ty, get T() { return world.bandits.types[s.ty]; } }; }
     remotes.set(s.id, r);
     // outros jogadores usam o perfil do jogador (modelo do editor); cada um mantém a cor da roupa
     if (!isDummy) playerLooks?.attach(ch, { keepCloth: true, isDead: () => !r.life.alive, character: () => charOf.get(s.id) || null, characterSettings: () => game.characterSettings });
@@ -539,6 +565,8 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         break;
       }
       case 'tree': skillTree?.setData(ev.d, true); break; // árvore de habilidades do servidor (assets/skilltree/tree.json)
+      case 'bd': world?.bandits?.view.event(ev, myId, (id) => remotes.get(id)?.type); break; // bandido: título do mini chefe e recompensa
+      case 'shop': if (ev.t === myId) shop?.onResult(ev); break; // resposta da loja
       case 'quest': if (!ev.t || ev.t === myId) quests?.applyNet(ev); break; // d: definições (todos) · q: estado (meu)
       case 'char': { // aparência de outro jogador
         if (ev.a === myId || !ev.c) break;

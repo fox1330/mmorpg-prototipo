@@ -119,5 +119,5 @@ export function createPowerSim({ health, destruction, mapCarve = null, colliders
     for (const [body, p] of owner) if (p.id === id) { pu.clear(body); owner.delete(body); }
   }
 
-  return { powers, cast, aim: aimOf, recast, release, powerUp, update, forget, settings: powers.settings, list: powers.list, powerUpSettings: pu.settings };
+  return { powers, cast, aim: aimOf, recast, release, powerUp, update, forget, resetCooldowns: (p) => last.delete(p.id), settings: powers.settings, list: powers.list, powerUpSettings: pu.settings };
 }

@@ -32,7 +32,20 @@ function fallbackColor(name = '') {
  * @param {{height?: number}} opts altura final em metros
  * @returns {Promise<{root: THREE.Group, model: THREE.Object3D, animations: THREE.AnimationClip[], name: string, radius: number}>}
  */
-export async function loadModel(source, { height = 2 } = {}) {
+// quantos modelos ainda estão carregando (a tela de carregamento espera chegar a zero)
+let pending = 0;
+const idleWaiters = [];
+export const modelsPending = () => pending;
+export function modelsIdle(maxMs = 15000) {
+  if (!pending) return Promise.resolve(true);
+  return new Promise((res) => { idleWaiters.push(res); setTimeout(() => res(false), maxMs); });
+}
+export async function loadModel(source, opts) {
+  pending++;
+  try { return await loadModelNow(source, opts); }
+  finally { if (--pending === 0) setTimeout(() => { if (!pending) for (const r of idleWaiters.splice(0)) r(true); }, 50); } // quem pediu já colocou na cena
+}
+async function loadModelNow(source, { height = 2 } = {}) {
   const files = source instanceof File ? [source] : Array.isArray(source) ? source : null;
   let url, name, blobUrls = [];
   const byName = new Map();

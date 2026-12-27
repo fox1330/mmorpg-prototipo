@@ -88,6 +88,7 @@ function flareMaterial() {
 }
 
 export function createExplosions(fx, { camera, scene } = {}) {
+  const hooks = { onChunks: null }; // (centro, raio, quantidade) pedaços de chão (main: mapa)
   const settings = {
     enabled: true,
     flash: 1,            // intensidade do clarão (x)
@@ -127,6 +128,10 @@ export function createExplosions(fx, { camera, scene } = {}) {
     smokeRise: 1,        // quanto a fumaça sobe (x)
     smokeDrag: 1.4,      // arrasto da fumaça (alto = para logo e fica parada; baixo = espalha longe)
     debris: 1,           // fagulhas e detritos (x)
+    follow: 0.4,         // a explosão segue a velocidade do poder que bateu (x; lança, bola de fogo...): fumaça,
+                         // fogo, fagulhas e poeira vão na direção do golpe
+    followMax: 50,       //   velocidade máxima herdada (m/s)
+    chunks: 1,           // pedaços de terra e pedra jogados quando explode perto do chão (x; hooks.onChunks)
     // flare (visto de longe)
     flare: 1,            // intensidade do flare (x, 0 = desligado)
     flareDelay: 0,       // atraso depois do clarão (s)
@@ -188,7 +193,7 @@ export function createExplosions(fx, { camera, scene } = {}) {
   }
 
   // cfg: ajustes próprios de um poder (mesmas chaves de settings) que substituem os globais
-  function explode(pos, { radius = 6, element = 'fire', power = 1, cfg = null, tint = null } = {}) {
+  function explode(pos, { radius = 6, element = 'fire', power = 1, cfg = null, tint = null, vel = null } = {}) {
     if (!settings.enabled) return;
     const st = cfg ? { ...settings, ...cfg } : settings;
     const E = tint ? tint(ELEMENTS[element] || ELEMENTS.fire) : ELEMENTS[element] || ELEMENTS.fire; // tint: paleta recolorida (editor)
@@ -199,6 +204,13 @@ export function createExplosions(fx, { camera, scene } = {}) {
     const ground = terrainHeight(p.x, p.z);
     const h = p.y - ground;
     const nearGround = h < R * 0.8;
+    // velocidade herdada do poder (limitada): cada parte da explosão leva uma fração dela
+    const carry = V();
+    if (vel && st.follow > 0) {
+      const vl = Math.hypot(vel.x, vel.y, vel.z);
+      if (vl > 0.5) carry.set(vel.x, vel.y, vel.z).multiplyScalar((Math.min(vl, st.followMax ?? 50) / vl) * st.follow);
+      if (nearGround && carry.y < 0) carry.y *= 0.25; // no chão não afunda: espalha para a frente
+    }
 
     // ---------- 1. CLARÃO ----------
     fx.flash(p, R * 0.5 * Math.min(2, st.flash), E.flash.clone().multiplyScalar(Math.min(1.5, st.flash)), st.flashTime);
@@ -224,7 +236,7 @@ export function createExplosions(fx, { camera, scene } = {}) {
       const reach = R * rnd(0.3, 0.75);
       const drag = 4.5;
       fx.fire.emit({
-        pos: p.clone().addScaledVector(d, rnd(0, R * 0.12)), vel: d.multiplyScalar(reach * drag),
+        pos: p.clone().addScaledVector(d, rnd(0, R * 0.12)), vel: d.multiplyScalar(reach * drag).addScaledVector(carry, drag * 0.35),
         life: rnd(0.35, 0.8) * (0.8 + 0.2 * S), size: [rnd(1, 2) * S, rnd(2.4, 4.2) * S],
         ramp: E.core[(Math.random() * E.core.length) | 0], alpha: E.coreAlpha, drag, buoyancy: 3 * st.smokeRise, turbulence: 4,
       });
@@ -236,10 +248,12 @@ export function createExplosions(fx, { camera, scene } = {}) {
     const debRamp = E.debris === 'embers' ? RAMPS.ember : E.debris === 'wind' ? RAMPS.wind : RAMPS.spark;
     for (let i = 0; i < nDeb; i++) {
       const d = V(rnd(-1, 1), rnd(nearGround ? 0.15 : -0.6, 1.2), rnd(-1, 1)).normalize();
-      sys.emit({ pos: p.clone(), vel: d.multiplyScalar(rnd(8, 26) * Math.sqrt(S)), life: rnd(0.6, 1.8),
+      sys.emit({ pos: p.clone(), vel: d.multiplyScalar(rnd(8, 26) * Math.sqrt(S)).addScaledVector(carry, rnd(0.8, 1.6)), life: rnd(0.6, 1.8),
         size: [E.debris === 'embers' ? 0.14 : 0.1, 0.04], ramp: debRamp, alpha: 1, drag: 0.6, buoyancy: -8 });
     }
 
+    // pedaços de chão de verdade (malha do mapa, com gravidade e quique): só perto do chão
+    if (nearGround && st.chunks > 0) hooks.onChunks?.(p, R * Math.min(2, Math.sqrt(Math.max(0.05, st.force ?? 1))), st.chunks * Math.min(2, power) * Math.min(1.5, q));
     spawnFlare(p, R, E, st, power);
     // esfera da onda de choque: tamanho = raio × tamanho base × força da explosão
     const force = Math.max(0.05, st.force ?? 1);
@@ -248,7 +262,7 @@ export function createExplosions(fx, { camera, scene } = {}) {
     const wspeed = Math.max(5, st.shockSpeed) * Math.sqrt(force);
     // tempo sob o vento: força 1 = normal; força 25 com windLinger 1 = 5x mais tempo
     const linger = 1 + Math.max(0, st.windLinger ?? 1) * Math.max(0, Math.sqrt(force) * Math.min(1.5, power) - 1);
-    active.push({ st, p, R, S, E, q, power, ground, nearGround, force, sphere, wspeed, linger, t: 0, waveDone: false, smokeAcc: 0, dustDone: false });
+    active.push({ st, p, R, S, E, q, power, ground, nearGround, force, sphere, wspeed, linger, carry, t: 0, waveDone: false, smokeAcc: 0, dustDone: false });
   }
 
   function liftDust(a, dt) {
@@ -344,7 +358,8 @@ export function createExplosions(fx, { camera, scene } = {}) {
             const ang = rnd(0, Math.PI * 2), r0 = rnd(0.2, 0.5) * Math.min(gr, R);
             const x = p.x + Math.cos(ang) * r0, z = p.z + Math.sin(ang) * r0;
             const dist = gr * rnd(0.6, 1.1) - r0;
-            fx.smoke.emit({ pos: V(x, terrainHeight(x, z) + rnd(0.1, 0.6), z), vel: V(Math.cos(ang) * dist * drag, rnd(0.3, 1.5), Math.sin(ang) * dist * drag),
+            const ck = rnd(0.3, 1) * drag * 0.5;
+            fx.smoke.emit({ pos: V(x, terrainHeight(x, z) + rnd(0.1, 0.6), z), vel: V(Math.cos(ang) * dist * drag + a.carry.x * ck, rnd(0.3, 1.5), Math.sin(ang) * dist * drag + a.carry.z * ck),
               life: rnd(1.8, 3.6) * Math.min(1.6, 0.7 + S * 0.3), size: [rnd(0.8, 1.6) * S, rnd(2.5, 4.5) * S], ramp: DUST, alpha: 0.42,
               drag, buoyancy: 0.35, turbulence: 1.5 });
           }
@@ -362,9 +377,11 @@ export function createExplosions(fx, { camera, scene } = {}) {
           // primeiro onde estava a bola de fogo, depois a coluna subindo (cogumelo)
           const pos = p.clone().addScaledVector(d, R * rnd(0.15, 0.6));
           pos.y += R * 0.5 * k * st.smokeRise;
+          // a nuvem nasce cada vez mais para a frente (rastro na direção do golpe)
+          pos.addScaledVector(a.carry, a.t * rnd(0.4, 1.1));
           const life = st.smokeTime * rnd(0.55, 1.1);
           fx.smoke.emit({
-            pos, vel: V(d.x * R * 0.3, (0.5 + 1.4 * (1 - k)) * Math.sqrt(S) * st.smokeRise, d.z * R * 0.3),
+            pos, vel: V(d.x * R * 0.3, (0.5 + 1.4 * (1 - k)) * Math.sqrt(S) * st.smokeRise, d.z * R * 0.3).addScaledVector(a.carry, rnd(0.5, 1.2) * Math.max(0.6, st.smokeDrag)),
             life, size: [rnd(1.4, 2.6) * S, rnd(4.5, 8) * S], ramp: E.smoke, alpha: E.smokeAlpha,
             drag: st.smokeDrag, buoyancy: 0.3 * st.smokeRise, turbulence: 1.2,
           });
@@ -377,7 +394,7 @@ export function createExplosions(fx, { camera, scene } = {}) {
     }
   }
 
-  return { settings, explode, update, ELEMENTS, flares };
+  return { settings, explode, update, ELEMENTS, flares, hooks };
 }
 
 // Ajustes de explosão para colocar nas settings de um poder (aparecem na pasta 💥 Explosão do painel)

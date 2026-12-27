@@ -90,8 +90,14 @@ export function createPowerTab(E) {
     if (!draft) return;
     try {
       say('Salvando...');
-      const saved = await api.savePowers(draft);
-      draft = normalizePowerData(saved);
+      const sent = normalizePowerData(draft);
+      const saved = normalizePowerData(await api.savePowers(draft));
+      // servidor com o código antigo (não reiniciado) apaga o que não conhece: não aceitar a versão dele
+      if (JSON.stringify(saved) !== JSON.stringify(sent)) {
+        say('⚠ O servidor está rodando uma versão antiga do jogo e cortou partes dos poderes ao salvar. Reinicie o servidor (npm run online) e clique em Salvar de novo: o editor guardou a versão certa.', 'err');
+        dirty = true; renderAll(); return;
+      }
+      draft = saved;
       dirty = false;
       if (E.powers) applyCustomPowers(E.powers, draft); // no multiplayer o servidor também manda para todos
       say(`Poderes salvos: ${draft.powers.length} poder(es), ${draft.elements.length} elemento(s) novo(s)`, 'ok');
@@ -120,6 +126,18 @@ export function createPowerTab(E) {
     p.slot = freeSlot(elId);
     tab = 'geral';
     putPower(p);
+  }
+  // editar um poder do jogo no lugar dele: cria (ou abre) o poder do editor que o substitui (mesma tecla, árvore e nível)
+  const overrideOf = (id) => draft?.powers.find((p) => p.replaces === id) || null;
+  function editGamePower(id) {
+    const have = overrideOf(id);
+    if (have) { sel = { type: 'power', id: have.id }; renderAll(); castNow(); return; }
+    const b = baseOf(id);
+    const p = normalizePower({ ...POWER_DEFAULTS, id: powerId(b.name, draft.powers.map((x) => x.id)), name: b.name.slice(0, 32), icon: b.icon, element: b.element, kind: 'game', base: b.id, replaces: b.id, emitters: [], layers: [], events: [] }, allElements());
+    p.slot = b.slot || 1;
+    tab = 'atributos';
+    putPower(p);
+    say(`Editando "${b.name}" no lugar do original. Apague este poder para voltar ao original.`, 'ok');
   }
   // cópia exata de um poder do jogo: o mesmo código, com as configurações abertas para mexer
   function copyGamePower(id) {
@@ -163,11 +181,16 @@ export function createPowerTab(E) {
       for (const p of ps.sort((a, b) => a.slot - b.slot)) {
         list.append(el('div', { class: 'pw-item' + (sel?.type === 'power' && sel.id === p.id ? ' sel' : '') + (p.enabled ? '' : ' off'),
           onclick: () => { sel = { type: 'power', id: p.id }; renderAll(); castNow(); } },
-        `${p.icon} ${p.name}`, el('span', { class: 'k' }, `tecla ${p.slot}`)));
+        `${p.icon} ${p.name}`, el('span', { class: 'k' }, p.replaces ? (baseOf(p.replaces) ? `no lugar de ${baseOf(p.replaces).name}` : `tecla ${p.slot}${/-([1-9])$/.exec(p.replaces) ? ` · nv ${/-([1-9])$/.exec(p.replaces)[1]}` : ''}`) : `tecla ${p.slot}`)));
       }
     }
-    list.append(el('div', { class: 'pw-h' }, 'Poderes do jogo'), el('div', { class: 'ed-note', style: 'padding:0 8px' }, 'Clique para criar uma cópia exata que você pode mudar.'));
-    for (const b of baseList()) list.append(el('div', { class: 'pw-item', title: `Criar uma cópia de ${b.name}`, onclick: () => copyGamePower(b.id) }, `${b.icon} ${b.name}`, el('span', { class: 'k' }, '+ copiar')));
+    list.append(el('div', { class: 'pw-h' }, 'Poderes do jogo'), el('div', { class: 'ed-note', style: 'padding:0 8px' }, 'Clique para editar o poder no lugar dele (mesma tecla, árvore e nível). "copiar" cria um poder novo igual.'));
+    for (const b of baseList()) {
+      const o = overrideOf(b.id);
+      list.append(el('div', { class: 'pw-item' + (o && sel?.id === o.id ? ' sel' : ''), title: o ? `Substituído por "${o.name}"` : `Editar ${b.name}`, onclick: () => editGamePower(b.id) },
+        `${b.icon} ${b.name}`, el('span', { class: 'k' }, o ? `✎ ${o.name}` : 'editar'),
+        el('span', { class: 'k', style: 'margin-left:6px;cursor:copy', title: `Criar uma cópia de ${b.name}`, onclick: (ev) => { ev.stopPropagation(); copyGamePower(b.id); } }, '+ copiar')));
+    }
   }
 
   // ---------- formulário ----------
@@ -231,7 +254,9 @@ export function createPowerTab(E) {
     const id = section('Poder', true);
     const elOpts = allElements().map((x) => { const i = infoOf(x); return [x, `${i.icon} ${i.name}`]; });
     const clash = () => {
-      const base = gameAt(p.element, p.slot), mine = draft.powers.find((q) => q !== p && q.enabled && q.element === p.element && q.slot === p.slot);
+      if (p.replaces) return '';
+      const base0 = gameAt(p.element, p.slot), base = base0 && !draft.powers.some((q) => q.enabled && q.replaces === base0.id) ? base0 : null;
+      const mine = draft.powers.find((q) => q !== p && q.enabled && !q.replaces && q.element === p.element && q.slot === p.slot);
       if (reservedSlots().includes(p.slot)) return `A tecla ${p.slot} é do Power Up (segurar): escolha outra.`;
       return base ? `A tecla ${p.slot} já é de "${base.name}" neste elemento: escolha outra.` : mine ? `A tecla ${p.slot} também é de "${mine.name}".` : '';
     };
@@ -243,6 +268,8 @@ export function createPowerTab(E) {
       select(p, 'element', 'Elemento', elOpts, { onChange: recheck }),
       num(p, 'slot', 'Tecla', { min: 1, max: 9, step: 1, hint: 'Número que lança o poder quando o elemento dele está ativo (Q troca).', onChange: recheck }), warn,
       check(p, 'enabled', 'Ativo no jogo', { onChange: relist }),
+      select(p, 'replaces', 'Substitui o poder do jogo', [['', 'Nenhum (poder novo)'], ...(p.replaces && !baseOf(p.replaces) ? [[p.replaces, p.replaces]] : []), ...baseList().map((b) => [b.id, `${b.icon} ${b.name}${b.hidden ? ' (inimigos)' : ` · ${ELEMENTS[b.element]?.name || b.element} ${b.slot}${b.tier ? ` nv ${b.tier}` : ''}`}`])],
+        { hint: 'Fica no lugar dele: mesma tecla, mesmo nível na árvore de habilidades e o mesmo para os inimigos que usam. A Tecla e o Elemento daqui são ignorados.', onChange: () => { warn.textContent = clash(); reAll(); } }),
       select(p, 'kind', 'Tipo', POWER_KINDS, { onChange: () => { if (p.kind === 'game' && !baseOf(p.base)) p.base = baseList()[0].id; reAll(); castNow(); } }),
       el('div', { class: 'ed-row', style: 'gap:6px' },
         button('Duplicar', () => { const c = clone(p); c.id = powerId(p.name + ' copia', draft.powers.map((x) => x.id)); c.name = (p.name + ' (cópia)').slice(0, 32); c.slot = freeSlot(p.element); putPower(c); }),
@@ -254,7 +281,7 @@ export function createPowerTab(E) {
     ty.body.append(
       select(p, 'pose', 'Pose', POWER_POSES, { hint: 'De onde o poder sai: mão direita, entre as mãos, acima da cabeça ou na frente do corpo.', onChange: changed }),
       N(p, 'castTime', 'Carregar (s)', 0.05, 'Tempo de conjuração, antes de soltar o poder.'), N(p, 'recover', 'Voltar à pose (s)', 0.05),
-      ...(['projectile', 'strike', 'cone', 'beam'].includes(p.kind) ? [select(p, 'aimWhen', 'A mira vale', CAST_AIMS, { hint: 'No fim da conjuração: dá para continuar mirando enquanto carrega.', onChange: changed })] : []),
+      ...(['projectile', 'strike', 'cone', 'beam', 'rain', 'nova'].includes(p.kind) ? [select(p, 'aimWhen', 'A mira vale', CAST_AIMS, { hint: 'No fim da conjuração: dá para continuar mirando enquanto carrega.', onChange: changed })] : []),
       C(p, 'hideWeapon', 'Guardar a arma', 'A arma vai para as costas durante o poder.'), C(p, 'lockMove', 'Parado enquanto lança', 'Não anda durante o poder (com Levitar fica sempre parado).'),
       N(p, 'levitate', 'Levitar (m)', 0.1, 'Sobe enquanto carrega (como a Onda de Choque). 0 = fica no chão.'), N(p, 'hover', 'No ar depois (s)', 0.05, 'Quanto tempo ainda flutua depois de soltar (com Levitar).'));
     out.push(ty);
@@ -276,10 +303,23 @@ export function createPowerTab(E) {
       N(p, 'power', p.kind === 'orb' || p.kind === 'vortex' || p.kind === 'grab' ? 'Dano por segundo' : 'Dano na vida', 1, 'Dano no centro. Feixe: dano total, dividido pelos acertos.'),
       N(p, 'radius', p.kind === 'orb' || p.kind === 'vortex' ? 'Raio da sucção (m)' : 'Raio do acerto (m)', 0.1), N(p, 'force', 'Empurrão', 0.5), N(p, 'damage', 'Dano nas casas', 0.05),
       select(p, 'status', 'Efeito no alvo', POWER_STATUS, { onChange: changed }), N(p, 'burnTime', 'Duração do efeito (s)', 0.5),
-      N(p, 'wind', p.kind === 'orb' ? 'Vento (suga)' : 'Onda de vento', 0.5, 'Dobra grama e árvores e levanta poeira. 0 = nada.'), N(p, 'shake', 'Tremer a tela', 0.05));
+      N(p, 'wind', p.kind === 'orb' ? 'Vento (suga)' : 'Onda de vento', 0.5, 'Dobra grama e árvores e levanta poeira. 0 = nada.'), N(p, 'shake', 'Tremer a tela', 0.05),
+      N(p, 'launch', 'Joga para o alto (m/s)', 0.5, 'Quem é acertado sobe mais. 0 = só o empurrão normal.'));
     const kd = section(POWER_KINDS.find(([k]) => k === p.kind)[1], true), K = KIND_FIELDS[p.kind]?.(p) || [];
     kd.body.append(...K);
-    return [at, kd, upkeepPart(p), explosionPart(p), groundPart(p)];
+    return [at, kd, ...(HOLDING.includes(p.kind) ? [] : [chargePart(p)]), zonePart(p), upkeepPart(p), explosionPart(p), groundPart(p)];
+  }
+  const HOLDING = ['beam', 'vortex', 'orb', 'grab', 'spray'];
+  function chargePart(p) {
+    const s = section('Segurar para carregar', p.chargeHold);
+    s.body.append(note('Enquanto a tecla fica apertada o poder cresce; soltar lança. Chegando ao máximo, sai sozinho.'), C(p, 'chargeHold', 'Segurar a tecla carrega', '', reAll));
+    if (p.chargeHold) s.body.append(N(p, 'chargeMax', 'Carga máxima em (s)', 0.05), N(p, 'chargePower', 'Dano no máximo (x)', 0.05), N(p, 'chargeSize', 'Tamanho no máximo (x)', 0.05, 'Raio, núcleo e, na rajada em cone, a distância.'));
+    return s;
+  }
+  function zonePart(p) {
+    const s = section('🔥 Área em chamas depois do impacto', p.zoneTime > 0);
+    s.body.append(note('O chão continua pegando fogo onde o poder explodiu e machuca quem pisa. 0 = desligado.'), N(p, 'zoneTime', 'Dura (s)', 0.5), N(p, 'zoneSize', 'Tamanho (x raio)', 0.05, 'Na chuva: x área da chuva.'), N(p, 'zonePower', 'Dano por segundo', 1));
+    return s;
   }
   const KIND_FIELDS = {
     projectile: (p) => [N(p, 'speed', 'Velocidade (m/s)', 1), N(p, 'accel', 'Aceleração (m/s²)', 1, 'Positivo: fica mais rápido. Negativo: vai freando.'), N(p, 'gravity', 'Queda (m/s²)', 0.5), N(p, 'size', 'Tamanho do núcleo (m)', 0.05), N(p, 'maxTime', 'Explode sozinho depois de (s)', 0.1),
@@ -289,7 +329,20 @@ export function createPowerTab(E) {
     nova: (p) => [N(p, 'growTime', 'Tempo da onda (s)', 0.05, 'A onda cresce até o raio do acerto neste tempo.'), N(p, 'size', 'Núcleo carregando (m)', 0.05)],
     strike: (p) => [N(p, 'range', 'Distância máxima (m)', 1), N(p, 'delay', 'Tempo caindo (s)', 0.05), N(p, 'height', 'Altura da coluna (m)', 1), N(p, 'width', 'Largura da coluna (m)', 0.05),
       C(p, 'column', 'Mostrar a coluna (shader)'), C(p, 'skyBolt', 'Raio caindo do céu', 'Um raio de verdade cai no ponto (como o Relâmpago).'), N(p, 'size', 'Núcleo carregando (m)', 0.05)],
-    cone: (p) => [N(p, 'range', 'Distância (m)', 1), N(p, 'angle', 'Abertura (°)', 1, '360 = em volta toda.'), N(p, 'speed', 'Velocidade da rajada (m/s)', 1), N(p, 'size', 'Núcleo carregando (m)', 0.05)],
+    cone: (p) => [N(p, 'range', 'Distância (m)', 1), N(p, 'angle', 'Abertura (°)', 1, '360 = em volta toda.'), N(p, 'speed', 'Velocidade da rajada (m/s)', 1), N(p, 'size', 'Núcleo carregando (m)', 0.05),
+      C(p, 'coneBoom', 'Explode ao bater', 'A onda para e explode (Raio do acerto) ao encostar num obstáculo ou alvo na frente.')],
+    spray: (p) => [note('Segure a tecla: as chamas saem da mão na direção da mira e atravessam todos no caminho. Soltar (ou acabar a Duração) para. Dano = por segundo.'),
+      N(p, 'range', 'Alcance (m)', 0.5), N(p, 'angle', 'Abertura (°)', 1, 'O jato vai engrossando com a distância.'), N(p, 'width', 'Grossura na mão (m)', 0.05), N(p, 'duration', 'Tempo máximo (s)', 0.5), N(p, 'tick', 'Acerta a cada (s)', 0.05),
+      N(p, 'heatTime', 'Calor: tempo até o máximo (s)', 0.1, 'Segurando, as chamas esquentam: mais dano e +35% de alcance. 0 = sem calor.'), N(p, 'heatMax', 'Calor: dano no máximo (x)', 0.05), N(p, 'size', 'Brilho na mão (m)', 0.05)],
+    leap: (p) => [note('Pula na direção da mira e explode (Raio do acerto) ao cair, ao bater em alguém ou numa parede. Tecla de novo no ar: impulso extra ou mergulho.'),
+      N(p, 'leapUp', 'Força para cima (m/s)', 0.5), N(p, 'leapForward', 'Avanço (m/s)', 0.5), N(p, 'maxTime', 'Tempo máximo no ar (s)', 0.1),
+      N(p, 'airJumps', 'Impulsos extras no ar (tecla de novo)', 1), N(p, 'airUp', 'Força do impulso extra (m/s)', 0.5),
+      C(p, 'dive', 'Tecla no ar mergulha', 'Despenca até o ponto mirado: explosão maior (vale mais que os impulsos extras).', reAll),
+      ...(p.dive ? [N(p, 'diveSpeed', 'Velocidade do mergulho (m/s)', 1), N(p, 'diveBoost', 'Explosão do mergulho (x)', 0.05)] : []),
+      C(p, 'flightDamage', 'Queima quem atravessar no ar')],
+    rain: (p) => [note('Projéteis caem do céu sobre a área mirada, um atrás do outro; cada um explode (Raio do acerto). Shader = projéteis.'),
+      N(p, 'range', 'Distância máxima da mira (m)', 1), N(p, 'area', 'Raio da área (m)', 0.5), N(p, 'count', 'Quantos projéteis', 1), N(p, 'duration', 'Tempo caindo (s)', 0.1),
+      N(p, 'height', 'Altura de onde caem (m)', 1), N(p, 'speed', 'Velocidade da queda (m/s)', 1), N(p, 'size', 'Tamanho do projétil (m)', 0.05)],
     beam: (p) => [N(p, 'range', 'Distância (m)', 1), C(p, 'hold', 'Dura enquanto segura a tecla', 'A Duração vira o tempo máximo.'), N(p, 'duration', 'Duração (s)', 0.1), N(p, 'steer', 'Segue a mira (°/s)', 10, '0 = o feixe fica parado onde foi lançado.'),
       N(p, 'tick', 'Acerta a cada (s)', 0.05), N(p, 'width', 'Largura (m)', 0.02), N(p, 'size', 'Brilho na mão (m)', 0.05)],
     grab: (p) => [note('Pega quem estiver na linha da mira; o alvo acompanha a mira. Apertar a tecla de novo (ou acabar a Duração) estoura: dano final e arremesso. Shader = esfera em volta do alvo.'),
@@ -303,12 +356,19 @@ export function createPowerTab(E) {
     orb: (p) => [note('Segure a tecla: o orbe sai da mão e segue a mira no ar, para os lados, para cima e para baixo. Termina ao soltar, quando acaba a essência ou no tempo máximo.'),
       N(p, 'speed', 'Velocidade (m/s)', 0.5), N(p, 'turn', 'Rapidez para virar', 0.1), N(p, 'minDist', 'Distância mínima (m)', 0.5), N(p, 'range', 'Distância máxima (m)', 0.5), N(p, 'floorGap', 'Altura mínima do chão (m)', 0.1), N(p, 'duration', 'Tempo máximo (s)', 1),
       N(p, 'size', 'Tamanho no começo: raio (m)', 0.05), N(p, 'growTo', 'Cresce até (x)', 0.1), N(p, 'growSecs', 'Tempo para crescer (s)', 0.5),
-      N(p, 'pull', 'Força da sucção', 0.5), N(p, 'edgeDamage', 'Dano na borda (fração)', 0.05), C(p, 'capture', 'Engole quem chega ao centro', 'Fica preso girando até o poder acabar.', reAll),
+      N(p, 'pull', 'Força da sucção', 0.5),
+      N(p, 'suckRange', 'Distância da sucção (x raio)', 0.05, 'Até onde o orbe puxa gente, destroços, poeira e pedaços dos prédios.'),
+      N(p, 'suckNear', 'Força colado no orbe (x)', 0.05), N(p, 'suckFar', 'Força na borda da sucção (x)', 0.05),
+      N(p, 'suckCurve', 'Queda da força com a distância', 0.05, '1 = cai em linha reta · 2 ou mais = só é forte bem perto · menos de 1 = forte até longe.'),
+      N(p, 'edgeDamage', 'Dano na borda (fração)', 0.05), C(p, 'capture', 'Engole quem chega ao centro', 'Fica preso girando até o poder acabar.', reAll),
       ...(p.capture ? [N(p, 'coreK', 'Raio que engole (x tamanho)', 0.05), N(p, 'maxHeld', 'Engole no máximo (qtd)', 1)] : []),
       N(p, 'resistMin', 'Resistência que escapa (0-1)', 0.05, 'Quem tem essa resistência ou mais não é engolido: fica lento e é puxado devagar.'), N(p, 'slowK', 'Velocidade de quem resiste (0-1)', 0.05, '0,4 = anda a 40% da velocidade.'), C(p, 'bosses', 'Engole bosses'),
       N(p, 'burst', 'Dano ao soltar', 1), N(p, 'throwForce', 'Arremesso ao soltar (x)', 0.1), N(p, 'maxThrow', 'Arremesso máximo (m/s)', 1), N(p, 'swirl', 'Arrastar as partículas do mundo (x)', 0.1),
       N(p, 'ripRange', 'Arranca pedaços dos prédios até (x sucção)', 0.05, '0 = não destrói o mapa. Os pedaços voam para o centro e são engolidos.'), N(p, 'rip', 'Pedaços arrancados por segundo', 0.5),
-      N(p, 'ripSize', 'Tamanho dos pedaços (raio, m)', 0.05), N(p, 'ripWhole', 'Objetos até (m³) saem inteiros', 1)],
+      N(p, 'ripSize', 'Tamanho dos pedaços (raio, m)', 0.05), N(p, 'ripWhole', 'Objetos até (m³) saem inteiros', 1),
+      N(p, 'ripGrow', 'Maior = arranca mais por segundo (x)', 0.05, '1 = com o dobro do tamanho arranca o dobro de pedaços por segundo. 0 = sempre igual.'),
+      N(p, 'mapEat', 'Some na hora o que ele encosta (x raio)', 0.05, 'Partes dos prédios que encostam no orbe somem na hora. 0 = desligado.'),
+      N(p, 'dustSpiral', 'Cortina de poeira em espiral (x)', 0.05, 'Nasce do chão embaixo do orbe e sobe girando até ele. 0 = sem.'), N(p, 'dustSpiralOpacity', 'Opacidade da cortina', 0.01)],
   };
 
   function explosionPart(p) {

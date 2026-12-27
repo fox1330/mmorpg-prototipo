@@ -3,6 +3,7 @@ import { el, num, check, select, text, color, section, button } from './form.js'
 import { buildNpcModel } from '../npcs.js';
 import { normalizeNpc, MODES, HATS, BUILDS } from '../npcdata/index.js';
 import { terrainHeight } from '../terrain.js';
+import { SHOPS } from '../shop/items.js';
 import { createPlacer } from './placer.js';
 import { createModelLookEditor } from './model-look.js';
 import { createModelSkin } from '../modelskin/skin.js';
@@ -156,7 +157,8 @@ export function createNpcTab(E) {
       select(n, 'build', 'Corpo', BUILDS, { onChange: look }),
       num(n, 'scale', 'Tamanho (×)', { min: 0.5, max: 2, step: 0.05, onChange: look }),
       check(n, 'skirt', 'Saia', { onChange: look }), check(n, 'apron', 'Avental', { onChange: look }),
-      check(n, 'firm', 'Firme (não voa nem morre)', { onChange: touch, hint: 'O vento, os golpes e os poderes não tiram ele do lugar, e a vida nunca acaba. Bom para instrutores.' }));
+      check(n, 'firm', 'Firme (não voa nem morre)', { onChange: touch, hint: 'O vento, os golpes e os poderes não tiram ele do lugar, e a vida nunca acaba. Bom para instrutores.' }),
+      (n.shop ??= '', select)(n, 'shop', 'Loja (vendedor)', [['', 'Não vende nada'], ...Object.entries(SHOPS).map(([k, v]) => [k, v.name])], { onChange: touch, hint: 'Vendedor: a conversa começa oferecendo as mercadorias dessa loja (preços em Painel → Personagem → Comércio).' }));
 
     const sMove = section('Movimento', true);
     const spotRows = el('div');

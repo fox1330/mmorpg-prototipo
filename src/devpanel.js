@@ -26,6 +26,14 @@ style.textContent = `
   #dev .rz.bl { left: 0; bottom: 0; width: 16px; height: 16px; cursor: nesw-resize; }
   #dev .rz.br { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; }
   #dev .rz.br::after { content: ''; position: absolute; right: 3px; bottom: 3px; width: 8px; height: 8px; border-right: 2px solid rgba(255,255,255,.35); border-bottom: 2px solid rgba(255,255,255,.35); }
+  /* confirmação (resetar sem querer) */
+  .dev-ask { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: rgba(0,0,0,.45); font-family: system-ui, sans-serif; }
+  .dev-ask .box { width: min(380px, 88vw); background: #161c26; color: #e6ebf2; border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 18px 18px 14px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  .dev-ask h3 { margin: 0 0 8px; font-size: 16px; }
+  .dev-ask p { margin: 0 0 16px; font-size: 13px; line-height: 1.45; opacity: .85; }
+  .dev-ask .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .dev-ask button { border: 0; border-radius: 8px; padding: 9px 14px; font: 600 13px system-ui, sans-serif; cursor: pointer; background: rgba(255,255,255,.1); color: #fff; }
+  .dev-ask button.danger { background: #c0392b; }
   #dev .rz:hover { background: rgba(106,168,255,.25); }
   #dev.min .rz.b, #dev.min .rz.bl, #dev.min .rz.br { display: none; }
   #dev.min.sized { height: auto !important; }
@@ -78,6 +86,26 @@ const TABS = [
 const SAVE = 'devpanel.v2';
 const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE)) || {}; } catch { return {}; } })();
 const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(saved)); } catch { /* sem storage */ } };
+
+// janela de confirmação do painel: resolve true (confirmou) ou false. Enter confirma, Esc cancela
+export function askConfirm(title, text, okLabel = 'Confirmar') {
+  return new Promise((resolve) => {
+    const d = document.createElement('div');
+    d.className = 'dev-ask';
+    d.innerHTML = '<div class="box"><h3></h3><p></p><div class="row"><button data-k="no">Cancelar</button><button data-k="ok" class="danger"></button></div></div>';
+    d.querySelector('h3').textContent = title;
+    d.querySelector('p').textContent = text;
+    d.querySelector('[data-k=ok]').textContent = okLabel;
+    const done = (v) => { removeEventListener('keydown', key, true); d.remove(); resolve(v); };
+    const key = (e) => { if (e.code === 'Escape') { e.stopPropagation(); e.preventDefault(); done(false); } else if (e.code === 'Enter') { e.stopPropagation(); e.preventDefault(); done(true); } else e.stopPropagation(); };
+    d.addEventListener('pointerdown', (e) => { if (e.target === d) done(false); });
+    d.querySelector('[data-k=no]').onclick = () => done(false);
+    d.querySelector('[data-k=ok]').onclick = () => done(true);
+    addEventListener('keydown', key, true);
+    document.body.appendChild(d);
+    d.querySelector('[data-k=no]').focus();
+  });
+}
 
 function createShell() {
   const root = document.createElement('div');
@@ -217,11 +245,12 @@ function createShell() {
     } catch (e) { say('Não salvou: ' + e.message, 'err', 6000); }
   }
   async function reset() {
+    if (!(await askConfirm('Voltar ao que está salvo?', 'Todas as mudanças que você fez no painel e ainda não salvou (💾) vão ser desfeitas.', 'Desfazer mudanças'))) return;
     const n = apply(await load());
     say(n ? `↺ ${n} ajustes voltaram ao que estava salvo` : '↺ Já está igual ao salvo');
   }
   async function factory() {
-    if (!confirm('Apagar todas as configurações salvas e voltar ao padrão original do código?')) return;
+    if (!(await askConfirm('Apagar tudo que está salvo?', 'Todas as configurações salvas são apagadas e o jogo volta ao padrão original do código. Não dá para desfazer.', 'Apagar e voltar ao padrão'))) return;
     apply({});
     try {
       const r = await fetch(saveBase + '/__config', { method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders() }, body: '{}' });
@@ -336,7 +365,7 @@ GUI.prototype.add = function (...a) {
 };
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ character = null, unlocks = null, worldEvents = null, training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, mapCarve = null, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx }) {
+export function createDevPanel({ character = null, unlocks = null, worldEvents = null, training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, mapCarve = null, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx, extras = [] }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -463,6 +492,10 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   expandable(fdu.add(dss, 'burst', 0, 3, 0.05).name('Poeira ao desabar (x)'));
   expandable(fdu.add(dss, 'burstSize', 0.2, 3, 0.05).name('Tamanho da poeira (x)'));
   expandable(fdu.add(dss, 'burstLife', 1, 20, 0.5).name('Duração da poeira (s)'));
+  expandable(fdu.add(dss, 'landing', 0, 4, 0.05).name('Poeira de pedaço batendo no chão (x)'));
+  expandable(fdu.add(dss, 'follow', 0, 2, 0.05).name('Poeira segue a velocidade do poder (x)'));
+  expandable(fdu.add(dss, 'followMax', 0, 150, 1).name('Velocidade máxima herdada (m/s)'));
+  expandable(fdu.add(dss, 'burstBudget', 100, 4000, 50).name('Poeira nova por quadro (desempenho)'));
   fdu.add(dss, 'dirt').name('Terra com vento forte');
   fdu.add(dss, 'dirtThreshold', 0.3, 3, 0.05).name('Vento que levanta terra');
   expandable(fdu.add(dss, 'dirtRate', 0, 4, 0.05).name('Quantidade de terra (x)'));
@@ -614,6 +647,14 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     fm.add(cs, 'debris').name('Pedaços voando');
     expandable(fm.add(cs, 'debrisMax', 0, 120, 1).name('Pedaços por golpe'));
     expandable(fm.add(cs, 'debrisLife', 1, 30, 0.5).name('Vida dos pedaços (s)'));
+    expandable(fm.add(cs, 'blastDebris', 0, 4, 0.05).name('Explosões: pedaços (x)'));
+    expandable(fm.add(cs, 'blastSpeed', 0.2, 4, 0.05).name('Explosões: força do lançamento (x)'));
+    expandable(fm.add(cs, 'blastDepth', 0, 2, 0.05).name('Explosões: destrói por dentro (x raio; 0 = só fachada)'));
+    expandable(fm.add(cs, 'blastMaxRadius', 2, 80, 1).name('Explosões: maior esfera destruída (m)'));
+    expandable(fm.add(cs, 'blastLoose', 0, 10000, 50).name('Explosões: desaba o que ficou solto até (cubos)'));
+    expandable(fm.add(cs, 'blastFollow', 0, 2, 0.05).name('Pedaços seguem a velocidade do poder (x)'));
+    expandable(fm.add(cs, 'chunkMax', 1, 14, 0.5).name('Tornado/buraco negro: maior pedaço (m)'));
+    expandable(fm.add(cs, 'wholeMaxSide', 0, 40, 0.5).name('Tornado/buraco negro: sai inteiro até (maior lado, m)'));
     fm.add(cs, 'interior').name('Prédios ocos (interior)');
     fm.add(cs, 'floorH', 2.2, 6, 0.1).name('Altura do andar (m)');
     expandable(fm.add(cs, 'breakSpeed', 12, 200, 1).name('Arremesso atravessa a partir de (m/s)'));
@@ -779,7 +820,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     const ft = fq.addFolder('Teste');
     ft.add({ r: () => act.reload() }, 'r').name('Recarregar do arquivo');
     ft.add({ c: () => act.complete() }, 'c').name('Completar objetivos ativos');
-    ft.add({ r: () => { if (confirm('Apagar todas as suas quests (ativas e concluídas)?')) act.reset(); } }, 'r').name('Zerar minhas quests');
+    ft.add({ r: async () => { if (await askConfirm('Zerar suas quests?', 'Apaga todas as suas quests, ativas e concluídas.', 'Zerar quests')) act.reset(); } }, 'r').name('Zerar minhas quests');
   }
 
   // ----- Economia (src/economy): dinheiro; por enquanto vem de quests (rewards.money) -----
@@ -814,7 +855,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     fc.add(cs, 'spinTime', 1, 10, 0.1).name('Roleta gira (s)').onChange(save);
     fc.addColor(cs, 'shirt').name('Camisa (todos)').onChange(save);
     fc.addColor(cs, 'pants').name('Calça (todos)').onChange(save);
-    fc.add({ r: () => { if (confirm('Criar um personagem novo? O level, as quests e as cenas vistas deste navegador começam do zero.')) character.reset(); } }, 'r').name('🔄 Criar personagem de novo');
+    fc.add({ r: async () => { if (await askConfirm('Criar um personagem novo?', 'O level, as quests e as cenas vistas deste navegador começam do zero.', 'Criar de novo')) character.reset(); } }, 'r').name('🔄 Criar personagem de novo');
   }
   if (unlocks) {
     const fu = pw.addFolder('Desbloqueio de poderes'), us = unlocks;
@@ -839,7 +880,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     fl.add({ up: () => act.levels(1) }, 'up').name('+1 level');
     fl.add({ up: () => act.levels(10) }, 'up').name('+10 levels');
     fl.add({ r: () => act.refund() }, 'r').name('Devolver pontos (redistribuir)');
-    fl.add({ r: () => act.reset() }, 'r').name('Voltar ao level 1');
+    fl.add({ r: async () => { if (await askConfirm('Voltar ao level 1?', 'O level, o XP e os pontos gastos voltam ao começo (o dinheiro e o elemento ficam).', 'Voltar ao level 1')) act.reset(); } }, 'r').name('Voltar ao level 1');
     fl.add(ps, 'enabled').name('Ativo');
     expandable(fl.add(ps, 'maxLevel', 1, 1000, 1).name('Level máximo'));
     expandable(fl.add(ps, 'xpBase', 1, 10000, 1).name('XP do level 1'));
@@ -955,6 +996,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
       expandable(f2.add(ex, 'force', 0.1, 40, 0.05).name('Força da explosão (tamanho/alcance)'));
       expandable(f2.add(ex, 'shockReach', 0.5, 6, 0.05).name('Tamanho base (x raio)'));
       expandable(f2.add(ex, 'groundDust', 0, 4, 0.05).name('Poeira no chão (x)'));
+      expandable(f2.add(ex, 'chunks', 0, 4, 0.05).name('Pedaços de chão lançados (x)'));
       expandable(f2.add(ex, 'wind', 0, 30, 0.1).name('Vento na grama (força)'));
       expandable(f2.add(ex, 'windReach', 0.5, 4, 0.05).name('Vento além da esfera (x)'));
       expandable(f2.add(ex, 'windLinger', 0, 4, 0.05).name('Mais força = mais tempo no vento'));
@@ -969,6 +1011,8 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
       const f3 = fex.addFolder('3 · Fogo e fumaça');
       expandable(f3.add(ex, 'fireball', 0, 4, 0.05).name('Bola de fogo (x)'));
       expandable(f3.add(ex, 'debris', 0, 4, 0.05).name('Fagulhas (x)'));
+      expandable(f3.add(ex, 'follow', 0, 2, 0.05).name('Segue a velocidade do poder (x)'));
+      expandable(f3.add(ex, 'followMax', 0, 150, 1).name('Velocidade máxima herdada (m/s)'));
       expandable(f3.add(ex, 'smoke', 0, 4, 0.05).name('Fumaça (x)'));
       expandable(f3.add(ex, 'smokeTime', 0.5, 30, 0.5).name('Duração da fumaça (s)'));
       expandable(f3.add(ex, 'smokeRise', 0, 4, 0.05).name('Fumaça sobe (x)'));
@@ -1095,6 +1139,9 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   // ================= COMBATE =================
   if (combatCtx) buildCombatPanel(T('combat'), combatCtx, expandable);
   if (combatCtx) buildCameraPanel(T('camera'), combatCtx, expandable);
+
+  // pastas de outros módulos (bandidos, comércio...): fn({ T, expandable })
+  for (const fn of extras) fn({ T, expandable });
 
   shell.finish();
   addEventListener('keydown', (e) => {

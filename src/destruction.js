@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeight } from './terrain.js';
+import { terrainHeight, terrainHeightFast } from './terrain.js';
 import { wind } from './wind.js';
 
 // ---------------------------------------------------------------------------
@@ -203,7 +203,7 @@ export function createDestruction(scene, houses, { debris = true } = {}) {
     let alive = 0;
     const liftStart = settings.threshold * 0.8;
     for (const p of pools.values()) {
-      let dirty = false;
+      let dirty = false, top = 0;
       for (let i = 0; i < p.mesh.count; i++) {
         const it = p.items[i];
         if (!it) continue;
@@ -214,9 +214,9 @@ export function createDestruction(scene, houses, { debris = true } = {}) {
           dirty = true;
           continue;
         }
-        alive++;
+        alive++; top = i + 1;
         const eff = windAt(it.pos.x, it.pos.z, wv);
-        const ground = terrainHeight(it.pos.x, it.pos.z) + it.half;
+        const ground = terrainHeightFast(it.pos.x, it.pos.z) + it.half;
         const onGround = it.pos.y <= ground + 0.02;
 
         // arrasto em direção à velocidade do vento (no chão, só se o vento vencer o atrito)
@@ -255,7 +255,13 @@ export function createDestruction(scene, houses, { debris = true } = {}) {
         p.mesh.setMatrixAt(i, _m);
         dirty = true;
       }
-      if (dirty) p.mesh.instanceMatrix.needsUpdate = true;
+      // só sobe para a placa (e percorre) até o último pedaço vivo; 1 instância invisível mantém o shader pronto
+      if (dirty) {
+        const a = p.mesh.instanceMatrix;
+        a.clearUpdateRanges(); a.addUpdateRange(0, p.mesh.count * 16); a.needsUpdate = true;
+        p.mesh.count = Math.max(1, top);
+        if (!top) p.next = 0;
+      }
     }
     settings.debris = alive;
   }

@@ -23,6 +23,7 @@ import { invalidate } from '../collision.js';
 //   carver.update(dt)                   aplica colisões/visual pendentes, reconstrói com o tempo
 //   carver.restore(id) · restoreAll()   volta ao original
 //   carver.netState() · applyNet(ev)    multiplayer (eventos 'mc' cavar, 'mr' reconstruir, 'mcs' estado)
+//   carver.eat(centro, raio)            buraco negro: some na hora tudo que a esfera encosta (sem destroços)
 //   carver.plowAt(x, y, z, r)           corpo arremessado atravessando: cava e devolve o volume (m³) quebrado
 //   carver.canPlow(id, vel) · flush()   pode atravessar este objeto nessa velocidade? · aplica colisões já
 //   hooks: onDirty(estado) · onRestore(id) · onCarve(estado, info) · onEvent(ev)
@@ -44,7 +45,14 @@ export const CARVE_DEFAULTS = {
   debris: true,       // pedaços voando (só no navegador)
   debrisMax: 26,      // pedaços por golpe
   debrisLife: 7,      // segundos até o pedaço sumir
+  blastDebris: 1,     // explosões: quantidade de pedaços (x)
+  blastSpeed: 1,      // explosões: velocidade com que os pedaços são lançados (x)
+  blastDepth: 0.8,    // explosões: esfera destruída por dentro do prédio (x raio da explosão; 0 = só a fachada)
+  blastMaxRadius: 32, //   maior esfera destruída por uma explosão (m)
+  blastLoose: 2500,   //   explosões: pedaços soltos até este número de cubinhos desabam (andares em cima do buraco)
+  blastFollow: 0.8,   //   destroços seguem a velocidade do poder que bateu (x; lança, bola de fogo...)
   chunkMax: 5,        // maior lado de um pedaço arrancado inteiro (tornado/buraco negro, m)
+  wholeMaxSide: 8,    // tornado/buraco negro: só sai inteiro o que tem o maior lado até isso (m) · prédio é arrancado em pedaços
   waveDepth: 1.6,     // rajadas/ondas: profundidade da faixa quebrada na face atingida (m)
   waveSpread: 0.3,    //   quanto a faixa de altura abre com a distância (m por m)
   waveMax: 220,       //   crateras no máximo por passo da onda (desempenho)
@@ -152,6 +160,13 @@ function collidersOf(st) {
   return list;
 }
 
+// força da sucção por distância (tornado, buraco negro): f = 1 colado no centro .. 0 na borda do alcance
+//   prof = { near: força colado, far: força na borda, curve: 1 = cai em linha reta, 2+ = só forte bem perto, <1 = forte até longe }
+export function suctionForce(prof, f) {
+  const c = Math.max(0.05, prof.curve ?? 1.5);
+  return prof.far + (prof.near - prof.far) * Math.pow(Math.max(0, Math.min(1, f)), c);
+}
+
 export function createMapCarver({ colliders, settings = null, remote = false } = {}) {
   const S = settings || { ...CARVE_DEFAULTS };
   const hooks = { onDirty: null, onRestore: null, onCarve: null, onEvent: null };
@@ -177,7 +192,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
   }
 
   // apaga cubinhos numa esfera; devolve quantos (e guarda os apagados para os destroços)
-  function carve(id, x, y, z, r, { emit = true, mode = 0 } = {}) {
+  function carve(id, x, y, z, r, { emit = true, mode = 0, vel = null } = {}) {
     const o = byId.get(id);
     if (!o || !canCarve(o, S) || !(r > 0)) return 0;
     let st = states.get(id);
@@ -201,18 +216,20 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
     if (!removed.length) return 0;
     if (fresh) states.set(id, st);
     st.count -= removed.length;
-    const loose = dropLoose(st, x0, x1, y0, y1, z0, z1);
+    const loose = dropLoose(st, x0, x1, y0, y1, z0, z1, mode === MODE_BLAST ? Math.max(S.looseMax | 0, S.blastLoose | 0) : S.looseMax | 0);
     st.last = time; st.version++;
     st.log.push(r2(x), r2(y), r2(z), r2(r));
     dirty.add(id);
-    hooks.onCarve?.(st, { x, y, z, r, removed, loose, mode });
-    if (emit && !remote) hooks.onEvent?.({ k: 'mc', i: id, c: mode ? [r2(x), r2(y), r2(z), r2(r), mode] : [r2(x), r2(y), r2(z), r2(r)] });
+    hooks.onCarve?.(st, { x, y, z, r, removed, loose, mode, vel });
+    // velocidade do poder vai junto (os outros veem os destroços indo para o mesmo lado)
+    const vv = vel && Number.isFinite(vel.x) ? [Math.round(vel.x), Math.round(vel.y), Math.round(vel.z)] : null;
+    if (emit && !remote) hooks.onEvent?.({ k: 'mc', i: id, c: vv ? [r2(x), r2(y), r2(z), r2(r), mode, ...vv] : mode ? [r2(x), r2(y), r2(z), r2(r), mode] : [r2(x), r2(y), r2(z), r2(r)] });
     return removed.length;
   }
 
   // ilhas pequenas soltas no ar perto da cratera caem (busca limitada: barata)
-  function dropLoose(st, x0, x1, y0, y1, z0, z1) {
-    const max = S.looseMax | 0, out = [];
+  function dropLoose(st, x0, x1, y0, y1, z0, z1, max = S.looseMax | 0) {
+    const out = [];
     if (max <= 0) return out;
     const { nx, ny, nz, cells } = st;
     if (!st.mark || st.mark.length !== cells.length) st.mark = new Uint32Array(cells.length);
@@ -239,7 +256,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
   }
 
   // golpe em área: acha os objetos no alcance e cava no ponto deles mais perto do centro
-  function hit(center, radius, { dir = null, coneCos = -2, minR = 0, power = 1, wave = false, vTol = Infinity, reach = 0 } = {}) {
+  function hit(center, radius, { dir = null, coneCos = -2, minR = 0, power = 1, wave = false, vTol = Infinity, reach = 0, blast = false, vel = null } = {}) {
     if (!S.enabled || remote || !(radius > 0) || !center) return 0;
     if (wave) return sweep(center, radius, minR, { dir, coneCos, power, vTol, reach: reach || radius });
     const cy = center.y ?? terrainHeight(center.x, center.z) + 1;
@@ -262,12 +279,22 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
             if (el > 2 && (ex * dir.x + ez * dir.z) / el < coneCos - 0.1) continue;
           }
           const k = 1 - 0.55 * (d / Math.max(radius, 0.01));
-          const rc = Math.min(S.maxRadius, Math.max(radius * 0.45, 1.2)) * S.radiusMul * k * Math.min(1.5, Math.max(0.4, power));
+          const pw = Math.min(1.5, Math.max(0.4, power));
+          const rc = Math.min(S.maxRadius, Math.max(radius * 0.45, 1.2)) * S.radiusMul * k * pw;
+          // explosão grande: destrói POR DENTRO (esfera do tamanho da explosão a partir do centro dela),
+          // não só a fachada; o que fica solto em cima do buraco desaba (blastLoose)
+          if (blast && S.blastDepth > 0) {
+            const rb = Math.min(S.blastMaxRadius, radius * S.blastDepth * S.radiusMul * pw);
+            if (rb > d + Math.max(1, rc * 0.5)) {
+              if (carve(o.id, center.x, cy, center.z, rb, { mode: MODE_BLAST, vel })) n++;
+              continue;
+            }
+          }
           if (rc < S.minRadius) continue;
           // golpe contínuo no mesmo lugar (aura, raio): não repete à toa
           const ls = states.get(o.id)?.prev;
           if (ls && time - ls.t < 0.4 && Math.hypot(ls.x - wx, ls.y - wy, ls.z - wz) < rc * 0.35 && rc <= ls.r * 1.05) continue;
-          if (carve(o.id, wx, wy, wz, rc)) { n++; const s2 = states.get(o.id); if (s2) s2.prev = { x: wx, y: wy, z: wz, r: rc, t: time }; }
+          if (carve(o.id, wx, wy, wz, rc, blast ? { mode: MODE_BLAST, vel } : { vel })) { n++; const s2 = states.get(o.id); if (s2) s2.prev = { x: wx, y: wy, z: wz, r: rc, t: time }; }
         }
       }
     return n;
@@ -277,7 +304,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
   // Raios horizontais saem do centro; onde a frente da onda (entre minR e radius) cruza a face de um
   // objeto, quebra uma faixa da superfície ali. Resultado: estrago contínuo em todo o alcance, só na
   // parte virada para quem golpeou e só dentro do cone/faixa de altura — nada aleatório.
-  const MODE_FEW = 1, MODE_CHUNK = 2;
+  const MODE_FEW = 1, MODE_CHUNK = 2, MODE_BLAST = 3, MODE_EAT = 4; // 3 explosão (destroços voando longe) · 4 engolido (some)
   function sweep(center, radius, minR, { dir, coneCos, power, vTol, reach }) {
     const cy = center.y ?? terrainHeight(center.x, center.z) + 1;
     const half = dir && coneCos > -1.5 ? Math.acos(Math.max(-1, Math.min(1, coneCos))) : Math.PI;
@@ -342,8 +369,32 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
   // n pedaços de raio r arrancados dos objetos no alcance (esfera em volta de center, ou cilindro com
   // height). Mira a parte do objeto mais perto de um ponto sorteado; se ali já está vazio, entra mais
   // fundo. Objetos pequenos (volume <= whole m³) saem INTEIROS. Os pedaços nascem soltos para quem puxa.
-  function rip(center, radius, { n = 1, r = 1.5, height = 0, whole = 0 } = {}) {
+  // perto do centro = muito mais fácil: escolhe mais os objetos perto (peso f²), arranca pedaços maiores
+  // (r × (0.6 + near × f)), solta objetos inteiros maiores e puxa pelo lado virado para o centro.
+  // prof (opcional): força por distância { near: colado, far: na borda, curve } (ver suctionForce)
+  // distância horizontal (m) do objeto quebrável mais perto, até radius (senão Infinity)
+  function nearest(center, radius) {
+    if (!S.enabled || !(radius > 0)) return Infinity;
+    let best = Infinity; const R = radius + 2, seen = new Set();
+    for (let i = Math.floor((center.x - R) / GRID); i <= Math.floor((center.x + R) / GRID); i++)
+      for (let j = Math.floor((center.z - R) / GRID); j <= Math.floor((center.z + R) / GRID); j++)
+        for (const o of grid.get(i * 100003 + j) || []) {
+          if (seen.has(o)) continue; seen.add(o);
+          const st0 = states.get(o.id);
+          if (st0 && st0.count <= 0) continue;
+          const cos = Math.cos((o.ry * Math.PI) / 180), sin = Math.sin((o.ry * Math.PI) / 180);
+          const dx = center.x - o.x, dz = center.z - o.z;
+          const lx = dx * cos - dz * sin, lz = dx * sin + dz * cos;
+          const d = Math.hypot(lx - Math.max(-o.w / 2, Math.min(o.w / 2, lx)), lz - Math.max(-o.d / 2, Math.min(o.d / 2, lz)));
+          if (d < best) best = d;
+        }
+    return best <= radius ? best : Infinity;
+  }
+
+  function rip(center, radius, { n = 1, r = 1.5, height = 0, whole = 0, near = 1.4, prof = null } = {}) {
     if (!S.enabled || remote || !(radius > 0) || n <= 0) return 0;
+    const F = (f) => (prof ? suctionForce(prof, f) : 0.1 + 1.5 * f * f);
+    const Fmax = prof ? Math.max(prof.near, prof.far, 0.01) : 1.6;
     const R = radius + 2, list = [], seen = new Set();
     for (let i = Math.floor((center.x - R) / GRID); i <= Math.floor((center.x + R) / GRID); i++)
       for (let j = Math.floor((center.z - R) / GRID); j <= Math.floor((center.z + R) / GRID); j++)
@@ -360,31 +411,71 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
           list.push({ o, st, d });
         }
     if (!list.length) return 0;
-    let got = 0;
+    let got = 0, vol = 0;
     for (let k = 0; k < n; k++) {
       // mais perto = mais chance
       let pick = null, best = -1;
-      for (const it of list) { const w = Math.random() * (1.2 - it.d / (radius + 1)); if (w > best) { best = w; pick = it; } }
-      const { o, st } = pick;
-      if (whole > 0 && o.w * o.h * o.d <= whole) {
+      for (const it of list) { const f = Math.max(0, 1 - it.d / (radius + 1)); const w = Math.random() * (0.05 + F(f)); if (w > best) { best = w; pick = it; } }
+      const { o, st } = pick, f = Math.max(0, 1 - pick.d / (radius + 1));
+      const fk = F(f) / Fmax; // 0..1: força aqui em relação à força colado
+      const rr0 = r * (0.6 + near * (prof ? fk : f));
+      if ((vol += rr0 * rr0 * rr0) > 2600 && got > 0) break; // limite de trabalho por chamada
+      // objeto pequeno sai inteiro (perto do centro um pouco maior; prédio grande nunca: é arrancado em pedaços)
+      if (whole > 0 && o.w * o.h * o.d <= whole * (1 + f) && Math.max(o.w, o.h, o.d) <= (S.wholeMaxSide ?? 8)) {
         if (carve(o.id, o.x, st.base + o.h / 2, o.z, Math.hypot(o.w, o.h, o.d) / 2 + 0.5, { mode: MODE_CHUNK })) got++;
         list.splice(list.indexOf(pick), 1); if (!list.length) break;
         continue;
       }
       // ponto sorteado no alcance → o ponto do objeto mais perto dele
-      const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * radius;
-      const sy = height ? center.y + Math.random() * height : center.y + (Math.random() - 0.5) * radius;
-      toLocal(st, center.x + Math.sin(a) * rr, sy, center.z + Math.cos(a) * rr, _l);
+      // cilindro (tornado): sorteia em toda a parte do objeto que está dentro da altura (do pé ao topo, por igual)
+      let sy;
+      if (height) { const y0 = Math.max(center.y, st.base), y1 = Math.min(center.y + height, st.base + o.h); sy = y0 + Math.random() * Math.max(0, y1 - y0); }
+      else sy = center.y + (Math.random() - 0.5) * radius;
+      if (Math.random() < 0.65) {
+        // lado do objeto virado para o centro (com um pouco de sorteio): o prédio vai sendo comido de fora para dentro
+        toLocal(st, center.x, sy, center.z, _l);
+        _l.x += (Math.random() - 0.5) * rr0 * 2; _l.z += (Math.random() - 0.5) * rr0 * 2;
+        if (!height) _l.y += (Math.random() - 0.5) * rr0 * 2;
+      } else {
+        const a = Math.random() * Math.PI * 2, rr = Math.pow(Math.random(), 1.6) * radius; // mais perto = mais chance
+        toLocal(st, center.x + Math.sin(a) * rr, sy, center.z + Math.cos(a) * rr, _l);
+      }
       let lx = Math.max(-o.w / 2, Math.min(o.w / 2, _l.x)), ly = Math.max(0, Math.min(o.h, _l.y)), lz = Math.max(-o.d / 2, Math.min(o.d / 2, _l.z));
       for (let tries = 0; tries < 4; tries++) {
         const wx = o.x + lx * st.cos + lz * st.sin, wz = o.z - lx * st.sin + lz * st.cos;
-        if (carve(o.id, wx, st.base + ly, wz, r, { mode: MODE_CHUNK })) { got++; break; }
+        if (carve(o.id, wx, st.base + ly, wz, rr0, { mode: MODE_CHUNK })) { got++; break; }
         // já vazio aqui (buraco ou interior): um passo para dentro do objeto
         const cx = -lx, cy = o.h / 2 - ly, cz = -lz, cl = Math.hypot(cx, cy, cz) || 1;
-        lx += cx / cl * r; ly += cy / cl * r; lz += cz / cl * r;
+        lx += cx / cl * rr0; ly += cy / cl * rr0; lz += cz / cl * rr0;
       }
     }
     return got;
+  }
+
+  // ---------- engolir (buraco negro) ----------
+  // Tudo de qualquer objeto dentro da esfera some na hora (sem destroços nem poeira; ilhas soltas caem e
+  // são puxadas). Barato: só os objetos da grade perto e só os cubinhos da caixa da esfera.
+  function eat(center, r) {
+    if (!S.enabled || remote || !(r > 0.3)) return 0;
+    const R = r + 1, seen = new Set();
+    let n = 0;
+    for (let i = Math.floor((center.x - R) / GRID); i <= Math.floor((center.x + R) / GRID); i++)
+      for (let j = Math.floor((center.z - R) / GRID); j <= Math.floor((center.z + R) / GRID); j++)
+        for (const o of grid.get(i * 100003 + j) || []) {
+          if (seen.has(o)) continue; seen.add(o);
+          const st0 = states.get(o.id);
+          if (st0 && st0.count <= 0) continue;
+          const st = st0 || { o, cos: Math.cos((o.ry * Math.PI) / 180), sin: Math.sin((o.ry * Math.PI) / 180), base: terrainHeight(o.x, o.z) + o.y };
+          toLocal(st, center.x, center.y, center.z, _l);
+          const qx = Math.max(-o.w / 2, Math.min(o.w / 2, _l.x)), qy = Math.max(0, Math.min(o.h, _l.y)), qz = Math.max(-o.d / 2, Math.min(o.d / 2, _l.z));
+          if (Math.hypot(_l.x - qx, _l.y - qy, _l.z - qz) > r) continue;
+          // mesma cratera de antes (o buraco parado): não refaz
+          const ls = st0?.prevEat;
+          if (ls && Math.hypot(ls.x - center.x, ls.y - center.y, ls.z - center.z) < 0.25 && r <= ls.r + 0.05) continue;
+          if (carve(o.id, center.x, center.y, center.z, r / 0.8, { mode: MODE_EAT })) n++; // /0.8: a borda irregular nunca fica aquém de r
+          const s2 = states.get(o.id); if (s2) s2.prevEat = { x: center.x, y: center.y, z: center.z, r };
+        }
+    return n;
   }
 
   // corpo arremessado atravessando: cava uma esfera em tudo que ela toca; devolve o volume quebrado (m³)
@@ -412,15 +503,35 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
   }
   function breakable(id) { const o = byId.get(id); return !!o && canCarve(o, S); }
   // aplica já as colisões pendentes (quem atravessava parou: não pode ficar dentro da caixa velha)
+  // por quadro: refaz os objetos quebrados até gastar budgetMs (pelo menos um); o resto fica para o próximo.
+  // Uma explosão que pega vários prédios não trava mais o jogo num quadro só.
+  function flushSome() {
+    if (!dirty.size) return;
+    const t0 = performance.now();
+    for (const id of [...dirty]) {
+      const st = states.get(id);
+      dirty.delete(id);
+      if (!st) continue;
+      applyColliders(st); hooks.onDirty?.(st);
+      dirty.delete(id);
+      if (performance.now() - t0 > (S.budgetMs ?? 4)) break;
+    }
+  }
   function flush() {
     if (!dirty.size) return;
     for (const id of dirty) { const st = states.get(id); if (!st) continue; applyColliders(st); hooks.onDirty?.(st); }
     dirty.clear();
   }
 
+  // tira os colisores de um objeto numa passada só (a lista tem milhares)
+  function dropColliders(id) {
+    let w = 0;
+    for (let i = 0; i < colliders.length; i++) { const c = colliders[i]; if (c.mapObj !== id) colliders[w++] = c; }
+    colliders.length = w;
+  }
   function applyColliders(st) {
-    for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].mapObj === st.id) colliders.splice(i, 1);
-    colliders.push(...collidersOf(st));
+    dropColliders(st.id);
+    for (const c of collidersOf(st)) colliders.push(c);
     invalidate(colliders);
   }
 
@@ -429,7 +540,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
     if (!st) return;
     states.delete(id); dirty.delete(id);
     if (col) {
-      for (let i = colliders.length - 1; i >= 0; i--) if (colliders[i].mapObj === id) colliders.splice(i, 1);
+      dropColliders(id);
       const o = byId.get(id);
       if (o) colliders.push(...collidersFor(o));
       invalidate(colliders);
@@ -445,7 +556,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
   function update(dt) {
     time += dt;
     if (!remote && S.regen > 0) for (const st of states.values()) if (time - st.last > S.regen) restore(st.id);
-    flush();
+    flushSome();
     let nc = 0;
     for (const c of colliders) if (c.carved) nc++;
     S.damaged = states.size; S.colliders = nc;
@@ -458,7 +569,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
     if (ev.k === 'mc') {
       if (!byId.has(ev.i)) { if (pending.length < 5000) pending.push(ev); return; }
       const c = ev.c || [];
-      carve(ev.i, +c[0], +c[1], +c[2], +c[3], { emit: false, mode: +c[4] || 0 });
+      carve(ev.i, +c[0], +c[1], +c[2], +c[3], { emit: false, mode: +c[4] || 0, vel: c.length >= 8 ? { x: +c[5], y: +c[6], z: +c[7] } : null });
       const st = states.get(ev.i); if (st) st.last = time;
     } else if (ev.k === 'mr') {
       if (ev.i === '*') { for (const id of [...states.keys()]) restore(id, { silent: true }); pending.length = 0; }
@@ -470,7 +581,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
     }
   }
 
-  const api = { settings: S, hooks, states, setObjects, carve, hit, rip, update, restore, restoreAll, netState, applyNet, plowAt, canPlow, breakable, flush,
+  const api = { settings: S, hooks, states, setObjects, carve, hit, rip, nearest, eat, update, restore, restoreAll, netState, applyNet, plowAt, canPlow, breakable, flush,
     get remote() { return remote; }, setRemote(v) { remote = !!v; } };
   if (colliders) colliders._carver = api; // os corpos (player.js) acham o destruidor pela própria lista de colisores
   return api;

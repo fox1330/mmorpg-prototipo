@@ -40,7 +40,7 @@ export const vortexField = {
       const f = 1 - d / o.radius;                       // 1 no centro, 0 na borda
       const up = 1 - Math.max(0, dy) / o.height;        // perde força lá no alto
       const sp = o.spin * (0.3 + 0.7 * f) * up;
-      const pl = o.pull * f * (d > o.radius * 0.08 ? 1 : -0.5) * up; // bem no meio não junta tudo num ponto
+      const pl = o.pull * f * (0.6 + 0.9 * f) * (d > o.radius * 0.08 ? 1 : -0.5) * up; // perto = puxa mais // bem no meio não junta tudo num ponto
       const tx = -nz * sp - nx * pl, tz = nx * sp - nz * pl, ty = o.lift * f * up;
       const k = (1 - Math.exp(-dt * o.grip * (0.3 + f))) * weight;
       vel[j] += (tx - vel[j]) * k;

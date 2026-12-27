@@ -48,6 +48,7 @@ const VS = /* glsl */ `
     vK = (1.0 - aTail) * smoothstep(0.0, 0.12, life) * smoothstep(1.0, 0.85, life);
     if (uMode > 1.5) vK *= 0.35 + 0.65 * (1.0 - life);                       // sugadas: acendem chegando perto
     vK *= smoothstep(1.0, 4.0, -mv.z);                                        // colada na câmera: some (não vira um borrão)
+    if (uHole > 0.0 && length(p) < uHole * 1.03) vK = 0.0;                    // encostou no buraco negro: some
     vec3 c = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;                // atrás do centro escuro: some
     vec2 off = mv.xy / mv.z * c.z - c.xy;
     if (mv.z < c.z && length(off) < uHole * length(modelMatrix[0].xyz)) vK = 0.0;

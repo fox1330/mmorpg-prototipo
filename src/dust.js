@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeight, LAKES } from './terrain.js';
+import { terrainHeightFast, LAKES } from './terrain.js';
 import { wind } from './wind.js';
 import { env } from './env.js';
 import { vortexField } from './vortexfield.js';
@@ -10,6 +10,9 @@ import { vortexField } from './vortexfield.js';
 // - Terra levantada do chão em volta do jogador quando o vento está muito forte
 //   (e em volta do redemoinho do lobisomem).
 // As partículas são arrastadas pelo vento, crescem e somem aos poucos.
+// Desempenho: burst() só ENFILEIRA a nuvem; nuvens perto umas das outras no mesmo quadro viram uma só
+// e cada quadro solta no máximo burstBudget partículas (um prédio inteiro quebrando não trava o jogo).
+// Ralos (buraco negro, vortexField.sinks) puxam a poeira e ela some ao encostar.
 // ---------------------------------------------------------------------------
 
 const MAX = 16000;
@@ -22,6 +25,10 @@ export function createDust({ scene }) {
     burst: 1.0,          // quantidade de poeira por desabamento (x)
     burstSize: 1.0,      // tamanho das nuvens de poeira (x)
     burstLife: 7,        // duração da poeira (s)
+    burstBudget: 900,    // partículas novas por quadro, no máximo (desempenho)
+    landing: 1.0,        // poeira quando um destroço grande bate no chão (x)
+    follow: 0.35,        // a poeira de um golpe segue a velocidade do poder (x; lança, bola de fogo...)
+    followMax: 50,       //   velocidade máxima herdada (m/s)
     dirt: true,          // terra levantada pelo vento forte
     dirtThreshold: 1.7,  // vento a partir do qual a terra levanta
     dirtRate: 1.0,       // quantidade de terra (x)
@@ -137,6 +144,7 @@ export function createDust({ scene }) {
 
   // vento (m/s) num ponto, com o redemoinho do lobisomem
   const W = { x: 0, z: 0 };
+  const pw = new Float32Array(MAX * 2); let tick = 0; // vento guardado por partícula
   function windAt(x, z) {
     const u = wind.uniforms;
     const d0 = u.uWindDir.value;
@@ -154,28 +162,97 @@ export function createDust({ scene }) {
 
   const inWater = (x, z) => LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r * 0.95);
 
-  // Nuvem de poeira de um desabamento: centro e tamanho da parte que caiu
-  function burst(center, size) {
+  // Nuvem de poeira de um desabamento: centro e tamanho da parte que caiu (k: quantidade x).
+  // Só enfileira: as nuvens do mesmo quadro que se encostam viram uma (caixa que cobre as duas).
+  const queue = [];
+  function burst(center, size, k = 1, v = null) {
     if (!settings.enabled || settings.burst <= 0) return;
+    // velocidade herdada do poder (limitada)
+    let vx = 0, vy = 0, vz = 0;
+    if (v && settings.follow > 0) {
+      const vl = Math.hypot(v.x, v.y, v.z), c = (Math.min(vl, settings.followMax) / (vl || 1)) * settings.follow;
+      vx = v.x * c; vy = v.y * c * 0.4; vz = v.z * c;
+    }
+    const x0 = center.x - size.x / 2, x1 = center.x + size.x / 2, z0 = center.z - size.z / 2, z1 = center.z + size.z / 2;
+    const y0 = center.y - size.y / 2, y1 = center.y + size.y / 2;
+    for (let i = Math.max(0, queue.length - 24); i < queue.length; i++) {
+      const q = queue[i];
+      if (x0 > q.x1 + 1.5 || x1 < q.x0 - 1.5 || z0 > q.z1 + 1.5 || z1 < q.z0 - 1.5 || y0 > q.y1 + 2 || y1 < q.y0 - 2) continue;
+      if (Math.max(x1, q.x1) - Math.min(x0, q.x0) > 40 || Math.max(z1, q.z1) - Math.min(z0, q.z0) > 40) continue; // não vira uma nuvem gigante
+      q.x0 = Math.min(q.x0, x0); q.x1 = Math.max(q.x1, x1); q.z0 = Math.min(q.z0, z0); q.z1 = Math.max(q.z1, z1);
+      q.y0 = Math.min(q.y0, y0); q.y1 = Math.max(q.y1, y1); q.k = Math.min(4, q.k + k * 0.6);
+      if (vx || vy || vz) { q.vx = (q.vx + vx) * 0.5 + vx * 0.5; q.vy = (q.vy + vy) * 0.5; q.vz = (q.vz + vz) * 0.5 + vz * 0.5; }
+      return;
+    }
+    if (queue.length > 400) return; // limite de segurança
+    queue.push({ x0, x1, y0, y1, z0, z1, k, vx, vy, vz });
+  }
+  // poeirinha de um destroço batendo no chão
+  function puff(x, y, z, size) {
+    if (!settings.enabled || settings.landing <= 0) return;
+    const n = Math.min(26, Math.round((4 + size * 5) * settings.landing));
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * 3;
+      emit(x + Math.cos(a) * size * 0.4, y + 0.1, z + Math.sin(a) * size * 0.4, Math.cos(a) * sp, 0.3 + Math.random() * 1.2, Math.sin(a) * sp,
+        (0.4 + Math.random() * 0.6) * size, (1.6 + Math.random() * 1.8) * Math.max(1, size), 0.28 + Math.random() * 0.2,
+        2 + Math.random() * 2.5, DUST, 1.1, -0.1);
+    }
+  }
+  const _ctr = new THREE.Vector3(), _sz = new THREE.Vector3();
+  function flush() {
+    let left = settings.burstBudget;
+    while (queue.length && left > 0) {
+      const q = queue[0];
+      _ctr.set((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2, (q.z0 + q.z1) / 2);
+      _sz.set(q.x1 - q.x0, q.y1 - q.y0, q.z1 - q.z0);
+      const n = spawnBurst(_ctr, _sz, q.k, left, q);
+      left -= n;
+      if (n >= 0 && left >= 0) queue.shift();
+    }
+  }
+  function spawnBurst(center, size, kq, budget, q = null) {
+    const fvx = q?.vx || 0, fvy = q?.vy || 0, fvz = q?.vz || 0;
     const vol = Math.max(1, size.x * size.y * size.z);
-    const n = Math.min(450, Math.round((40 + vol * 4) * settings.burst));
+    const n = Math.min(budget, 600, Math.round((40 + vol * 4) * settings.burst * kq));
     const sc = settings.burstSize;
     windAt(center.x, center.z);
     for (let k = 0; k < n; k++) {
       const x = center.x + (Math.random() - 0.5) * size.x;
       const z = center.z + (Math.random() - 0.5) * size.z;
-      const ground = terrainHeight(x, z);
+      const ground = terrainHeightFast(x, z);
       // metade sai da própria peça, metade rola pelo chão (anel de poeira em volta da casa)
       const low = Math.random() < 0.55;
       const y = low ? ground + 0.2 + Math.random() * 0.8 : center.y + (Math.random() - 0.5) * size.y;
       const dx = x - center.x, dz = z - center.z, dl = Math.hypot(dx, dz) || 1;
       const out = (low ? 2.5 : 1) + Math.random() * 3;
+      const fk = (low ? 0.5 : 1) * (0.5 + Math.random()); // cada nuvem leva um pouco diferente: rastro comprido
       emit(x, y, z,
-        (dx / dl) * out + W.x * 0.25, Math.random() * (low ? 0.8 : 2.2), (dz / dl) * out + W.z * 0.25,
+        (dx / dl) * out + W.x * 0.25 + fvx * fk, Math.random() * (low ? 0.8 : 2.2) + fvy * fk, (dz / dl) * out + W.z * 0.25 + fvz * fk,
         (0.8 + Math.random() * 1.4) * sc, (3 + Math.random() * 4.5) * sc,
         0.32 + Math.random() * 0.25, settings.burstLife * (0.6 + Math.random() * 0.6),
         DUST, 0.7 + Math.random() * 0.6, -0.15);
     }
+    return n;
+  }
+
+  // ralos (buraco negro): puxa para o centro girando; devolve true se encostou (some na hora)
+  function sinkPull(j, dt, sinks) {
+    for (const o of sinks) {
+      const dx = o.x - pos[j], dy = o.y - pos[j + 1], dz = o.z - pos[j + 2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > o.radius * o.radius) continue;
+      const d = Math.sqrt(d2) || 0.01;
+      if (d < o.eat) return true;
+      const f = 1 - d / o.radius;
+      // força por distância: ajuste do poder (prof: colado .. borda, curva) ou a curva padrão
+      const F = o.prof ? o.prof.far + (o.prof.near - o.prof.far) * Math.pow(f, Math.max(0.05, o.prof.curve ?? 1.5)) : 0.2 + 0.4 * f + 1.4 * f * f;
+      const sp = o.pull * F + 2, n = sp / d; // perto = muito mais forte
+      const k = 1 - Math.exp(-dt * (o.prof ? 1 + 3 * F : 1.2 + 2 * f + 5 * f * f));
+      vel[j] += (dx * n - dz * n * 0.45 - vel[j]) * k;
+      vel[j + 1] += (dy * n - vel[j + 1]) * k;
+      vel[j + 2] += (dz * n + dx * n * 0.45 - vel[j + 2]) * k;
+    }
+    return false;
   }
 
   const tmpV = new THREE.Vector3();
@@ -189,6 +266,8 @@ export function createDust({ scene }) {
       uniforms.uScale.value = tmpV.y * 0.5 * camera.projectionMatrix.elements[5];
     }
     uniforms.uOpacity.value = settings.opacity;
+    if (queue.length) flush();
+    const sinks = vortexField.sinks;
 
     // ---- terra levantada pelo vento forte em volta do jogador ----
     if (settings.dirt && wind.current > settings.dirtThreshold) {
@@ -202,7 +281,7 @@ export function createDust({ scene }) {
         const x = center.x + Math.cos(a) * r, z = center.z + Math.sin(a) * r;
         if (inWater(x, z)) continue;
         const e = windAt(x, z);
-        const ground = terrainHeight(x, z);
+        const ground = terrainHeightFast(x, z);
         const big = Math.random() < 0.12; // véus de poeira maiores e transparentes
         const sp = 0.6 + Math.random() * 0.5;
         emit(x, ground + 0.05 + Math.random() * (big ? 1.2 : 0.4), z,
@@ -225,7 +304,7 @@ export function createDust({ scene }) {
         const x = gp.x + Math.cos(a) * r, z = gp.z + Math.sin(a) * r;
         if (inWater(x, z)) continue;
         windAt(x, z);
-        emit(x, terrainHeight(x, z) + 0.1, z, W.x * 0.7, 1 + Math.random() * 2.5, W.z * 0.7,
+        emit(x, terrainHeightFast(x, z) + 0.1, z, W.x * 0.7, 1 + Math.random() * 2.5, W.z * 0.7,
           0.25 + Math.random() * 0.5, 1 + Math.random() * 1.5, 0.4 + Math.random() * 0.3,
           1.2 + Math.random() * 1.5, DIRT, 1.5, 0.4);
       }
@@ -234,6 +313,7 @@ export function createDust({ scene }) {
     // ---- simulação ----
     let alive = 0;
     let top = 0;
+    tick = (tick + 1) & 3;
     for (let i = 0; i < count; i++) {
       if (life[i] < 0) { gAlpha[i] = 0; continue; }
       age[i] += dt;
@@ -242,15 +322,16 @@ export function createDust({ scene }) {
       alive++;
       top = i + 1;
       const j = i * 3;
-      windAt(pos[j], pos[j + 2]);
+      if ((i & 3) === tick || age[i] <= dt) { windAt(pos[j], pos[j + 2]); pw[i * 2] = W.x; pw[i * 2 + 1] = W.z; } // vento: a cada 4 quadros
       const k = 1 - Math.exp(-drag[i] * dt);
-      vel[j] += (W.x - vel[j]) * k;
-      vel[j + 2] += (W.z - vel[j + 2]) * k;
+      vel[j] += (pw[i * 2] - vel[j]) * k;
+      vel[j + 2] += (pw[i * 2 + 1] - vel[j + 2]) * k;
       vel[j + 1] += grav[i] * dt;
       if (vortexField.list.length) vortexField.apply(pos[j], pos[j + 1], pos[j + 2], vel, j, dt); // redemoinhos (Tornado)
+      if (sinks.length && sinkPull(j, dt, sinks)) { life[i] = -1; gAlpha[i] = 0; alive--; continue; } // engolida pelo buraco negro
       vel[j + 1] *= 1 - Math.min(1, 0.6 * dt);
       pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
-      const g = terrainHeight(pos[j], pos[j + 2]) + 0.05;
+      const g = terrainHeightFast(pos[j], pos[j + 2]) + 0.05;
       if (pos[j + 1] < g) { pos[j + 1] = g; if (vel[j + 1] < 0) vel[j + 1] *= -0.3; }
       gPos[j] = pos[j]; gPos[j + 1] = pos[j + 1]; gPos[j + 2] = pos[j + 2];
       // cresce rápido no começo; aparece em 8% da vida e some devagar
@@ -269,5 +350,5 @@ export function createDust({ scene }) {
     }
   }
 
-  return { settings, burst, update, setSun(dir) { uniforms.uSunDir.value.copy(dir); } };
+  return { settings, burst, puff, update, setSun(dir) { uniforms.uSunDir.value.copy(dir); } };
 }

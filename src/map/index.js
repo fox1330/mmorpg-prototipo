@@ -137,13 +137,13 @@ const LOOK_GLSL = {
 // dentro da cratera: concreto quebrado (mais escuro, manchado, sem janelas)
 const CUT_GLSL = `{ float h = fract(sin(dot(floor(vMapW * 2.3), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.57), 0.6) * (0.78 + h * 0.22); }`;
-// interior do prédio oco: reboco claro nas paredes, piso de tábuas, teto branco e um pouco de luz própria
-// (sem isso o interior fica preto na sombra das paredes); nada de textura nem luz extra
+// interior do prédio oco: reboco nas paredes, piso de tábuas e teto claro. SEM luz própria: recebe a luz
+// e a sombra do mundo como o resto (de dia, claro onde o sol entra pelo buraco; à noite, escuro)
 const ROOM_GLSL = `{ vec3 n = normalize(vMapN); vec3 c;
   if (n.y > 0.5) { float t = mapLine(vMapW, 1.6, 1.0); c = vec3(0.55, 0.43, 0.32) * (1.0 - t * 0.3); }
   else if (n.y < -0.5) c = vec3(0.9, 0.89, 0.86);
   else c = mix(diffuseColor.rgb, vec3(0.86, 0.82, 0.74), 0.75);
-  diffuseColor.rgb = c; mapGlow = c * 0.22; }`;
+  diffuseColor.rgb = c * 0.85; }`;
 const matCache = new Map();
 function greyMaterial(color, grid, look = '') {
   const key = `${String(color).toLowerCase()}|${grid ? 1 : 0}|${look}`;
@@ -162,7 +162,7 @@ function greyMaterial(color, grid, look = '') {
       .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 mapGlow = vec3(0.0);\nif (vCut < 0.5) {\n' + (grid ? '{ float a = mapLine(vMapW, 1.0, 1.2) * 0.22 + mapLine(vMapW, 5.0, 1.6) * 0.3; diffuseColor.rgb *= 1.0 - min(a, 0.45); }\n' : '') + L + '\n} else if (vCut < 1.5) ' + CUT_GLSL + '\nelse ' + ROOM_GLSL)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += mapGlow;');
   };
-  m.customProgramCacheKey = () => 'map-grey4|' + (grid ? 1 : 0) + '|' + look;
+  m.customProgramCacheKey = () => 'map-grey5|' + (grid ? 1 : 0) + '|' + look;
   return m;
 }
 
@@ -179,7 +179,7 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
   const debris = createDebris(scene, carver.settings);
   carver.hooks.onCarve = (st, info) => {
     debris.burst(st, info, st.o.color);
-    hooks.onBreak?.({ x: info.x, y: info.y, z: info.z }, info.r);
+    if (info.mode !== 4) hooks.onBreak?.({ x: info.x, y: info.y, z: info.z }, info.r, info); // engolido (4): sem poeira
   };
   carver.hooks.onDirty = (st) => showCarved(st);
   carver.hooks.onRestore = (id) => unCarve(id);
@@ -377,6 +377,11 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
     // golpe em área (poderes, quedas, batidas); editando não quebra nada
     hit: (center, radius, opts) => (editing ? 0 : carver.hit(center, radius, opts)),
     rip: (center, radius, opts) => (editing ? 0 : carver.rip(center, radius, opts)),
+    nearest: (center, radius) => (editing ? Infinity : carver.nearest(center, radius)),
+    eat: (center, r) => (editing ? 0 : carver.eat(center, r)),
+    // pedaços de chão e pedra jogados por uma explosão perto do chão (só visual)
+    spray: (center, radius, k) => debris.spray(center, radius, k),
+    get debris() { return debris; },
     update(dt) { carver.update(dt); debris.update(dt); },
     rebuild() { if (carver.remote) hooks.onRebuild?.(); else { carver.restoreAll(); debris.clear(); } },
     clearDebris: () => debris.clear(),

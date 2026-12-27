@@ -9,6 +9,7 @@ import { createLayers } from './layers.js';
 import { createEvents } from './events.js';
 import { castGame, gameSettings, baseOf } from './game.js';
 import { orbKind } from './orb.js';
+import { seeded } from '../fire/kit.js';
 import { applySlow } from '../../combat/slow.js';
 
 // ---------------------------------------------------------------------------
@@ -94,16 +95,32 @@ const POSES = {
     L(m.armL.rotation, 'z', 0.5 * k * (1 - b) - 1.6 * b); L(m.armR.rotation, 'z', -0.5 * k * (1 - b) + 1.6 * b);
     L(m.legL.rotation, 'x', -0.4 * k * (1 - b)); L(m.legR.rotation, 'x', -0.4 * k * (1 - b));
   },
+  // abre os braços para os lados carregando e bate as palmas à frente ao soltar (Palmas Flamejantes)
+  clap: (C) => (m, t, w) => {
+    const L = (o, k, v) => { o[k] += (v - o[k]) * w; };
+    const open = THREE.MathUtils.smoothstep(t, 0, C * 0.7), k = THREE.MathUtils.smoothstep(t, C - 0.05, C + 0.04);
+    const tr = Math.sin(t * 55) * 0.03 * open * (1 - k);
+    L(m.armR.rotation, 'x', -1.35 * open - 0.15 * k); L(m.armL.rotation, 'x', -1.35 * open - 0.15 * k);
+    L(m.armR.rotation, 'z', 1.25 * open * (1 - k) - 0.3 * k + tr); L(m.armL.rotation, 'z', -1.25 * open * (1 - k) + 0.3 * k - tr);
+    L(m.torso.rotation, 'x', -0.12 * open * (1 - k) + 0.22 * k);
+  },
   none: () => () => {},
 };
+// tipos que já duram enquanto a tecla está apertada (não usam "segurar para carregar")
+const HOLD_KINDS = ['beam', 'vortex', 'orb', 'grab', 'spray', 'game'];
 
-export function makeCustomPower(def) {
+// orig = poder do jogo que este substitui (def.replaces): fica no lugar dele (tecla, família, nível)
+// sem poder do jogo no id (ex.: as técnicas de fogo, que só existem no editor): o id diz família e nível
+//   'fogo-punho-2' → família 'fogo-punho', nível 2 (a tecla mostra o nível mais alto liberado pela árvore)
+const tierOf = (id) => { const m = /^(.+)-([1-9])$/.exec(id || ''); return m ? { family: m[1], tier: +m[2] } : {}; };
+export function makeCustomPower(def, orig = null) {
   const settings = {};
   for (const [k, v] of Object.entries(def)) if (typeof v === 'number' || typeof v === 'boolean') settings[k] = v;
   delete settings.slot; delete settings.enabled;
   if (def.kind === 'game') { for (const k of Object.keys(settings)) delete settings[k]; Object.assign(settings, gameSettings(def), { upkeep: def.upkeep }); }
   return {
-    id: def.id, name: def.name, icon: def.icon, element: def.element, slot: def.slot, custom: true, def, settings,
+    id: def.replaces || def.id, name: def.name, icon: def.icon, element: orig?.element || def.element, slot: orig?.slot ?? def.slot, custom: true, def, settings,
+    ...(orig ? { family: orig.family, tier: orig.tier, hidden: orig.hidden, replaced: orig } : tierOf(def.replaces)),
     cast(ctx, s) { return castCustom(this.def, ctx, s); },
   };
 }
@@ -112,7 +129,9 @@ function castCustom(def, ctx, s0) {
   const GAME = def.kind === 'game';
   const { fx } = ctx;
   // poder do jogo: s0 = configurações originais; o resto (camadas, partículas) usa os padrões do poder
-  const s = GAME ? { ...def, ...s0, castTime: 0 } : s0;
+  // segurar para carregar: s muda enquanto carrega (cópia, para não mexer nas configurações do poder)
+  const CH = !!def.chargeHold && !HOLD_KINDS.includes(def.kind);
+  const s = GAME ? { ...def, ...s0, castTime: 0 } : CH ? { ...s0 } : s0;
   const body = ctx.player;
   const vis = !ctx.world.headless;
   const ground = ctx.groundAt || terrainHeight;
@@ -125,16 +144,42 @@ function castCustom(def, ctx, s0) {
   const look = aimPt.clone().sub(body.position).setY(0);
   if (look.lengthSq() < 1e-4) look.set(Math.sin(body.facing || 0), 0, Math.cos(body.facing || 0));
   look.normalize();
+  // ---------- segurar para carregar ----------
+  // Enquanto a tecla fica apertada (até chargeMax s) o dano cresce até chargePower x e o tamanho até chargeSize x;
+  // soltar (ou chegar ao máximo) lança. Rede: servidor → navegadores { ch: carga 0..1 }
+  let holding = CH, chargeK = 0, shift = 0, act0 = null;
+  const base0 = CH ? { ...s } : null;
+  const CH_DMG = ['power', 'damage', 'force', 'zonePower', 'burst'], CH_SIZE = ['radius', 'size', 'width', 'area'];
+  function chargeTo(k) {
+    chargeK = k;
+    const mp = 1 + (base0.chargePower - 1) * k, ms = 1 + (base0.chargeSize - 1) * k;
+    for (const x of CH_DMG) if (typeof base0[x] === 'number') s[x] = base0[x] * mp;
+    for (const x of CH_SIZE) if (typeof base0[x] === 'number') s[x] = base0[x] * ms;
+    if (def.kind === 'cone') s.range = base0.range * ms;
+  }
+  function letGo(k = chargeK) {
+    if (!holding) return;
+    holding = false;
+    chargeTo(Math.min(1, Math.max(0, k)));
+    shift = Math.max(0, t - CAST);
+    if (!ctx.world.mirror) ctx.net?.({ ch: +chargeK.toFixed(3) });
+    if (act0 && body.action === act0) act0.dur = act0.t + Math.max(0, CAST - t) + Math.max(0.05, s.recover);
+    EV?.fire('release', hand);
+  }
+  const ready = () => t >= CAST && !holding;
   const LEV = s.levitate, HOLD = LEV > 0 ? s.hover : 0;
-  if (!GAME) body.playAction?.({ dur: CAST + Math.max(0.05, s.recover, HOLD + 0.1), face: Math.atan2(look.x, look.z), pose: (POSES[def.pose] || POSES.none)(CAST),
+  const pose0 = (POSES[def.pose] || POSES.none)(CAST);
+  if (!GAME) body.playAction?.({ dur: CAST + Math.max(0.05, s.recover, HOLD + 0.1) + (CH ? s.chargeMax : 0), face: Math.atan2(look.x, look.z),
+    pose: CH ? (m, tt, w) => pose0(m, holding ? Math.min(tt, Math.max(0, CAST - 0.06)) : tt - shift, w) : pose0,
     lockMove: def.lockMove || LEV > 0,
     ...(LEV > 0 ? { levitate: (tt) => (tt < CAST + HOLD ? LEV * THREE.MathUtils.smoothstep(tt, 0, CAST * 0.7) : 0) } : {}) });
+  if (!GAME) act0 = body.action;
 
   // onde o poder nasce (mão, entre as mãos, acima da cabeça)
   const hand = new THREE.Vector3();
   function castPoint(out = hand) {
     if (def.pose === 'throw') { body.handPos('R', out); out.y += 0.15; }
-    else if (def.pose === 'push') { body.handPos('R', out); out.add(body.handPos('L', _u)).multiplyScalar(0.5); out.addScaledVector(look, 0.35); }
+    else if (def.pose === 'push' || def.pose === 'clap') { body.handPos('R', out); out.add(body.handPos('L', _u)).multiplyScalar(0.5); out.addScaledVector(look, 0.35); }
     else if (def.pose === 'raise') out.copy(body.position).add({ x: 0, y: 2.5, z: 0 });
     else if (def.pose === 'point') { body.handPos('R', out); out.addScaledVector(look, 0.2); }
     else if (def.pose === 'open' || def.pose === 'crouch') out.copy(body.position).add({ x: 0, y: 1.1, z: 0 });
@@ -306,11 +351,13 @@ function castCustom(def, ctx, s0) {
     if (!EV) return ctx.hit(o);
     return ctx.hit({ ...o, onHit: (p) => { o.onHit?.(p); if (hitT <= 0) { hitT = 0.1; EV.fire('hit', new THREE.Vector3(p.x, p.y + 1, p.z)); } }, onKill: (p) => EV.fire('kill', new THREE.Vector3(p.x, p.y + 1, p.z)) });
   }
-  function impact(at, k = 1) {
-    const R = s.radius;
+  // boost: explosão maior (ex.: mergulho do salto) · zone: false = sem área em chamas (a chuva faz uma só)
+  function impact(at, k = 1, { boost = 1, zone = true } = {}) {
+    const R = s.radius * boost;
     if (k >= 1) EV?.fire('impact', at);
-    hit({ center: at, radius: R, power: s.power * k, force: s.force * Math.max(0.3, k), damage: s.damage * k, status: def.status === 'none' ? null : def.status,
-      burn: def.status !== 'none', burnTime: s.burnTime, sphere: true, element });
+    hit({ center: at, radius: R, power: s.power * k * boost, force: s.force * Math.max(0.3, k) * Math.sqrt(boost), damage: s.damage * k * boost, status: def.status === 'none' ? null : def.status,
+      burn: def.status !== 'none', burnTime: s.burnTime, sphere: true, element, up: 4 + s.launch });
+    if (k >= 1 && zone && s.zoneTime > 0) addZone(at, R * s.zoneSize);
     if (s.wind > 0 && k >= 1 && def.explosion === 'none') ctx.blast({ x: at.x, y: at.y, z: at.z, radius: R * 2, strength: s.wind, speed: 40, duration: 1, width: 8 });
     if (k >= 1) { ctx.shake(s.shake * (R / 7), at); bigImpact(at, R); }
     else if (s.chain > 0) chainBolts(at, k);
@@ -320,6 +367,29 @@ function castCustom(def, ctx, s0) {
     if (def.impact === 'ring' || def.impact === 'both') fading(GEO.ring, _p.set(at.x, ground(at.x, at.z) + 0.08, at.z), R * 0.2, R * 1.3, 0.6);
     light(at, def.lightPower * 3, R * 4, 0.5);
     burst(impacts, at, at, k);
+  }
+
+  // ---------- área em chamas (zoneTime): o chão continua queimando e machucando quem pisa ----------
+  const zones = [], _z = new THREE.Vector3();
+  function addZone(at, R) {
+    const c = new THREE.Vector3(at.x, ground(at.x, at.z), at.z);
+    zones.push({ c, R, left: s.zoneTime, tick: 0.25 });
+    ctx.groundFires?.(c, R, Math.round(Math.min(36, 4 + R * 2)), { duration: s.zoneTime });
+    ctx.scorch?.(c.x, c.z, R);
+    if (vis) light(_z.copy(c).add({ x: 0, y: 1.5, z: 0 }), def.lightPower * 1.5, R * 3, s.zoneTime);
+  }
+  function tickZones(dt) {
+    for (let i = zones.length - 1; i >= 0; i--) {
+      const z = zones[i];
+      z.left -= dt; z.tick -= dt;
+      if (z.tick <= 0) {
+        z.tick = 0.5;
+        hit({ center: _z.copy(z.c).add({ x: 0, y: 1, z: 0 }), radius: z.R, power: s.zonePower * 0.5, force: 0, damage: 0, up: 0, vTol: 2.5, status: def.status === 'none' ? 'fire' : def.status,
+          burn: true, burnTime: Math.min(3, s.burnTime), element: element === 'wind' ? 'fire' : element });
+      }
+      if (vis && impacts.length && Math.random() < dt * 3) burst(impacts, _z.set(z.c.x + rnd(-z.R, z.R) * 0.7, z.c.y + 0.3, z.c.z + rnd(-z.R, z.R) * 0.7), null, 0.08);
+      if (z.left <= 0) zones.splice(i, 1);
+    }
   }
 
   let t = 0, done = false, cleanupDone = false;
@@ -410,7 +480,7 @@ function castCustom(def, ctx, s0) {
         if (sh.mesh) ctx.scene.remove(sh.mesh);
         if (sh.light) sh.light.t = sh.light.dur;
         sh.layers.end(); sh.floor.end();
-        impact(at);
+        if (ctx.impact) ctx.impact(sh.vel.clone(), () => impact(at)); else impact(at); // explosão e destroços seguem o projétil
         if (sync && !mirror) ctx.net({ x: sh.i, p: at.toArray().map((x) => +x.toFixed(2)) });
       };
       const step = (dt) => {
@@ -420,7 +490,7 @@ function castCustom(def, ctx, s0) {
           const k = Math.min(1, t / CAST);
           if (core) { core.position.copy(hand); core.scale.setScalar(s.size * (0.3 + 0.7 * k)); }
           stream(charges, dt, (o) => o.copy(hand), look, hand); chargeExtra(dt);
-          if (t >= CAST) { flying = true; launch(); }
+          if (ready()) { flying = true; launch(); }
           return true;
         }
         let alive = fired < N;
@@ -487,7 +557,7 @@ function castCustom(def, ctx, s0) {
           castPoint();
           if (core) { core.position.copy(hand); core.scale.setScalar(s.size * Math.min(1, t / CAST)); }
           stream(charges, dt, (o) => o.copy(hand), look, hand); chargeExtra(dt);
-          if (t < CAST) return true;
+          if (!ready()) return true;
           started = true;
           center.copy(body.position).add({ x: 0, y: 1, z: 0 });
           if (core) core.visible = false;
@@ -505,7 +575,7 @@ function castCustom(def, ctx, s0) {
         mark(center, Math.max(0.05, front));
         if (front > prev) {
           hit({ center, radius: front, minR: prev, reach: s.radius, power: s.power, force: s.force, damage: s.damage, status: def.status === 'none' ? null : def.status,
-            burn: def.status !== 'none', burnTime: s.burnTime, sphere: true, element });
+            burn: def.status !== 'none', burnTime: s.burnTime, sphere: true, element, up: 4 + s.launch });
           stream(trails, dt, (o) => o.copy(center).add(randomUnit(_r).multiplyScalar(front)), look, center);
         }
         return waveT < s.growTime;
@@ -523,7 +593,7 @@ function castCustom(def, ctx, s0) {
           castPoint();
           if (core) { core.position.copy(hand); core.scale.setScalar(s.size * Math.min(1, t / CAST)); }
           stream(charges, dt, (o) => o.copy(hand), look, hand); chargeExtra(dt);
-          if (t < CAST) return true;
+          if (!ready()) return true;
           fallT = 0;
           if (core) core.visible = false;
           col = def.column ? addMesh(GEO.column) : null;
@@ -577,7 +647,7 @@ function castCustom(def, ctx, s0) {
           castPoint();
           if (core) { core.position.copy(hand); core.scale.setScalar(s.size * Math.min(1, t / CAST)); }
           stream(charges, dt, (o) => o.copy(hand), look, hand); chargeExtra(dt);
-          if (t < CAST) return true;
+          if (!ready()) return true;
           beamT = 0;
           beam = addMesh(GEO.column);
           // o feixe segura a pose até acabar
@@ -617,7 +687,7 @@ function castCustom(def, ctx, s0) {
   };
   // rajada em cone (Palma de Fogo / Palma de Vento): a frente anda até o alcance, acertando o que estiver no cone
   kinds.cone = () => {
-    const origin = new THREE.Vector3();
+    const origin = new THREE.Vector3(), _q = new THREE.Vector3();
     let started = false, front = 0, waveT = 0;
     const life = () => s.range / Math.max(1, s.speed);
     return (dt) => {
@@ -625,7 +695,7 @@ function castCustom(def, ctx, s0) {
         castPoint();
         if (core) { core.position.copy(hand); core.scale.setScalar(s.size * Math.min(1, t / CAST)); }
         stream(charges, dt, (o) => o.copy(hand), look, hand); chargeExtra(dt);
-        if (t < CAST) return true;
+        if (!ready()) return true;
         started = true;
         if (core) core.visible = false;
         origin.copy(body.position).add({ x: 0, y: 1, z: 0 });
@@ -634,7 +704,7 @@ function castCustom(def, ctx, s0) {
         ctx.shake(s.shake, origin);
         light(origin.clone().addScaledVector(look, 2), def.lightPower * 3, s.range, life() + 0.3);
         burst(impacts, origin, origin);
-        if (def.explosion !== 'none') ctx.explode?.(origin.clone().addScaledVector(look, 1.5), { radius: s.radius * s.exScale, element: exElement, power: s.exPower, cfg: explosionCfg(s) });
+        if (def.explosion !== 'none' && !def.coneBoom) ctx.explode?.(origin.clone().addScaledVector(look, 1.5), { radius: s.radius * s.exScale, element: exElement, power: s.exPower, cfg: explosionCfg(s) }); // explode ao bater: a explosão fica para o impacto
         if (s.screenFlash > 0 && vis) fx.screenFlash?.(s.screenFlash, 0.15);
         if (s.fires > 0) ctx.groundFires?.(_p.copy(origin).setY(ground(origin.x, origin.z)), s.range, s.fires, { dir: look, coneDeg: s.angle, minR: 1.5, duration: s.fireTime });
       }
@@ -645,7 +715,12 @@ function castCustom(def, ctx, s0) {
       if (front > prev) {
         const full = s.angle >= 359;
         hit({ center: origin, radius: front, minR: prev, reach: s.range, power: s.power, force: s.force, damage: s.damage, status: def.status === 'none' ? null : def.status,
-          burn: def.status !== 'none', burnTime: s.burnTime, element, vTol: 3.5, ...(full ? {} : { dir: look, coneDeg: s.angle }) });
+          burn: def.status !== 'none', burnTime: s.burnTime, element, vTol: 3.5, up: 4 + s.launch, ...(full ? {} : { dir: look, coneDeg: s.angle }) });
+        // explode ao bater num obstáculo ou num alvo na linha do meio (Palma da Devastação)
+        if (def.coneBoom) for (let d = Math.max(1.5, prev); d <= front; d += 1) {
+          _q.copy(origin).addScaledVector(look, d);
+          if (touchesBody(_q, 0.6) || P.hitsWall(_q, 0.8) || _q.y < ground(_q.x, _q.z) - 0.3) { impact(_q.clone()); return false; }
+        }
         // partículas de rastro na frente da onda (dentro do cone)
         const half = THREE.MathUtils.degToRad(Math.min(360, s.angle) / 2), base = Math.atan2(look.x, look.z);
         stream(trails, dt, (o) => { const a = base + rnd(-half, half); return o.set(origin.x + Math.sin(a) * front, origin.y + rnd(-0.8, 0.8), origin.z + Math.cos(a) * front); },
@@ -679,7 +754,7 @@ function castCustom(def, ctx, s0) {
     castPoint();
     if (core) { core.position.copy(hand); core.scale.setScalar(s.size * Math.min(1, t / CAST)); }
     stream(charges, dt, (o) => o.copy(hand), look, hand); chargeExtra(dt);
-    if (t < CAST) return true;
+    if (!ready()) return true;
     if (core) core.visible = false;
     return false;
   }
@@ -971,6 +1046,241 @@ function castCustom(def, ctx, s0) {
   const EV = def.events.length ? createEvents(P) : null;
 
   kinds.orb = () => orbKind(P);
+
+  // Jato contínuo (Lança-chamas): enquanto a tecla fica apertada (até a Duração) as chamas saem da mão na
+  // direção da mira e acertam tudo no caminho até o alcance (atravessa). Para em paredes e no chão.
+  // Calor (heatTime): segurando, o dano cresce até heatMax x e o alcance até +35%.
+  // Rede: servidor → navegadores { d: direção } · { r: 1 } soltou
+  kinds.spray = () => {
+    const dir = new THREE.Vector3().copy(aimPt).sub(hand).normalize(), end = new THREE.Vector3(), flat = look.clone(), q = new THREE.Vector3();
+    let on = false, released = false, life = 0, tickT = 0, netT = 0, far = null, glow = null, len = s.range;
+    const heatK = () => (s.heatTime > 0 ? Math.min(1, life / s.heatTime) : 0);
+    const reach = () => s.range * (1 + 0.35 * heatK());
+    function trace(dt) {
+      castPoint();
+      const r = far && ctx.self !== ctx.world.playerLife ? null : ctx.aimRay();
+      const to = r ? aimHit(reach() + 5, _v).sub(hand) : _v.copy(far);
+      if (to.lengthSq() > 1e-4) dir.lerp(to.normalize(), 1 - Math.exp(-dt * 14)).normalize();
+      flat.copy(dir).setY(0);
+      if (flat.lengthSq() > 1e-4) { flat.normalize(); look.copy(flat); }
+      aimAt(_p.copy(hand).addScaledVector(dir, 20));
+      const R = reach();
+      len = R;
+      for (let d = 0.6; d < R; d += 0.6) {
+        q.copy(hand).addScaledVector(dir, d);
+        if (q.y < ground(q.x, q.z) || P.hitsWall(q, 0.25)) { len = d; break; }
+      }
+      end.copy(hand).addScaledVector(dir, len);
+    }
+    function burnTick() {
+      const got = new Set(), mul = 1 + (s.heatMax - 1) * heatK(), tan = Math.tan(THREE.MathUtils.degToRad(Math.min(80, s.angle) / 2));
+      for (let d = 1; d <= len + 0.5; d += 1.5) {
+        hit({ center: q.copy(hand).addScaledVector(dir, Math.min(d, len)), radius: s.width * 0.5 + d * tan, power: s.power * s.tick * mul, force: s.force, damage: s.damage * s.tick * mul,
+          dir: flat, sphere: true, up: 0.5 + s.launch, status: def.status === 'none' ? null : def.status, burn: def.status !== 'none', burnTime: s.burnTime, element,
+          spare: (e) => got.has(e.pos), onHit: (p) => got.add(p) });
+      }
+    }
+    const step = (dt) => {
+      if (!on) {
+        if (charging(dt)) return true;
+        on = true;
+        holdPose(def.lockMove);
+        trace(1);
+        glow = light(end, def.lightPower * 2, s.range, 999, end);
+      }
+      life += dt;
+      trace(dt);
+      const hk = heatK();
+      mark(end, Math.max(1, len * 0.12) * (1 + hk * 0.5), dir);
+      if (!mirror && (netT -= dt) <= 0) { netT = 0.12; ctx.net({ d: dir.toArray().map((x) => +x.toFixed(3)) }); }
+      if (vis) {
+        stream(trails, dt * (1 + hk * 1.5), (o) => o.copy(hand).addScaledVector(dir, Math.random() * 0.5), dir, null);
+        if (core) { core.visible = true; core.position.copy(hand); core.scale.setScalar(s.size * (1 + hk * 0.6) * (1 + Math.sin(t * 30) * 0.1)); }
+      }
+      if ((tickT -= dt) <= 0) {
+        tickT = s.tick;
+        burnTick();
+        if (len < reach() - 0.5) burst(impacts, end, end, 0.25);
+        const gh = end.y - ground(end.x, end.z);
+        if (gh < 1.5) {
+          if (s.scorch > 0) ctx.scorch?.(end.x, end.z, 1.2 * s.scorch * (1 + hk));
+          if (s.fires > 0 && Math.random() < s.tick * s.fires * 0.25) ctx.groundFires?.(_p.set(end.x, ground(end.x, end.z), end.z), 1.5 + hk, 1, { duration: s.fireTime });
+        }
+      }
+      if (!(released && life > 0.3) && life < s.duration) return true;
+      if (life >= s.duration) EV?.fire('timeout', end);
+      if (glow) glow.t = glow.dur;
+      if (core) core.visible = false;
+      endPose();
+      return false;
+    };
+    return { step, point: () => end, liveAim: () => !released && !done,
+      release() { if (released) return; released = true; if (!mirror) ctx.net({ r: 1 }); EV?.fire('release', end); },
+      onNet(d) { if (d.d) far = new THREE.Vector3(...d.d); if (d.r) released = true; } };
+  };
+
+  // Salto: pula longe na direção da mira e explode ao cair (ou ao bater em alguém / numa parede).
+  //   airJumps: tecla de novo no ar = mais um impulso · dive: tecla de novo no ar = mergulha até a mira (explosão x diveBoost)
+  //   flightDamage: queima quem atravessar no caminho
+  // Só o navegador do próprio jogador mexe no corpo; servidor e os outros acompanham a posição que chega.
+  // Rede: servidor → navegadores { j: n } impulso no ar · { v: 1 } mergulho · { l: [x, y, z] } caiu
+  kinds.leap = () => {
+    const own = !!ctx.self && ctx.self === ctx.world.playerLife && !!body.velocity;
+    const dir = look.clone(), tgt = new THREE.Vector3(), at = new THREE.Vector3(), mid = new THREE.Vector3();
+    const got = new Set();
+    let phase = 0, air = 0, jumps = 0, diving = false, wasUp = false, endT = 0, fwd = s.leapForward, act = null, burnT = 0;
+    function flyPose() {
+      body.playAction?.({ dur: s.maxTime + 1, face: () => Math.atan2(dir.x, dir.z), lockMove: true,
+        drive: own ? () => (diving ? { x: tgt.x, z: tgt.z, accel: 40 } : { x: dir.x * fwd, z: dir.z * fwd, accel: 25 }) : null,
+        pose(m, tt, w) {
+          const L = (o, k, v) => { o[k] += (v - o[k]) * w; };
+          const dv = diving ? 1 : 0;
+          L(m.torso.rotation, 'x', 0.35 + 0.45 * dv);
+          L(m.armL.rotation, 'x', 0.9 - 3.4 * dv); L(m.armR.rotation, 'x', 0.9 - 3.4 * dv);
+          L(m.armL.rotation, 'z', -0.5 * (1 - dv)); L(m.armR.rotation, 'z', 0.5 * (1 - dv));
+          L(m.legL.rotation, 'x', -1.0 * (1 - dv)); L(m.legR.rotation, 'x', 0.35 * (1 - dv));
+        } });
+      act = body.action;
+    }
+    function jump(vy) { if (own) { body.velocity.y = vy; body.grounded = false; } }
+    // explosão pequena embaixo dos pés (impulso)
+    function puff(k) {
+      const p = _p.copy(body.position);
+      burst(impacts, p, p, 0.5 * k);
+      if (vis) fx.ring?.(new THREE.Vector3(p.x, ground(p.x, p.z) + 0.1, p.z), 3 * k, 0.35);
+      if (def.explosion !== 'none') ctx.explode?.(p.clone(), { radius: Math.max(1, s.radius * 0.3 * k), element: exElement, power: 0.3 });
+      ctx.shake(0.35 * k, p);
+      light(p, def.lightPower * 2, 10, 0.3);
+    }
+    function land(pos = null) {
+      if (phase === 2) return;
+      phase = 2;
+      at.copy(pos || body.position);
+      if (!pos) at.y = Math.max(at.y, ground(at.x, at.z)) + 0.6;
+      if (own && act && body.action === act) act.dur = act.t + 0.35;
+      if (own && diving) { body.velocity.x *= 0.15; body.velocity.z *= 0.15; }
+      EV?.fire('ground', at);
+      const boost = diving ? s.diveBoost : 1 + 0.15 * jumps;
+      const vel = diving ? _v.set(tgt.x, -s.diveSpeed, tgt.z).clone() : _v.set(dir.x * fwd, -8, dir.z * fwd).clone();
+      if (ctx.impact) ctx.impact(vel, () => impact(at, 1, { boost })); else impact(at, 1, { boost });
+      if (!mirror) ctx.net({ l: at.toArray().map((x) => +x.toFixed(2)) });
+    }
+    function dive() {
+      diving = true;
+      const a = ctx.aim(), p = body.position;
+      _v.subVectors(a, p);
+      const h = Math.hypot(_v.x, _v.z), down = Math.max(1, p.y - a.y);
+      const hs = Math.min(s.diveSpeed * 0.8, (s.diveSpeed * h) / down);
+      tgt.set(h > 0.1 ? (_v.x / h) * hs : 0, 0, h > 0.1 ? (_v.z / h) * hs : 0);
+      if (h > 0.1) dir.set(_v.x / h, 0, _v.z / h);
+      jump(-s.diveSpeed);
+      puff(0.7);
+      EV?.fire('release', p);
+    }
+    return {
+      liveAim: () => !!def.dive && phase === 1 && !diving, // mergulho: a mira de agora decide onde cai
+      point: () => (phase ? body.position : hand),
+      recast() {
+        if (phase !== 1 || air < 0.12) return;
+        if (def.dive && !diving) { dive(); if (!mirror) ctx.net({ v: 1 }); return; }
+        if (jumps < s.airJumps && !diving) { jumps++; jump(s.airUp); fwd = s.leapForward * 1.2; puff(1); if (!mirror) ctx.net({ j: jumps }); }
+      },
+      onNet(d) {
+        if (!mirror) return;
+        if (!own) { if (d.j) puff(1); if (d.v && !diving) { diving = true; puff(0.7); } }
+        if (d.l && phase !== 2) land(new THREE.Vector3(...d.l));
+      },
+      step(dt) {
+        if (phase === 0) {
+          if (charging(dt)) return true;
+          phase = 1;
+          flyPose();
+          jump(s.leapUp);
+          puff(0.8);
+          return true;
+        }
+        if (phase === 2) { endT += dt; return endT < 0.4; }
+        air += dt;
+        const p = body.position, h = p.y - ground(p.x, p.z);
+        if (h > 1.2) wasUp = true;
+        if (own && diving) body.velocity.y = Math.min(body.velocity.y, -s.diveSpeed);
+        mid.copy(p).add({ x: 0, y: 1, z: 0 });
+        mark(mid, 1, dir);
+        stream(trails, dt * (diving ? 2.5 : 1), (o) => o.set(p.x + rnd(-0.4, 0.4), p.y + rnd(0.2, 1.7), p.z + rnd(-0.4, 0.4)), dir, null);
+        if (def.flightDamage && (burnT -= dt) <= 0) {
+          burnT = 0.1;
+          hit({ center: mid, radius: 1.6, power: s.power * 0.25, force: s.force * 0.4, damage: s.damage * 0.2, sphere: true, status: def.status === 'none' ? null : def.status,
+            burn: def.status !== 'none', burnTime: s.burnTime, element, spare: (e) => got.has(e.pos), onHit: (q) => got.add(q) });
+        }
+        if (mirror && !own) { if ((wasUp && h < 0.8) || air >= s.maxTime + 1) land(); return true; } // espera o servidor dizer onde caiu
+        const onFloor = own ? body.grounded && air > 0.15 : wasUp ? h < 0.8 : air > 0.7 && h < 0.5;
+        if (onFloor || air >= s.maxTime || (air > 0.2 && (touchesBody(mid, 0.4) || (diving && P.hitsWall(mid, 0.6))))) land();
+        return true;
+      },
+    };
+  };
+
+  // Chuva: projéteis caem do céu sobre a área mirada (até range de distância), um atrás do outro durante a
+  // Duração (count no total); cada um explode no chão. A área continua em chamas (zoneTime).
+  // O sorteio usa uma semente do ponto mirado: servidor e navegadores veem as mesmas quedas.
+  kinds.rain = () => {
+    const at = aimPt.clone();
+    const off = at.clone().sub(body.position).setY(0);
+    if (off.length() > s.range) at.copy(body.position).addScaledVector(off.normalize(), s.range);
+    at.y = ground(at.x, at.z);
+    const rng = seeded(at.x, at.z, s.count, s.area);
+    const N = Math.max(1, s.count | 0), drops = [], back = look.clone().negate();
+    let started = false, rt = 0, made = 0, glow = null, zoned = false;
+    function spawn() {
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * s.area;
+      const to = new THREE.Vector3(at.x + Math.cos(a) * r, 0, at.z + Math.sin(a) * r);
+      to.y = ground(to.x, to.z);
+      const from = to.clone().addScaledVector(back, s.height * 0.3).add({ x: (rng() - 0.5) * 8, y: s.height, z: (rng() - 0.5) * 8 });
+      const vel = to.clone().sub(from).normalize().multiplyScalar(s.speed);
+      const m = def.core ? addMesh(GEO.sphere) : null;
+      if (m) { m.position.copy(from); m.scale.setScalar(s.size); }
+      drops.push({ pos: from, prev: from.clone(), vel, mesh: m, t: 0, dead: false });
+    }
+    return {
+      liveAim: () => false,
+      point: () => at,
+      step(dt) {
+        if (!started) {
+          if (charging(dt)) return true;
+          started = true;
+          if (def.impact === 'ring' || def.impact === 'both') fading(GEO.ring, _p.set(at.x, at.y + 0.1, at.z), s.area, s.area * 1.05, s.duration + 1);
+          glow = light(_p.set(at.x, at.y + 6, at.z).clone(), def.lightPower * 2, s.area * 3, s.duration + 1);
+        }
+        rt += dt;
+        while (made < N && rt >= (made * s.duration) / N) { spawn(); made++; }
+        let alive = made < N;
+        for (const d of drops) {
+          if (d.dead) continue;
+          d.t += dt;
+          d.prev.copy(d.pos);
+          d.pos.addScaledVector(d.vel, dt);
+          const g = ground(d.pos.x, d.pos.z);
+          let hitAt = null;
+          if (d.pos.y <= g + 0.2) hitAt = d.pos.clone().setY(g + 0.4);
+          else if (d.t > 0.2 && (touchesBody(d.pos, 0.3) || P.hitsWall(d.pos, Math.max(0.3, s.size)))) hitAt = d.pos.clone();
+          else if (d.t > 10) hitAt = d.pos.clone();
+          if (hitAt) {
+            d.dead = true;
+            if (d.mesh) ctx.scene.remove(d.mesh);
+            if (ctx.impact) ctx.impact(d.vel.clone(), () => impact(hitAt, 1, { zone: false })); else impact(hitAt, 1, { zone: false });
+            if (!zoned && s.zoneTime > 0) { zoned = true; addZone(at, s.area * s.zoneSize); }
+            continue;
+          }
+          alive = true;
+          if (d.mesh) { d.mesh.position.copy(d.pos); d.mesh.scale.setScalar(s.size * (1 + Math.sin(t * 40 + d.t) * 0.08)); }
+          stream(trails, dt, (o) => o.copy(d.prev).lerp(d.pos, Math.random()), _u.copy(d.vel).normalize(), d.pos);
+        }
+        mark(at, s.area);
+        if (!alive && glow) glow.t = glow.dur;
+        return alive;
+      },
+    };
+  };
   // poder do jogo: o código original roda inteiro; aqui só se acompanha onde ele está
   kinds.game = () => {
     let focus = null;
@@ -988,7 +1298,7 @@ function castCustom(def, ctx, s0) {
   const step = typeof KI === 'function' ? KI : KI.step;
   const chargeL = LY.attach('charge'), casterL = LY.attach('caster');
   let casted = false, begun = false, ended = false, upT = 0;
-  const castDone = () => (GAME ? (KI.castDone ? KI.castDone() : true) : t >= CAST);
+  const castDone = () => (GAME ? (KI.castDone ? KI.castDone() : true) : ready());
 
   // gasto contínuo de essência enquanto dura; acabou: solta a tecla sozinho
   function upkeep(dt) {
@@ -1005,13 +1315,16 @@ function castCustom(def, ctx, s0) {
   }
 
   const inst = {
-    liveAim: def.aimWhen === 'fire' || (typeof KI === 'function' ? false : KI.liveAim()),
+    liveAim: def.aimWhen === 'fire' || (typeof KI === 'function' ? false : !!KI.liveAim?.()),
     ...(KI.recast ? { recast: () => KI.recast() } : {}),
-    ...(KI.release ? { release: () => KI.release() } : {}),
-    onNet(d) { if (d?.c != null) EV?.net(d); else KI.onNet?.(d); },
+    ...(KI.release ? { release: () => KI.release() } : CH ? { release: () => letGo() } : {}),
+    onNet(d) { if (d?.ch != null) { if (mirror) letGo(+d.ch || 0); } else if (d?.c != null) EV?.net(d); else KI.onNet?.(d); },
     update(dt) {
       t += dt;
       tickMeshes(dt);
+      if (zones.length) tickZones(dt);
+      // carregando (segurar a tecla): cresce até o máximo; lá solta sozinho (quem assiste espera o servidor)
+      if (holding) { chargeTo(Math.min(1, t / base0.chargeMax)); if (t >= base0.chargeMax + (mirror && ctx.self !== ctx.world.playerLife ? 0.6 : 0)) letGo(1); }
       hitT -= dt;
       if (!begun) { begun = true; EV?.fire('castStart', hand); }
       // mira decidida no fim da conjuração
@@ -1034,7 +1347,7 @@ function castCustom(def, ctx, s0) {
       const left = LY.update(dt);
       inst.liveAim = !done && ((def.aimWhen === 'fire' && !casted) || !!KI.liveAim?.() || !!EV?.liveAim);
       if (done && handLight) handLight.t = handLight.dur;
-      return !done || meshes.length > 0 || left > 0 || !!EV?.busy;
+      return !done || meshes.length > 0 || left > 0 || !!EV?.busy || zones.length > 0;
     },
   };
   return inst;

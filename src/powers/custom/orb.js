@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { createHold } from '../../combat/hold.js';
 import { resistanceOf } from '../../combat/slow.js';
 import { vortexField } from '../../vortexfield.js';
+import { suctionForce } from '../../map/carve.js';
 import { lensField } from '../lens.js';
 import { wind } from '../../wind.js';
+import { curtainGeo, curtainMaterial } from '../wind/tornado.js';
 
 // ---------------------------------------------------------------------------
 // kind 'orb': orbe controlável. Sai da mão até minDist metros à frente e depois segue a mira em três
@@ -14,17 +16,21 @@ import { wind } from '../../wind.js';
 //   radius (m) alcance da sucção · pull puxão · power dano por segundo no centro (edgeDamage na borda)
 //   capture: quem chega ao centro é engolido e fica girando lá dentro até o fim. Quem tem resistência
 //   >= resistMin (atributo, elemento, peso, boss) não é engolido: fica lento (slowK) e só é puxado.
+// Prédios do mapa: arranca pedaços cada vez mais rápido conforme cresce (rip × (1 + (tamanho−1) × ripGrow))
+// e o que ENCOSTA no orbe some na hora (mapEat). Cortina de poeira (dustSpiral): nasce do chão embaixo
+// dele e sobe em braços de espiral até sumir dentro dele (só na placa de vídeo).
 // Rede: servidor → navegadores { p: [x,y,z], g } posição e tamanho · { r: 1 } soltou · { c: id } engoliu
 // ---------------------------------------------------------------------------
 const r2 = (x) => +x.toFixed(2);
-const SETS = ['npc']; // life.knock troca a velocidade (nos outros, soma)
+const SETS = ['npc'];
+const _px = new THREE.Vector2(); // life.knock troca a velocidade (nos outros, soma)
 
 export function orbKind(P) {
   const { def, ctx, s, body, look, vis, mirror } = P;
   const H = ctx.world.health;
   const pos = new THREE.Vector3(), vel = new THREE.Vector3(), want = new THREE.Vector3(), srv = new THREE.Vector3(), tmp = new THREE.Vector3(), dir = look.clone(), last = new THREE.Vector3();
-  let started = false, released = false, life = 0, fade = 0, g = 1, srvG = 1, maxed = false, netT = 0, tickT = 0, windT = 0, houseT = 0, floorT = 0, wallT = 0, ripAcc = 0;
-  let body3 = null, floor = null, glow = null, lens = null, swirl = null, core = null, sink = null;
+  let started = false, released = false, life = 0, fade = 0, g = 1, srvG = 1, maxed = false, netT = 0, tickT = 0, windT = 0, houseT = 0, floorT = 0, wallT = 0, ripAcc = 0, eatT = 0;
+  let body3 = null, floor = null, glow = null, lens = null, swirl = null, core = null, sink = null, spiral = null;
   const holds = []; // { hold, a, r, h } engolidos
   const acc = new Map(), seen = new Map(); // dano juntando · posição no último puxão
   const OUT = 0.45; // segundos para sumir
@@ -32,7 +38,9 @@ export function orbKind(P) {
   P.grow = () => g;
   const size = () => s.size * g;
   P.size = () => size() * Math.max(0.05, fade);
-  const suck = () => s.radius * (1 + (g - 1) * 0.6);
+  const suck = () => s.radius * (1 + (g - 1) * 0.6) * Math.max(0.1, s.suckRange ?? 1); // distância da sucção
+  // força por distância (gente, destroços, poeira e pedaços dos prédios): colado .. borda, curva
+  const PROF = { near: s.suckNear ?? 1.95, far: s.suckFar ?? 0.25, curve: s.suckCurve ?? 1.7 };
 
   // ponto para onde a mira manda: na linha da mira, a "range" metros do corpo, sem entrar no chão
   function target(out) {
@@ -64,6 +72,17 @@ export function orbKind(P) {
     P.burst('impact', pos, 0.5);
     if (vis && def.lens) lens = lensField.add({ pos, radius: 0.01, power: 0, reach: s.lensSize });
     if (vis && (s.ripRange ?? 0) > 0) sink = vortexField.addSink({ x: pos.x, y: pos.y, z: pos.z, radius: 1, pull: 0, eat: 0.5 });
+    if (vis && (s.dustSpiral ?? 0) > 0 && (s.dustSpiralOpacity ?? 0) > 0 && ctx.scene) {
+      const n = Math.max(100, Math.round(2600 * s.dustSpiral * Math.min(1.5, P.quality?.() ?? 1) / 50) * 50);
+      const mesh = new THREE.Points(curtainGeo(n, false), curtainMaterial());
+      mesh.frustumCulled = false; mesh.renderOrder = 6; mesh.visible = false;
+      const u = mesh.material.uniforms;
+      u.uNarrow.value = 1; u.uArms.value = 3; u.uTwist.value = 1.1; u.uThick.value = 0.55; u.uRise.value = 0.16;
+      u.uLight.value.setRGB(0.6, 0.56, 0.5); u.uShade.value.setRGB(0.3, 0.27, 0.24);
+      mesh.onBeforeRender = (r, sc, cam) => { u.uPx.value = r.getDrawingBufferSize(_px).y * 0.5 * cam.projectionMatrix.elements[5]; };
+      ctx.scene.add(mesh);
+      spiral = { mesh, u, n };
+    }
     if (vis && s.swirl > 0) swirl = vortexField.add({ x: pos.x, y: pos.y, z: pos.z, radius: 1, height: 1, spin: 0, pull: 0, lift: 0, grip: 4 });
     if (released) { released = false; release(); }
   }
@@ -106,10 +125,13 @@ export function orbKind(P) {
     // prédios do mapa: arranca pedaços (e objetos pequenos inteiros) num alcance maior que a sucção
     const ripR = R * (s.ripRange ?? 0);
     if (ripR > 0 && ctx.world.mapCarve?.rip && k > 0.5) {
-      ripAcc += dt * (s.rip ?? 0) * (0.5 + 0.5 * g) * k;
-      const n = Math.min(12, Math.floor(ripAcc));
-      if (n > 0) { ripAcc -= n; ctx.world.mapCarve.rip(pos, ripR, { n, r: (s.ripSize ?? 1.4) * Math.sqrt(g) * (0.8 + 0.4 * Math.random()), whole: (s.ripWhole ?? 0) * g }); }
+      ripAcc += dt * (s.rip ?? 0) * (1 + (g - 1) * (s.ripGrow ?? 1)) * k; // maior = arranca mais por segundo
+      const n = Math.min(24, Math.floor(ripAcc));
+      if (ripAcc > 48) ripAcc = 48;
+      if (n > 0) { ripAcc -= n; ctx.world.mapCarve.rip(pos, ripR, { n, r: (s.ripSize ?? 1.4) * Math.sqrt(g) * (0.8 + 0.4 * Math.random()), whole: (s.ripWhole ?? 0) * Math.sqrt(g), prof: PROF, near: 1.2 }); }
     }
+    // o que encosta no orbe some na hora (sem destroços nem poeira)
+    if ((s.mapEat ?? 0) > 0 && ctx.world.mapCarve?.eat && k > 0.3 && (eatT -= dt) <= 0) { eatT = 0.06; ctx.world.mapCarve.eat(pos, size() * k * s.mapEat); }
     if (houseT <= 0 && s.damage > 0) { houseT = 0.4; ctx.world.destruction?.damageAt?.(pos.x, pos.z, R * 0.6, s.damage * 0.4 * k, { sphere: true, y: pos.y, coneCos: -2, minR: 0, dir: null, vTol: Infinity }); }
     if (!H) { if (tick) P.hit({ center: pos, radius: R, power: 0, force: 0, damage: 0, sphere: true }); return; }
     for (let i = holds.length - 1; i >= 0; i--) {
@@ -140,7 +162,8 @@ export function orbKind(P) {
       if (e.held || e.fixed || e.body?.heldBy) continue;
       if (!heavy && s.capture && holds.length < s.maxHeld && d < size() * s.coreK + (e.radius || 0.4) + 0.4 && swallow(e)) continue;
       // puxão para o centro (mais forte perto); quem resiste sente só uma parte
-      const pullK = s.pull * k * (0.35 + 0.65 * f) * (heavy ? Math.max(0.25, 0.6 * (1 - resist)) : 1);
+      // perto = MUITO mais forte (f²) e nem quem resiste aguenta tanto
+      const pullK = s.pull * k * suctionForce(PROF, f) * (heavy ? Math.max(0.25, 0.6 * (1 - resist)) + 0.5 * f * f : 1);
       tmp.multiplyScalar(Math.min(pullK, (d / step) * 0.35) / d);
       const up = heavy ? 0 : tmp.y > 0 ? Math.max(tmp.y, 2.2) + 2 : tmp.y;
       if (SETS.includes(e.kind)) { e.knock?.(tmp.x, up, tmp.z); continue; }
@@ -200,8 +223,22 @@ export function orbKind(P) {
       if (vis) {
         const R = suck(), z = size() * Math.max(0.02, fade), grown = s.growTo > 1 ? (g - 1) / (s.growTo - 1) : 1;
         if (s.wind > 0) wind.setGust(tmp.set(pos.x, P.ground(pos.x, pos.z), pos.z), R * 2, s.wind * fade, 1, R * 1.5);
-        if (sink) Object.assign(sink, { x: pos.x, y: pos.y, z: pos.z, radius: R * (s.ripRange ?? 0) * 1.15, pull: (14 + s.pull * 1.5) * (0.6 + 0.4 * grown) * fade, eat: z * Math.max(0.6, s.coreK) });
+        if (sink) Object.assign(sink, { x: pos.x, y: pos.y, z: pos.z, radius: R * (s.ripRange ?? 0) * 1.15, pull: (14 + s.pull * 1.5) * (0.6 + 0.4 * grown) * fade, eat: z * Math.max(0.6, s.coreK), prof: PROF });
         if (swirl) Object.assign(swirl, { x: pos.x, y: pos.y - R * 0.6, z: pos.z, radius: R, height: R * 1.6, spin: 9 * s.swirl * fade, pull: 10 * s.swirl * fade, lift: 5 * s.swirl * fade });
+        if (spiral) {
+          // poeira do chão embaixo dele: forte com ele perto do chão, some se ele estiver alto
+          const gy = P.ground(pos.x, pos.z), hgt = Math.max(0.5, pos.y - gy), u = spiral.u;
+          // raio no chão: pelo tamanho que se vê (não pelo alcance da sucção, que pode ser enorme)
+          const RG = Math.min(R * 0.9, z * 2.4 + 0.6); // diâmetro cresce junto com o buraco
+          const near = 1 - THREE.MathUtils.smoothstep(hgt, RG * 1.2, RG * 2.8);
+          u.uTime.value += dt;
+          u.uBase.value.set(pos.x, gy, pos.z); u.uTop.value.copy(pos); u.uH.value = hgt; u.uHeight.value = hgt;
+          u.uR.value = RG; u.uTopR.value = Math.max(0.5, z * 1.1);
+          u.uSpin.value = 0.9 + 0.5 * s.swirl; u.uSize.value = 0.5 + RG * 0.16;
+          u.uReach.value = fade * near; u.uOpacity.value = s.dustSpiralOpacity * 1.6;
+          spiral.mesh.visible = fade * near > 0.01;
+          spiral.mesh.geometry.setDrawRange(0, Math.round(spiral.n * (0.7 + 0.3 * grown)));
+        }
         if (lens) { lens.radius = z; lens.power = s.lensPower * fade; lens.reach = s.lensSize; }
         if (glow?.l) { glow.peak = def.lightPower * (0.6 + 0.4 * g) * fade; glow.l.distance = R * 2; }
         if (core) { core.position.copy(pos); core.scale.setScalar(z); core.userData.fade = fade; core.userData.grow = grown; }
@@ -216,6 +253,7 @@ export function orbKind(P) {
     end() {
       body3?.end(); floor?.end();
       if (core) ctx.scene.remove(core);
+      if (spiral) { ctx.scene.remove(spiral.mesh); spiral.mesh.geometry.dispose(); spiral.mesh.material.dispose(); spiral = null; }
       if (glow) glow.t = glow.dur;
       if (lens) lensField.remove(lens);
       if (swirl) vortexField.remove(swirl);

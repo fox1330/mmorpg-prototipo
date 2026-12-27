@@ -6,6 +6,8 @@
 //   2) se mesmo na menor resolução continuar pesado, desce um nível de qualidade
 //      (ex.: Cinematográfico → Equilibrado → Simples)
 // Só mede com a aba visível e ignora travadas isoladas (carregamento, shaders).
+// A troca de nível no meio do jogo é "leve" (gfx.applyPreset(..., { live: true })): não mexe em luzes nem no
+// tipo de sombra, que recompilariam todos os shaders e travariam o jogo por segundos.
 //
 //   const auto = createAutoQuality({ gfx, levels: ['Simples', 'Equilibrado', 'Cinematográfico'] })
 //   auto.start(nívelInicial)   · auto.frame(segundosReais)   · auto.stop()
@@ -21,6 +23,8 @@ export function createAutoQuality({ gfx, levels }) {
   const dpr = () => Math.min(devicePixelRatio || 1, 2);
   const state = { on: false, level: null, scale: 1, note: '' };
   let acc = 0, frames = 0, sinceChange = 0, warmup = 0, goodFor = 0;
+  let bad = 0; // segundos ruins seguidos (um poder pesado sozinho não muda a qualidade)
+  const hooks = { onLevel: null }; // nível baixou sozinho (perf.js guarda para a próxima vez)
   let failedScale = Infinity, failedAge = 0; // resolução que já se mostrou pesada (não tenta de novo logo)
 
   function setScale(s) {
@@ -29,9 +33,9 @@ export function createAutoQuality({ gfx, levels }) {
     gfx.apply();
     sinceChange = 0; acc = 0; frames = 0;
   }
-  function setLevel(name) {
-    state.level = name;
-    gfx.applyPreset(name);
+  function setLevel(name, live = false) {
+    state.level = name; bad = 0;
+    gfx.applyPreset(name, { live });
     failedScale = Infinity;
     setScale(state.scale);
     warmup = 2; // shaders novos: espera antes de medir
@@ -56,16 +60,17 @@ export function createAutoQuality({ gfx, levels }) {
     if (failedAge > 30) failedScale = Infinity; // esquece depois de um tempo
 
     if (fps < settings.targetFps - 8) {
-      goodFor = 0;
-      if (sinceChange < 1.5) return;
+      goodFor = 0; bad++;
+      if (sinceChange < 1.5 || bad < 3) return;
       failedScale = Math.min(failedScale, state.scale);
       failedAge = 0;
       if (state.scale > settings.minScale + 1e-3) { setScale(state.scale - settings.step); state.note = 'resolução reduzida'; }
       else {
         const i = levels.indexOf(state.level);
-        if (i > 0) { state.scale = 0.85; setLevel(levels[i - 1]); state.note = 'qualidade reduzida'; }
+        if (i > 0 && bad >= 6) { state.scale = 0.85; setLevel(levels[i - 1], true); state.note = 'qualidade reduzida'; hooks.onLevel?.(state.level); }
       }
     } else if (fps >= settings.targetFps) {
+      bad = 0;
       // sobrando (ou no limite da tela): tenta subir devagar, sem voltar ao que já pesou
       goodFor++;
       const next = state.scale + settings.step / 2;
@@ -74,8 +79,8 @@ export function createAutoQuality({ gfx, levels }) {
         setScale(next);
         state.note = 'resolução aumentada';
       }
-    } else goodFor = 0;
+    } else goodFor = bad = 0;
   }
 
-  return { settings, state, start, stop, frame };
+  return { settings, state, hooks, start, stop, frame };
 }

@@ -19,6 +19,14 @@ function loadSettings() {
   return s;
 }
 
+// personagem já salvo neste navegador (sem abrir nada): { char | null, enabled }
+export function peekCharacter() {
+  const settings = loadSettings();
+  let char = null;
+  try { char = normalizeCharacter(JSON.parse(localStorage.getItem(KEY)), settings); } catch { /* sem personagem */ }
+  return { char, enabled: !!settings.enabled };
+}
+
 export async function ensureCharacter({ name = '' } = {}) {
   const settings = loadSettings();
   let char = null;

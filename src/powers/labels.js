@@ -42,6 +42,8 @@ export const POWER_LABELS = {
   insideFog: ['Neblina com a câmera dentro', 0, 1, 0.01], insideDebris: ['Detritos em volta da câmera (x)', 0, 4, 0.05], insideFlow: ['Velocidade da neblina (x)', 0, 4, 0.05],
   ripMin: ['Pedaços arrancados/s (pequeno)', 0, 40, 0.5], ripMax: ['Pedaços arrancados/s (máximo)', 0, 60, 0.5], ripSizeMin: ['Tamanho dos pedaços (pequeno, m)', 0.3, 5, 0.05], ripSizeMax: ['Tamanho dos pedaços (máximo, m)', 0.3, 6, 0.05],
   ripWhole: ['Arranca inteiros até (m³)', 0, 400, 1], debrisPull: ['Carregar os destroços (x)', 0, 4, 0.05],
+  suckRange: ['Sucção: distância (x alcance)', 0.2, 5, 0.05], suckNear: ['Sucção: força colado no funil (x)', 0, 6, 0.05], suckFar: ['Sucção: força na borda (x)', 0, 3, 0.05],
+  suckCurve: ['Sucção: queda da força (1 = reta, 2+ = só perto)', 0.2, 5, 0.05], ripNear: ['Colado no funil: arranca mais (x)', 1, 10, 0.1], ripHeight: ['Arranca até a altura (x altura do funil)', 0.1, 1.5, 0.05],
   fireAbsorb: ['Fogo: quanto cada chama acende', 0, 2, 0.01], fireDecay: ['Fogo: apaga por segundo', 0, 1, 0.01], fireReach: ['Fogo: alcance para sentir chamas (x)', 0, 4, 0.05], fireDamage: ['Fogo: dano no máximo (x)', 0, 6, 0.05],
   fireSpread: ['Fogo: espalhar (0-1)', 0, 1, 0.05], fireGlow: ['Fogo: brilho', 0, 3, 0.05],
   cloudTime: ['⏱ Nuvens fechando (s)', 0.05, 6, 0.05], descendTime: ['⏱ Funil descendo (s)', 0.05, 6, 0.05], liftTime: ['⏱ Funil subindo ao soltar (s)', 0.05, 6, 0.05],

@@ -127,6 +127,18 @@ export function createNPCs({ scene, village, colliders }) {
     destinations.push({ kind: 'plaza', a, chain: [P(a, nav.ring + 0.6)] });
   }
 
+  // em cima de um degrau baixo do mapa (calçada): os pés ficam em cima dele
+  function stepUnder(p) {
+    let top = 0;
+    for (const c of nearby(colliders, p.x, p.z, 0.2)) {
+      if (!c.mapObj || c.h >= 0.6 || c.lift > 0.05 || c.h <= top) continue;
+      if (c.type === 'box') {
+        const cos = Math.cos(c.rot || 0), sin = Math.sin(c.rot || 0), dx = p.x - c.x, dz = p.z - c.z;
+        if (Math.abs(dx * cos - dz * sin) <= c.hx && Math.abs(dx * sin + dz * cos) <= c.hz) top = c.h;
+      } else if (Math.hypot(p.x - c.x, p.z - c.z) <= c.r) top = c.h;
+    }
+    return top;
+  }
   const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
   function route(fromDest, toDest) {
     const pts = [];
@@ -666,8 +678,9 @@ export function createNPCs({ scene, village, colliders }) {
       }
       n.pos.addScaledVector(n.vel, dt);
       // colisão com o cenário (ignora os próprios aldeões; desvio entre eles é a separação acima)
-      for (const c of nearby(colliders, n.pos.x, n.pos.z, 1.5)) if (!c.npc && !c.low) pushOut(n.pos, 0.3 * n.scale, c);
-      n.pos.y = terrainHeight(n.pos.x, n.pos.z);
+      // degraus baixos (calçada da cidade) e coisas acima da cabeça (toldos) não seguram o aldeão
+      for (const c of nearby(colliders, n.pos.x, n.pos.z, 1.5)) if (!c.npc && !c.low && !(c.mapObj && (c.h < 0.6 || c.lift > 1.8 * n.scale))) pushOut(n.pos, 0.3 * n.scale, c);
+      n.pos.y = terrainHeight(n.pos.x, n.pos.z) + stepUnder(n.pos);
       n.collider.x = n.pos.x; n.collider.z = n.pos.z;
 
       // direção do corpo: andando olha para onde vai; conversando olha para o jogador

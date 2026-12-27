@@ -25,8 +25,11 @@ export const POWER_KINDS = [
   ['cone', 'Rajada em cone (palma)'],
   ['grab', 'Prender e arrastar (segura o alvo na mira)'],
   ['vortex', 'Funil segurável (anda até a mira enquanto segura a tecla)'],
+  ['spray', 'Jato contínuo (lança-chamas, segura a tecla)'],
+  ['leap', 'Salto (pula longe e explode ao cair)'],
+  ['rain', 'Chuva no ponto mirado (projéteis caindo do céu)'],
 ];
-export const POWER_POSES = [['throw', 'Arremessar (mão direita)'], ['push', 'Empurrar (duas mãos)'], ['raise', 'Erguer os braços'], ['open', 'Abrir os braços (onda)'], ['point', 'Apontar (mão estendida)'], ['crouch', 'Encolher e explodir (aura)'], ['none', 'Nenhuma']];
+export const POWER_POSES = [['throw', 'Arremessar (mão direita)'], ['push', 'Empurrar (duas mãos)'], ['raise', 'Erguer os braços'], ['open', 'Abrir os braços (onda)'], ['point', 'Apontar (mão estendida)'], ['crouch', 'Encolher e explodir (aura)'], ['clap', 'Bater palmas (à frente)'], ['none', 'Nenhuma']];
 // explosão padrão do jogo (a mesma da Bola de Fogo, Relâmpago, Lança...): clarão, onda de choque, fumaça e flare
 export const EXPLOSION_TYPES = [['none', 'Nenhuma (só a do shader)'], ['auto', 'Do elemento (padrão do jogo)'], ['fire', 'Fogo'], ['lightning', 'Raio'], ['wind', 'Vento'], ['neutral', 'Neutra']];
 export const POWER_STATUS = [['none', 'Nada (derruba)'], ['fire', 'Queima'], ['shock', 'Eletrocuta']];
@@ -160,6 +163,12 @@ export const POWER_DEFAULTS = {
   // orbe x prédios do mapa: arranca pedaços (rip por segundo, raio ripSize) até ripRange x o raio da sucção,
   // objetos até ripWhole m³ saem inteiros; tudo cresce com o orbe. Os destroços são puxados e engolidos.
   ripRange: 1.6, rip: 5, ripSize: 1.4, ripWhole: 60,
+  // ripGrow: quanto o tamanho multiplica os pedaços por segundo (1 = 10x maior arranca 10x mais) ·
+  // mapEat: o que o orbe ENCOSTA some na hora (x raio do orbe; 0 = não) ·
+  // dustSpiral: cortina de poeira que nasce do chão e sobe em espiral até o orbe (quantidade x; 0 = sem) e opacidade
+  ripGrow: 1, mapEat: 1, dustSpiral: 1, dustSpiralOpacity: 0.6,
+  // sucção do orbe: distância (x raio) e força por distância: colado (suckNear), na borda (suckFar), queda (suckCurve: 1 reta, 2+ só perto)
+  suckRange: 1, suckNear: 1.95, suckFar: 0.25, suckCurve: 1.7,
   // distorção da imagem em volta do poder (lente)
   lens: false, lensPower: 1, lensSize: 3,
   // rajada em cone
@@ -186,6 +195,22 @@ export const POWER_DEFAULTS = {
   shader: SHADER_DEFAULTS,
   emitters: [], layers: [], events: [],
   anim: ANIM_DEFAULTS,
+  // segurar a tecla para carregar: até chargeMax s, dano x chargePower e tamanho x chargeSize no máximo
+  chargeHold: false, chargeMax: 1.5, chargePower: 2, chargeSize: 1.5,
+  // joga para o alto quem é acertado (m/s a mais para cima)
+  launch: 0,
+  // área em chamas depois do impacto: dura zoneTime s, raio x zoneSize, zonePower de dano por segundo
+  zoneTime: 0, zoneSize: 1, zonePower: 10,
+  // jato contínuo: calor acumulado segurando (heatTime s até o máximo; heatMax = dano x no máximo)
+  heatTime: 0, heatMax: 2,
+  // rajada em cone: explode ao bater num obstáculo ou alvo
+  coneBoom: false,
+  // salto: subida e avanço (m/s); airJumps = impulsos extras no ar (tecla de novo); dive = tecla no ar mergulha
+  leapUp: 14, leapForward: 16, airJumps: 0, airUp: 12, dive: false, diveSpeed: 45, diveBoost: 1.6, flightDamage: false,
+  // chuva: raio da área onde caem
+  area: 8,
+  // substitui um poder do jogo (mesmo id: mesma tecla, árvore de habilidades e nível)
+  replaces: '',
   // kind 'game'
   base: '', game: {}, shaders: {}, tint: TINT_DEFAULTS,
 };
@@ -196,7 +221,7 @@ export const ELEMENT_DEFAULTS = { id: '', name: 'Novo elemento', icon: '✦', co
 export const POWER_LIMITS = {
   slot: [1, 9], cost: [0, 500], cooldown: [0, 120], castTime: [0, 5], recover: [0, 5],
   power: [0, 5000], damage: [0, 20], force: [0, 100], radius: [0.2, 60], burnTime: [0, 30], wind: [0, 40], shake: [0, 5],
-  speed: [1, 200], gravity: [-30, 60], size: [0.05, 5], maxTime: [0.2, 20], count: [1, 12], spread: [0, 90],
+  speed: [1, 200], gravity: [-30, 60], size: [0.05, 5], maxTime: [0.2, 20], count: [1, 80], spread: [0, 90],
   range: [2, 200], duration: [0.1, 120], tick: [0.05, 2], width: [0.02, 30],
   delay: [0, 5], height: [2, 120], growTime: [0.05, 5], lightPower: [0, 400],
   angle: [5, 360], levitate: [0, 20], hover: [0, 5],
@@ -208,8 +233,10 @@ export const POWER_LIMITS = {
   turn: [0.2, 20], pull: [0, 60], liftForce: [0, 60], edgeDamage: [0, 1],
   steer: [0, 1080], homing: [0, 1080], homingRange: [1, 80], pierce: [0, 50], bounces: [0, 20], bounceK: [0, 1.5], accel: [-200, 400], shotDelay: [0, 2],
   upkeep: [0, 500], upkeepGrow: [0, 5], growTo: [0.1, 20], growSecs: [0.1, 120], floorGap: [0, 20],
-  resistMin: [0, 1.01], slowK: [0, 1], maxHeld: [0, 30], coreK: [0.1, 10], swirl: [0, 5], ripRange: [0, 5], rip: [0, 60], ripSize: [0.3, 6], ripWhole: [0, 2000], lensPower: [0, 5], lensSize: [1, 12],
+  resistMin: [0, 1.01], slowK: [0, 1], maxHeld: [0, 30], coreK: [0.1, 10], swirl: [0, 5], ripRange: [0, 5], rip: [0, 60], ripSize: [0.3, 6], ripWhole: [0, 2000], ripGrow: [0, 3], mapEat: [0, 3], suckRange: [0.1, 6], suckNear: [0, 8], suckFar: [0, 4], suckCurve: [0.2, 5], dustSpiral: [0, 4], dustSpiralOpacity: [0, 1], lensPower: [0, 5], lensSize: [1, 12],
   scorch: [0, 3], fires: [0, 40], fireTime: [0, 60], chargeArcs: [0, 60], chain: [0, 12], chainRange: [1, 60],
+  chargeMax: [0.1, 10], chargePower: [1, 10], chargeSize: [1, 5], launch: [0, 60], zoneTime: [0, 30], zoneSize: [0.1, 5], zonePower: [0, 2000],
+  heatTime: [0, 20], heatMax: [1, 10], leapUp: [0, 80], leapForward: [0, 80], airJumps: [0, 5], airUp: [0, 80], diveSpeed: [5, 150], diveBoost: [1, 5], area: [0.5, 60],
 };
 export const SHADER_LIMITS = { intensity: [0, 20], noise: [0.1, 20], speed: [-10, 10], fresnel: [0.2, 8], opacity: [0, 1] };
 export const EMITTER_LIMITS = {
@@ -217,7 +244,7 @@ export const EMITTER_LIMITS = {
   offset: [0, 20], buoyancy: [-40, 40], drag: [0, 20], turbulence: [0, 40], glow: [0, 20], alpha: [0, 1],
 };
 export const MAX_EMITTERS = 16;
-export const MAX_POWERS = 60;
+export const MAX_POWERS = 120;
 export const MAX_ELEMENTS = 20;
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -335,13 +362,14 @@ export function normalizePower(raw, elementIds = BASE_ELEMENTS) {
     layers: (Array.isArray(r.layers) ? r.layers : []).slice(0, MAX_LAYERS).map(normalizeLayer),
     events: (Array.isArray(r.events) ? r.events : []).slice(0, MAX_EVENTS).map(normalizeEvent),
     anim: { file: file(r.anim?.file), clip: str(r.anim?.clip, '', 80), mode: pick(r.anim?.mode, ANIM_MODES, 'fit'), speed: clampNum(r.anim?.speed, [0.05, 10], 1) },
-    aimWhen: pick(r.aimWhen, CAST_AIMS, d.aimWhen), hold: !!r.hold, capture: !!r.capture, lens: !!r.lens, stopOnBody: !!r.stopOnBody,
-    base: /^[a-z]{2,20}$/.test(r.base) ? r.base : '', game: normalizeGame(r.game), shaders: normalizeShaderMap(r.shaders),
+    aimWhen: pick(r.aimWhen, CAST_AIMS, d.aimWhen), hold: !!r.hold, chargeHold: !!r.chargeHold, coneBoom: !!r.coneBoom, dive: !!r.dive, flightDamage: !!r.flightDamage,
+    replaces: typeof r.replaces === 'string' && /^[a-z][a-z0-9_-]{1,40}$/i.test(r.replaces) && !r.replaces.startsWith('cp_') ? r.replaces : '', capture: !!r.capture, lens: !!r.lens, stopOnBody: !!r.stopOnBody,
+    base: typeof r.base === 'string' && /^[a-z][a-z0-9-]{1,40}$/i.test(r.base) ? r.base : '', game: normalizeGame(r.game), shaders: normalizeShaderMap(r.shaders),
     tint: { on: !!r.tint?.on, hue: clampNum(r.tint?.hue, [-180, 180], 0), sat: clampNum(r.tint?.sat, [0, 4], 1), bright: clampNum(r.tint?.bright, [0, 5], 1), color: hex(r.tint?.color, d.tint.color), paint: clampNum(r.tint?.paint, [0, 1], 0) },
   };
   for (const [k, lim] of Object.entries(POWER_LIMITS)) out[k] = clampNum(r[k], lim, d[k]);
   out.slot = Math.round(out.slot); out.count = Math.round(out.count);
-  for (const k of ['shockBolts', 'groundArcs', 'fires', 'chain', 'pierce', 'bounces', 'maxHeld']) out[k] = Math.round(out[k]);
+  for (const k of ['shockBolts', 'groundArcs', 'fires', 'chain', 'pierce', 'bounces', 'maxHeld', 'airJumps']) out[k] = Math.round(out[k]);
   return out;
 }
 

@@ -52,9 +52,13 @@ export function connect(url = defaultServerUrl(), { timeout = 6000 } = {}) {
           const offs = types.map((t) => net.on(t, (m) => { offs.forEach((o) => o()); res(m); }));
         });
       },
+      // pause(): guarda as mensagens (ex.: enquanto o jogo carrega) · resume(): entrega todas, na ordem
+      pause() { held ||= []; },
+      resume() { const q = held; held = null; for (const m of q || []) emit(m.t, m); },
       send(msg) { if (ws.readyState === 1) { ws.send(JSON.stringify(msg)); net.sent++; } },
       close() { clearInterval(pinger); ws.close(); },
     };
+    let held = null;
     const emit = (t, m) => { for (const fn of [...(handlers.get(t) || [])]) fn(m); };
     let pinger = null;
     ws.onopen = () => {
@@ -70,7 +74,7 @@ export function connect(url = defaultServerUrl(), { timeout = 6000 } = {}) {
       try { m = JSON.parse(ev.data); } catch { return; }
       net.recv++;
       if (m.t === 'pong') net.ping = net.ping ? net.ping * 0.7 + (performance.now() - m.c) * 0.3 : performance.now() - m.c;
-      emit(m.t, m);
+      if (held) held.push(m); else emit(m.t, m);
     };
   });
 }

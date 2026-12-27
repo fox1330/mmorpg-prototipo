@@ -27,9 +27,11 @@ import { createRival } from '../src/training/rival.js';
 import { rivalStage } from '../src/quests/core.js';
 import { canUsePower, UNLOCK_DEFAULTS } from '../src/unlocks.js';
 import { abilityUnlocked, learnNode } from '../src/skilltree/core.js';
-import { bindFireFist } from '../src/powers/fire/punho.js';
 import { normalizeCharacter, CHARACTER_DEFAULTS } from '../src/character/defaults.js';
 import { summonFor, summonAt } from '../src/summon.js';
+import { SHOP_SETTINGS, buyItem, useItem, createItemEffects } from '../src/shop/items.js';
+import { createBandits } from '../src/bandits/index.js';
+import { applyBanditTypes } from '../src/bandits/defaults.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
 
 // ---------------------------------------------------------------------------
@@ -120,6 +122,20 @@ export class RoomSim {
       },
     });
 
+    // bandidos (src/bandits/): simulados aqui; os navegadores os desenham como personagens (k: 'b')
+    this.bandits = createBandits({
+      scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core, stepFighter: true,
+      ...(creatures?.bandits ? { types: applyBanditTypes({}, creatures.bandits.types), spawns: creatures.bandits.spawns } : {}),
+      targets: () => [...this.players.values()].map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })),
+      castPower: (b, id, aim, dir) => this.powers.cast(khPseudo(b), { id, aim, dir }),
+      emit: (ev) => {
+        this.emit(ev);
+        if (ev.e === 'die') for (const id of ev.to || []) { const p = this.players.get(id); if (p) { addXp(p.progress, ev.xp, this.progressSettings); addMoney(p.progress, ev.m); this.emitProgress(p); } }
+      },
+    });
+    // comércio (src/shop/): cura aos poucos dos itens
+    this.itemFx = createItemEffects(this.health);
+
     // configurações que o servidor usa de verdade; o resto só é guardado e repassado
     this.sync = createSettingsSync();
     this.sync.register('combat', this.core.settings);
@@ -137,6 +153,9 @@ export class RoomSim {
     this.sync.register('economy', ECONOMY);
     this.sync.register('dive', this.dive.settings);
     this.sync.register('kheigar', this.kheigars.settings);
+    this.sync.register('bandits', this.bandits.settings);
+    for (const [id, t] of Object.entries(this.bandits.types)) this.sync.register('bd.' + id, t);
+    this.sync.register('shop', SHOP_SETTINGS);
     this.sync.register('mapCarve', this.carve.settings, Object.keys(this.carve.settings).filter((k) => !CARVE_READONLY.includes(k)));
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
     this.progressSettings = { ...PROGRESS_DEFAULTS };
@@ -162,7 +181,6 @@ export class RoomSim {
     this.store = createSettingsStore();
     this.store.merge(this.sync.snapshot());
 
-    bindFireFist(this.core); // Punho Flamejante: golpes com fogo
     // eventos do combate → navegadores
     this.core.on('hit', ({ attacker, target, hit, res, nx, nz, moveId, weaponId }) => {
       const w = weaponId || attacker.weapons.id, mv = moveId || attacker.moveId;
@@ -303,6 +321,20 @@ export class RoomSim {
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
       case 'cs': this.cutsceneSummon(p, c); break; // cutscene com "surgir criatura" (só as que existem na cena)
+      case 'buy': { // loja: só perto de um vendedor daquela loja
+        const sid = String(c.s), pos = p.character.position;
+        const near = this.world.npcs.list.some((n) => n.def?.shop === sid && n.pos && Math.hypot(n.pos.x - pos.x, n.pos.z - pos.z) < 7);
+        const r = near ? buyItem(p.progress, sid, String(c.id), Math.max(1, Math.min(20, c.n | 0))) : { ok: false, msg: 'Chegue perto do vendedor.' };
+        if (r.ok) this.emitProgress(p);
+        this.emit({ k: 'shop', t: p.id, ok: r.ok ? 1 : 0, msg: r.msg });
+        break;
+      }
+      case 'use': {
+        const r = useItem(p.progress, String(c.id), { life: p.life, health: this.health, effects: this.itemFx });
+        if (r.ok) { if (r.effect === 'recharge') this.powers.resetCooldowns(p); this.emitProgress(p); }
+        this.emit({ k: 'shop', t: p.id, ok: r.ok ? 1 : 0, msg: r.msg, effect: r.effect || '' });
+        break;
+      }
       case 'learn': if (learnNode(String(c.id).slice(0, 60), p.progress, p.quests, this.quests.defs)) this.emitProgress(p); break; // árvore de habilidades
       case 'char': { // personagem (src/character/): elemento (só os poderes dele) e aparência para os outros
         const ch = normalizeCharacter(c.c);
@@ -320,6 +352,7 @@ export class RoomSim {
     if (id === 'dummy') return this.dummy.life;
     if (id === 'rival') return this.rival.life;
     if (typeof id === 'string' && id[0] === 'T') return this.training.lifeById(id) || this.players.get(id)?.life || null;
+    if (typeof id === 'string' && id[0] === 'B') return this.bandits.byNetId(id)?.life || null;
     if (typeof id === 'string' && id[0] === 'K') return this.kheigars.byNetId(id)?.life || null;
     return this.players.get(id)?.life || this.world.lifeById(id);
   }
@@ -348,6 +381,8 @@ export class RoomSim {
     this.dummy.update(dt);
     this.dummy.fighter.update(dt);
     this.kheigars.update(dt);
+    this.bandits.update(dt);
+    this.itemFx.update(dt);
     this.rival.update(dt);
     this.training.update(dt);
     this.world.update(dt, { day: this.day });
@@ -391,6 +426,7 @@ export class RoomSim {
     const rv = this.rival;
     if (rv.active) e.push(packCharacter('rival', 'd', rv.life.name, rv.character, rv.fighter, rv.life));
     for (const k of this.kheigars.list) e.push({ ...packCharacter(k.netId, 'k', k.life.name, k.character, k.fighter, k.life), ...(k.enraged ? { rg: 1 } : {}) });
+    for (const b of this.bandits.list) if (!b.hidden) e.push({ ...packCharacter(b.netId, 'b', b.life.name, b.character, b.fighter, b.life), ty: b.type });
     useRoomGlobals(this.globals);
     const w = this.world.snapshot();
     const tr = this.training.snapshot();
@@ -458,6 +494,7 @@ export class RoomSim {
   setCreatures(data, what) {
     useRoomGlobals(this.globals);
     if (what === 'npcs') this.world.npcs.setDefs(data.npcs);
+    else if (what === 'bandits') this.bandits.setData(data.bandits); // editor → Bandidos
     else if (what === 'catalog') this.world.creatures.setCatalog(data.catalog);
     else if (what === 'spawns') this.world.creatures.setSpawns(data.spawns);
     else if (what === 'map') { applyMapColliders(this.colliders, data.map); this.carve.setObjects(data.map?.objects); this.emit({ k: 'mr', i: '*' }); this.training.sync(data.map?.objects); this.rival.sync(data.map?.objects); }
@@ -478,6 +515,9 @@ export class RoomSim {
     if (p && String(msg.a).startsWith('q:')) { this.questAdmin(p, String(msg.a).slice(2)); return; } // painel: quests
     if (msg.a === 'mapRebuild') { this.carve.restoreAll(); return; } // painel: reconstruir o mapa
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }
+    if (p && msg.a === 'tp' && [msg.x, msg.y, msg.z].every(Number.isFinite)) { p.character.position.set(+msg.x, +msg.y, +msg.z); p.character.velocity.set(0, 0, 0); return; } // painel: ir a um lugar
+    if (msg.a === 'bdRespawn') { this.bandits.respawnAll(); return; } // painel → Bandidos
+    if (p && String(msg.a).startsWith('item:')) { const it = String(msg.a).slice(5); p.progress.items = { ...(p.progress.items || {}), [it]: ((p.progress.items || {})[it] | 0) + 1 }; this.emitProgress(p); return; }
     // Kheigar (painel → Bosses → Kheigar)
     if (msg.a === 'khSpawn' && p) {
       const f = p.character.facing, d = 22;

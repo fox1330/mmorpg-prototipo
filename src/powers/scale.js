@@ -4,8 +4,8 @@
 //   scaleSettings(settings, { dmg, size }) → cópia com dano e tamanho multiplicados
 //   combineScales([{dmg,size}, null, ...]) → { dmg, size } | null (null = nada muda)
 // ---------------------------------------------------------------------------
-export const DMG_KEYS = ['power', 'damage', 'force'];
-export const SIZE_KEYS = ['diameter', 'radius', 'size', 'range', 'length', 'vacuumRadius', 'wind'];
+export const DMG_KEYS = ['power', 'damage', 'force', 'zonePower'];
+export const SIZE_KEYS = ['diameter', 'radius', 'size', 'range', 'length', 'vacuumRadius', 'wind', 'area'];
 export const DENSITY_KEYS = ['flames', 'arcs', 'trail', 'holdArcs'];
 
 export function scaleSettings(s, b) {

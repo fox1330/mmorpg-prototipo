@@ -68,7 +68,7 @@ export function createWorldEvents({ scene, player, me, health, bosses = null, pr
     }
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(size), new THREE.MeshBasicMaterial({ color }));
     gem.position.y = 1.3; g.add(gem);
-    const light = new THREE.PointLight(color, 3, 14); light.position.y = 1.5; g.add(light);
+    // sem PointLight: uma luz a mais na cena recompila todos os shaders (trava de segundos); a pedra e o feixe já brilham
     g.userData.gem = gem;
     scene.add(g);
     return g;

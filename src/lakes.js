@@ -126,11 +126,13 @@ const WaterShader = {
   `,
 };
 
-export function createLakes({ scene, renderer, sky, hideInReflection = [] }) {
+export function createLakes({ scene, renderer, sky, hideInReflection = [], cullInReflection = [] }) {
   const settings = {
     reflections: true,       // reflexo planar (renderiza a cena espelhada)
-    resolution: 0.5,         // resolução do reflexo (fração da tela)
-    reflectDistance: 260,    // lagos mais longe que isso refletem só o céu
+    resolution: 0.4,         // resolução do reflexo (fração da tela)
+    reflectDistance: 200,    // lagos mais longe que isso refletem só o céu
+    onlyNearest: true,       // só o lago mais perto reflete o mundo (cada reflexo desenha a cena de novo)
+    objectRange: 90,         // bonecos/casas/objetos mais longe que isso da beira do lago não entram no reflexo
     reflectGrass: false,     // grama/folhas no reflexo (bonito, mas pesa)
     reflectivity: 1,
     distortion: 0.035,
@@ -143,8 +145,24 @@ export function createLakes({ scene, renderer, sky, hideInReflection = [] }) {
   const lakes = [];
   let rendering = false; // evita um lago renderizar o reflexo do outro dentro do próprio reflexo
   const camPos = new THREE.Vector3();
+  let nearestLake = null;
+  // esconde, só durante o reflexo, o que está longe do lago (filhos diretos dos grupos pesados;
+  // grupos parados na origem com muitos filhos são abertos mais um nível)
+  function cullFar(l, out) {
+    const max = l.r * 1.22 + settings.objectRange, m2 = max * max;
+    const test = (o, depth) => {
+      // luz NUNCA é escondida: mudar o número de luzes recompila todos os shaders da cena (trava de segundos)
+      if (!o.visible || o.isLight) return;
+      const p = o.position;
+      if (depth < 2 && o.children.length > 6 && Math.abs(p.x) + Math.abs(p.z) < 1) { for (const c of o.children) test(c, depth + 1); return; }
+      const dx = p.x - l.x, dz = p.z - l.z;
+      if (dx * dx + dz * dz > m2) { o.visible = false; out.push(o); }
+    };
+    for (const g of cullInReflection) if (g && g.visible) for (const c of g.children) test(c, 1);
+  }
 
-  for (const l of LAKES) {
+  for (const l0 of LAKES) {
+    const l = { ...l0 }; // cópia: não mexe na lista do terreno
     const geo = new THREE.CircleGeometry(l.r * 1.22, 96);
     const water = new Reflector(geo, {
       shader: WaterShader,
@@ -164,7 +182,7 @@ export function createLakes({ scene, renderer, sky, hideInReflection = [] }) {
     const reflect = water.onBeforeRender;
     water.onBeforeRender = function (rend, scn, cam) {
       cam.getWorldPosition(camPos);
-      const near = camPos.distanceTo(water.position) < settings.reflectDistance + l.r;
+      const near = camPos.distanceTo(water.position) < settings.reflectDistance + l.r && (!settings.onlyNearest || nearestLake === l);
       u.uReflOn.value = settings.reflections && near ? 1 : 0;
       if (!u.uReflOn.value || rendering) return;
       rendering = true;
@@ -172,13 +190,15 @@ export function createLakes({ scene, renderer, sky, hideInReflection = [] }) {
       sky.uniforms.uCloudOn.value = 0; // nuvens volumétricas são compostas para a câmera principal
       const hidden = [];
       if (!settings.reflectGrass) for (const o of hideInReflection) if (o.visible) { o.visible = false; hidden.push(o); }
+      cullFar(l, hidden);
       reflect.call(this, rend, scn, cam);
       hidden.forEach((o) => { o.visible = true; });
       sky.uniforms.uCloudOn.value = cloudOn;
       rendering = false;
     };
     scene.add(water);
-    lakes.push({ ...l, water });
+    l.water = water;
+    lakes.push(l);
   }
 
   let lastRes = settings.resolution;
@@ -190,9 +210,14 @@ export function createLakes({ scene, renderer, sky, hideInReflection = [] }) {
   return {
     settings,
     lakes,
+    cullInReflection, // grupos pesados (main.js põe NPCs, animais, vila e objetos do mapa)
     resize,
     update(dt, day, skyUniforms) {
       if (settings.resolution !== lastRes) { lastRes = settings.resolution; resize(); }
+      // lago mais perto da câmera (pela beira): é o único que reflete o mundo
+      nearestLake = null;
+      let best = Infinity;
+      for (const l of lakes) { const d = Math.hypot(camPos.x - l.x, camPos.z - l.z) - l.r; if (d < best) { best = d; nearestLake = l; } }
       for (const l of lakes) {
         const u = l.water.material.uniforms;
         u.uTime.value += dt;

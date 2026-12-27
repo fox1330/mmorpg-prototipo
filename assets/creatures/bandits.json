@@ -1,0 +1,294 @@
+{
+  "version": 1,
+  "types": {
+    "capanga": {
+      "name": "Capanga",
+      "title": "",
+      "boss": false,
+      "hp": 170,
+      "damage": 0.5,
+      "weapon": "fists",
+      "size": 1,
+      "speed": 1,
+      "aggression": 0.55,
+      "comboMax": 2,
+      "dodge": 0.12,
+      "parry": 0.06,
+      "grab": 0.05,
+      "escape": 0.15,
+      "knockResist": 0,
+      "powers": [],
+      "powerCd": 5,
+      "xp": 45,
+      "money": [
+        6,
+        14
+      ],
+      "skin": "#c89a6a",
+      "cloth": "#4a4038",
+      "pants": "#2e2a26",
+      "mask": "#7a2020",
+      "hood": "",
+      "band": ""
+    },
+    "espadachim": {
+      "name": "Bandido da espada",
+      "title": "",
+      "boss": false,
+      "hp": 210,
+      "damage": 0.6,
+      "weapon": "sword",
+      "size": 1,
+      "speed": 1.05,
+      "aggression": 0.6,
+      "comboMax": 3,
+      "dodge": 0.2,
+      "parry": 0.12,
+      "grab": 0.02,
+      "escape": 0.2,
+      "knockResist": 0,
+      "powers": [],
+      "powerCd": 5,
+      "xp": 60,
+      "money": [
+        10,
+        20
+      ],
+      "skin": "#a8754a",
+      "cloth": "#2c3a30",
+      "pants": "#3a3028",
+      "mask": "#1e1e1e",
+      "hood": "#2c3a30",
+      "band": ""
+    },
+    "brutamontes": {
+      "name": "Brutamontes",
+      "title": "",
+      "boss": false,
+      "hp": 400,
+      "damage": 0.85,
+      "weapon": "fists",
+      "size": 1.22,
+      "speed": 0.85,
+      "aggression": 0.5,
+      "comboMax": 2,
+      "dodge": 0.04,
+      "parry": 0.05,
+      "grab": 0.22,
+      "escape": 0.1,
+      "knockResist": 0.5,
+      "powers": [],
+      "powerCd": 5,
+      "xp": 95,
+      "money": [
+        18,
+        32
+      ],
+      "skin": "#8a5a3a",
+      "cloth": "#5a3020",
+      "pants": "#2a2420",
+      "mask": "",
+      "hood": "",
+      "band": "#a02a1a"
+    },
+    "brasa": {
+      "name": "Brasa",
+      "title": "A Incendiária do Beco",
+      "boss": true,
+      "hp": 1200,
+      "damage": 0.8,
+      "weapon": "fists",
+      "size": 1.08,
+      "speed": 1.1,
+      "aggression": 0.7,
+      "comboMax": 4,
+      "dodge": 0.3,
+      "parry": 0.2,
+      "grab": 0.1,
+      "escape": 0.35,
+      "knockResist": 0.35,
+      "powers": [
+        "fireball",
+        "firepalm"
+      ],
+      "powerCd": 4.5,
+      "xp": 320,
+      "money": [
+        80,
+        120
+      ],
+      "skin": "#e0b088",
+      "cloth": "#8a1e14",
+      "pants": "#2a1a14",
+      "mask": "#1a1a1a",
+      "hood": "",
+      "band": "#ff7a1a"
+    },
+    "faisca": {
+      "name": "Faísca",
+      "title": "O Raio do Esconderijo",
+      "boss": true,
+      "hp": 1400,
+      "damage": 0.8,
+      "weapon": "sword",
+      "size": 1.05,
+      "speed": 1.2,
+      "aggression": 0.65,
+      "comboMax": 3,
+      "dodge": 0.35,
+      "parry": 0.15,
+      "grab": 0.05,
+      "escape": 0.4,
+      "knockResist": 0.3,
+      "powers": [
+        "lspear",
+        "lshock"
+      ],
+      "powerCd": 4,
+      "xp": 380,
+      "money": [
+        90,
+        140
+      ],
+      "skin": "#d0a070",
+      "cloth": "#23305a",
+      "pants": "#1a1a24",
+      "mask": "#e8d040",
+      "hood": "#23305a",
+      "band": ""
+    },
+    "chefe": {
+      "name": "Zé Ventania",
+      "title": "Chefe dos Bandidos",
+      "boss": true,
+      "hp": 2400,
+      "damage": 1,
+      "weapon": "sword",
+      "size": 1.28,
+      "speed": 1,
+      "aggression": 0.75,
+      "comboMax": 4,
+      "dodge": 0.25,
+      "parry": 0.3,
+      "grab": 0.18,
+      "escape": 0.4,
+      "knockResist": 0.6,
+      "powers": [
+        "windpalm",
+        "wprison"
+      ],
+      "powerCd": 5,
+      "xp": 800,
+      "money": [
+        220,
+        320
+      ],
+      "skin": "#b07a50",
+      "cloth": "#3a3a3a",
+      "pants": "#201c18",
+      "mask": "",
+      "hood": "#5a2620",
+      "band": "#d8d2c2"
+    }
+  },
+  "spawns": [
+    {
+      "type": "capanga",
+      "x": 150,
+      "z": 323,
+      "facing": 3.142,
+      "group": "beco"
+    },
+    {
+      "type": "capanga",
+      "x": 160,
+      "z": 322,
+      "facing": 3.142,
+      "group": "beco"
+    },
+    {
+      "type": "espadachim",
+      "x": 163,
+      "z": 335,
+      "facing": -1.571,
+      "group": "beco"
+    },
+    {
+      "type": "capanga",
+      "x": 148,
+      "z": 333,
+      "facing": 1.571,
+      "group": "beco"
+    },
+    {
+      "type": "brasa",
+      "x": 156,
+      "z": 337,
+      "facing": 3.142,
+      "group": "beco"
+    },
+    {
+      "type": "capanga",
+      "x": 209,
+      "z": 300,
+      "facing": -1.571,
+      "group": "portao"
+    },
+    {
+      "type": "capanga",
+      "x": 209,
+      "z": 308,
+      "facing": -1.571,
+      "group": "portao"
+    },
+    {
+      "type": "espadachim",
+      "x": 214,
+      "z": 315,
+      "facing": -1.571,
+      "group": "portao"
+    },
+    {
+      "type": "capanga",
+      "x": 224,
+      "z": 298,
+      "facing": 0,
+      "group": "fogueira"
+    },
+    {
+      "type": "brutamontes",
+      "x": 231,
+      "z": 309,
+      "facing": 3.142,
+      "group": "fogueira"
+    },
+    {
+      "type": "espadachim",
+      "x": 233,
+      "z": 295,
+      "facing": 0,
+      "group": "fogueira"
+    },
+    {
+      "type": "faisca",
+      "x": 231.5,
+      "z": 316,
+      "facing": -1.571,
+      "group": "torre"
+    },
+    {
+      "type": "brutamontes",
+      "x": 239,
+      "z": 297,
+      "facing": -1.571,
+      "group": "chefe"
+    },
+    {
+      "type": "chefe",
+      "x": 238,
+      "z": 304,
+      "facing": -1.571,
+      "group": "chefe"
+    }
+  ]
+}

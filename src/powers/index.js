@@ -42,6 +42,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
   const fx = customFx || createFX(scene, worldScene); // servidor: createNullFX()
   // explosão reutilizável (clarão → onda de choque → fumaça): ctx.explode(pos, { radius, element, power })
   const explosions = createExplosions(fx, { camera, scene });
+  explosions.hooks.onChunks = (p, R, k) => world.mapCarve?.spray?.(p, R, k); // pedaços de chão (mapa, só no navegador)
   const settings = {
     enabled: true,
     damage: 1,        // multiplicador global de dano nas casas
@@ -129,8 +130,9 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     house: { radius: 2.8, height: 4, offY: 0, rate: 2.6 },
   };
   function hit({ center, radius, minR = 0, force = 10, damage = 1, dir = null, coneDeg = null, sphere = false, vTol = Infinity,
-    status = 'fire', burn = true, burnTime = 6, onHit = null, onKill = null, power = null, reach = null, exclude = undefined, element: elementOpt = null, edge = 0.3, spare = null }) {
+    status = 'fire', burn = true, burnTime = 6, onHit = null, onKill = null, power = null, reach = null, exclude = undefined, element: elementOpt = null, edge = 0.3, spare = null, vel = null, up = 4 }) {
     if (!burn) status = null;
+    vel = vel || impactVel; // velocidade do poder no impacto (destroços e poeira seguem junto)
     const coneCos = dir && coneDeg ? Math.cos(THREE.MathUtils.degToRad(coneDeg / 2)) : -2;
     const opts = { dir, coneCos, minR, sphere, vTol, y: center.y };
     const F = force * settings.force;
@@ -166,12 +168,12 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       onHit?.(e.pos);
       const res = health.damage(e, P * (1 - (1 - edge) * dk), { dk, element, knock: { x: ox * f, z: oz * f } });
       if (res.killed) { onKill?.(e.pos); continue; }
-      e.knock(ox * f, 4 + f * 0.45, oz * f);
+      e.knock(ox * f, up + f * 0.45, oz * f);
       const T = visual(e.pos, e.kind);
       if (T) health.addDot(e, element === 'shock' ? health.settings.shockDps : health.settings.fireDps, T);
     }
     // objetos do mapa (cidade): cratera só onde o golpe encostou; ondas (reach) quebram onde a frente passa (src/map/carve.js)
-    if (world.mapCarve && damage > 0) count += world.mapCarve.hit(center, radius, { dir, coneCos, minR, power: damage * settings.damage, wave: !!reach || minR > 0, vTol, reach: R });
+    if (world.mapCarve && damage > 0) count += world.mapCarve.hit(center, radius, { dir, coneCos, minR, power: damage * settings.damage, wave: !!reach || minR > 0, vTol, reach: R, blast: sphere && !reach && minR <= 0, vel });
     for (const h of world.destruction.damageAt(center.x, center.z, radius, damage * settings.damage, opts)) {
       const key = Math.round(h.x) + ',' + Math.round(h.z);
       let p = houseFire.get(key);
@@ -207,8 +209,10 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     return wind.addBlast(opts);
   }
 
+  let impactVel = null; // ver impact()
+  let quiet = false; // aquecimento: os poderes lançados longe não tremem a tela nem mexem no vento
   function shake(amount, pos = null) {
-    if (!world.shake) return;
+    if (!world.shake || quiet) return;
     const d = pos ? pos.distanceTo(camera.position) : 0;
     world.shake.impulse(amount / (1 + d * d * 0.0015));
   }
@@ -224,7 +228,16 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     return world.health.damage(e, amount * settings.lifeDamage, { dk: 1, ...opts });
   }
 
-  const ctx = { fx, explode: explosions.explode, hit, blast, aim, aimRay, damage: damageLife, shake, scorch, groundFires, groundReach, player, camera, viewCamera: camera, scene, worldScene, world,
+  // Impacto com velocidade: o projétil (lança, bola de fogo, projéteis do editor...) chama
+  //   ctx.impact(vel, () => { ctx.explode(...); ctx.hit(...); })
+  // e tudo dentro (fumaça, fagulhas, destroços dos prédios e poeira) herda um pouco da velocidade dele.
+  function impact(vel, fn) {
+    const was = impactVel;
+    impactVel = vel && Number.isFinite(vel.x) ? vel : null;
+    try { return fn(); } finally { impactVel = was; }
+  }
+  const explodeV = (pos, o = {}) => explosions.explode(pos, o.vel || !impactVel ? o : { ...o, vel: impactVel });
+  const ctx = { fx, explode: explodeV, impact, hit, blast, aim, aimRay, damage: damageLife, shake, scorch, groundFires, groundReach, player, camera, viewCamera: camera, scene, worldScene, world,
     get assetBase() { return world.assetBase || ''; },
     power: (id) => registry.find((p) => p.id === id) || null, // outro poder registrado (eventos do editor: "lançar outro poder")
     sound: (src, o) => world.playSound?.(src, o),
@@ -371,6 +384,7 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
     const fakeCam = { position: caster.position.clone().addScaledVector(d, -4).setY(caster.position.y + 2), getWorldDirection: (v) => v.copy(d) };
     const ray = () => liveRay?.() || { origin: fakeCam.position.clone(), dir: d.clone() };
     const ctxR = { ...ctx, player: caster, camera: fakeCam, aim: () => a.clone(), hit: (o) => hit({ ...o, exclude: casterLife, spare: o.spare && spare ? (e) => spare(e) || o.spare(e) : (o.spare || spare) }),
+      shake: (n, at) => shake(n, at || caster.position), // de outro corpo: sempre pela distância até ele
       aimRay: ray, damage: (e, n, o) => (spare?.(e) ? { killed: false } : damageLife(e, n, o, casterLife)), self: casterLife, spare, net: (dd) => world.onPowerNet?.(caster, p.id, dd) };
     const s = scaleSettings(p.settings, scale);
     tagPower(caster, p.id);
@@ -543,12 +557,32 @@ export function createPowerSystem({ scene, worldScene = scene, camera, player, w
       playAction(a) { this.action = { t: 0, ...a }; },
       handPos(side = "R", out = new THREE.Vector3()) { return out.copy(this.position).add({ x: side === "R" ? 0.4 : -0.4, y: 1.3, z: 0.3 }); },
     };
+    quiet = true;
+    const windWas = { boost: wind.boost, bx: wind._boostDir?.x, by: wind._boostDir?.y, n: wind.blasts.length };
     for (const p of registry) {
       try { castRemote(p.id, { caster: dummy, aim: [far.x + 14, far.y, far.z], dir: [1, 0, 0] }); }
       catch (e) { console.warn("[poderes] aquecimento:", p.id, e); }
     }
     for (let i = 0; i < steps; i++) { update(dt); onStep?.(i); }
     for (const a of active) if (a.body === dummy) a.inst.release?.(); // poderes seguráveis acabam aqui
+    // termina AGORA (ainda no carregamento) tudo que o aquecimento lançou: senão tornados, domínios de fogo etc.
+    // continuam rodando lá longe depois de entrar e comem dezenas de ms por quadro
+    for (let it = 0; it < 1500; it++) {
+      let left = 0;
+      for (let i = active.length - 1; i >= 0; i--) {
+        const a = active[i];
+        if (a.body !== dummy) continue;
+        if (!a.update(0.1)) active.splice(i, 1); else left++;
+      }
+      if (!left) break;
+    }
+    for (let i = active.length - 1; i >= 0; i--) if (active[i].body === dummy) active.splice(i, 1); // os teimosos saem da lista
+    for (let i = 0; i < 60 && explosions.settings.count > 0; i++) explosions.update(0.5); // explosões do aquecimento terminam
+    fx.clearParticles?.(); // e as partículas que elas deixaram lá longe somem (dezenas de milhares por quadro)
+    quiet = false;
+    // o vento volta ao que era (as ondas dos poderes de aquecimento não chegam no mundo)
+    wind.boost = windWas.boost; if (wind._boostDir) wind._boostDir.set(windWas.bx, windWas.by); wind.blasts.length = Math.min(wind.blasts.length, windWas.n);
+    world.shake && (world.shake.kick = 0);
   }
 
   // Quanto o poder de um corpo aumenta: Power Up (attachPowerUp) × body.powerScale (atributo

@@ -373,6 +373,556 @@
         "luta-treino",
         "chama-interior"
       ]
+    },
+    {
+      "id": "vend_padaria",
+      "name": "Seu Amadeu",
+      "shop": "padaria",
+      "mode": "fixed",
+      "firm": true,
+      "x": 101,
+      "z": 247.4,
+      "facing": 3.141592653589793,
+      "skin": "#e8c09a",
+      "cloth": "#f2efe6",
+      "pants": "#4a3b2a",
+      "hair": "#3a2a1e",
+      "apron": true,
+      "build": "big",
+      "lines": [
+        "Pão de verdade é de madrugada, com o forno estalando.",
+        "Broa de milho para a estrada? Aguenta uma briga inteira!",
+        "Dizem que os bandidos dos galpões roubaram meu forno velho. Que fiquem com ele!"
+      ]
+    },
+    {
+      "id": "vend_boticario",
+      "name": "Dona Íris",
+      "shop": "boticario",
+      "mode": "fixed",
+      "firm": true,
+      "x": 119,
+      "z": 247.4,
+      "facing": 3.141592653589793,
+      "skin": "#d9a87a",
+      "cloth": "#3f7a6a",
+      "pants": "#2a2a30",
+      "hair": "#d8d8d8",
+      "skirt": true,
+      "lines": [
+        "Uma poção na bolsa vale mais que uma espada na mão.",
+        "O tônico de foco clareia a mente: os poderes voltam na hora.",
+        "Vai atrás da Brasa? Leve elixir. Fogo dói por muito tempo."
+      ]
+    },
+    {
+      "id": "vend_quitanda",
+      "name": "Tia Neide",
+      "shop": "quitanda",
+      "mode": "fixed",
+      "firm": true,
+      "x": 120.6,
+      "z": 232,
+      "facing": -1.5707963267948966,
+      "skin": "#8a5a3a",
+      "cloth": "#4f8a3a",
+      "pants": "#3a3024",
+      "hair": "#1e1410",
+      "skirt": true,
+      "apron": true,
+      "lines": [
+        "Maçã é barata e cura um pouquinho. Ninguém sai daqui com fome!",
+        "As frutas vêm da serra, toda manhã, na carroça do meu sobrinho.",
+        "Leve uma cesta, viajante. Faz bem para a alma e para os ossos."
+      ]
+    },
+    {
+      "id": "cid_guarda",
+      "name": "Guarda Severino",
+      "mode": "roam",
+      "x": -5,
+      "z": 285,
+      "radius": 9,
+      "skin": "#c89a6a",
+      "cloth": "#2f4a6a",
+      "pants": "#1e2430",
+      "hat": "cap",
+      "lines": [
+        "A avenida é segura. Os galpões a leste, não.",
+        "Tem uma tal de Brasa lá nos galpões. Solta fogo pelas mãos!",
+        "Do lado de fora da cidade, no leste, fica o esconderijo do Zé Ventania. Nem a guarda vai lá."
+      ]
+    },
+    {
+      "id": "cid_cida",
+      "name": "Dona Cida",
+      "mode": "roam",
+      "x": -28,
+      "z": 318,
+      "radius": 4,
+      "skin": "#f0c9a0",
+      "cloth": "#a04a6a",
+      "pants": "#3a2a30",
+      "hair": "#8a8a8a",
+      "skirt": true,
+      "lines": [
+        "Essa fonte tem mais de cem anos, sabia?",
+        "Todo fim de tarde eu venho ver a água. Acalma o coração.",
+        "Meu neto quer ser aventureiro. Deus me livre!"
+      ]
+    },
+    {
+      "id": "cid_arlindo",
+      "name": "Seu Arlindo",
+      "mode": "roam",
+      "x": -40,
+      "z": 343,
+      "radius": 3,
+      "speed": 0.9,
+      "skin": "#d8b08a",
+      "cloth": "#6a5a4a",
+      "pants": "#2e2a26",
+      "hair": "#eeeeee",
+      "beard": "#eeeeee",
+      "hat": "tall",
+      "lines": [
+        "Na minha juventude a cidade acabava aqui na praça.",
+        "Agora tem até largo do comércio. Que progresso!",
+        "Bandido sempre existiu. Antes eles pelo menos tiravam o chapéu."
+      ]
+    },
+    {
+      "id": "cid_juninho",
+      "name": "Juninho",
+      "mode": "roam",
+      "x": -120,
+      "z": 378,
+      "radius": 9,
+      "build": "kid",
+      "skin": "#a8754a",
+      "cloth": "#d9a03a",
+      "pants": "#3c4f7a",
+      "hair": "#1e1410",
+      "lines": [
+        "Pega-pega! Você é o pegador!",
+        "Eu vi um bandido de lenço vermelho correndo pro leste!",
+        "Quando eu crescer vou derrotar o Zé Ventania."
+      ]
+    },
+    {
+      "id": "cid_helena",
+      "name": "Helena",
+      "mode": "roam",
+      "x": -112,
+      "z": 420,
+      "radius": 7,
+      "skin": "#f0c9a0",
+      "cloth": "#6a8ac4",
+      "pants": "#2e2a40",
+      "hair": "#b8862b",
+      "skirt": true,
+      "lines": [
+        "O lago do parque fica lindo quando o sol se põe.",
+        "Venho ler aqui todo dia. Os pássaros não reclamam.",
+        "Cuidado com os patos, eles mordem!"
+      ]
+    },
+    {
+      "id": "cid_dito",
+      "name": "Feirante Dito",
+      "mode": "roam",
+      "x": 64,
+      "z": 239,
+      "radius": 5,
+      "skin": "#c89a6a",
+      "cloth": "#a88a5a",
+      "pants": "#3a3024",
+      "hat": "straw",
+      "apron": true,
+      "lines": [
+        "Olha a feira! O mercado coberto abre todo dia!",
+        "Quer comprar? As lojas novas ficam no largo do comércio, logo a leste.",
+        "Já fui assaltado duas vezes na estrada do leste. Agora só ando em grupo."
+      ]
+    },
+    {
+      "id": "cid_nestor",
+      "name": "Carteiro Nestor",
+      "mode": "roam",
+      "x": 41,
+      "z": 300,
+      "radius": 10,
+      "speed": 1.7,
+      "skin": "#e0b088",
+      "cloth": "#c8a03a",
+      "pants": "#2a3a5a",
+      "hat": "cap",
+      "lines": [
+        "Carta para... não, essa não é sua.",
+        "Entrego cartas na cidade inteira. Menos nos galpões. Lá eu não piso.",
+        "Se você vir a Faísca, corra. Ela é mais rápida que um raio!"
+      ]
+    },
+    {
+      "id": "cid_bia",
+      "name": "Bia",
+      "mode": "roam",
+      "x": 113,
+      "z": 236,
+      "radius": 4,
+      "skin": "#8a5a3a",
+      "cloth": "#c46aa0",
+      "pants": "#4a3b2a",
+      "hair": "#1e1410",
+      "lines": [
+        "Vim comprar pão doce. É o melhor da cidade!",
+        "Aperte B para ver a sua bolsa. Eu sempre ando com uma poção.",
+        "O Boticário vende um tônico que deixa os poderes prontos de novo. Caro, mas vale."
+      ]
+    },
+    {
+      "id": "cid_raul",
+      "name": "Detetive Raul",
+      "mode": "fixed",
+      "x": 146,
+      "z": 304.5,
+      "facing": 0,
+      "skin": "#d9b08a",
+      "cloth": "#4a4038",
+      "pants": "#2a2420",
+      "hat": "tall",
+      "lines": [
+        "Estou de olho nos galpões abandonados aqui atrás.",
+        "A líder deles é a Brasa: cabelo de fogo e mãos piores ainda.",
+        "Se você der um jeito neles, a cidade agradece. E paga bem, dizem que eles guardam moedas."
+      ]
+    },
+    {
+      "id": "cid_lia",
+      "name": "Viajante Lia",
+      "mode": "fixed",
+      "x": 180,
+      "z": 303.5,
+      "facing": -1.5707963267948966,
+      "skin": "#f0c9a0",
+      "cloth": "#5a6a3a",
+      "pants": "#3a3024",
+      "hood": "#6a4a30",
+      "lines": [
+        "Esta estrada leva ao esconderijo dos bandidos. Eu não iria.",
+        "O chefe deles, Zé Ventania, controla o vento. Já vi carroça voando.",
+        "Tem também a Faísca, de lenço amarelo. Ela vigia da torre."
+      ]
+    },
+    {
+      "id": "cid_feira1",
+      "name": "Dona Lurdes",
+      "mode": "fixed",
+      "x": 51.3,
+      "z": 229.4,
+      "facing": 0,
+      "skin": "#d9a87a",
+      "cloth": "#c46a3a",
+      "pants": "#3a3024",
+      "hair": "#6a6a6a",
+      "skirt": true,
+      "apron": true,
+      "lines": [
+        "Olha a couve, olha o tomate! Tudo da roça!",
+        "Aqui no mercado coberto ninguém se molha. Pode chover à vontade.",
+        "Meu filho foi trabalhar nos galpões e voltou de lenço no rosto. Desgosto!"
+      ]
+    },
+    {
+      "id": "cid_feira2",
+      "name": "Seu Ivo",
+      "mode": "fixed",
+      "x": 76.7,
+      "z": 229.4,
+      "facing": 0,
+      "skin": "#8a5a3a",
+      "cloth": "#5a7a4a",
+      "pants": "#2e2a26",
+      "hat": "straw",
+      "apron": true,
+      "lines": [
+        "Peixe fresquinho, pescado hoje cedo no lago!",
+        "Preço bom é preço combinado. Pechincha não!",
+        "Dizem que o Zé Ventania já foi pescador. Um dia o vento levou o barco e ele nunca mais foi o mesmo."
+      ]
+    },
+    {
+      "id": "cid_feira3",
+      "name": "Marcela",
+      "mode": "fixed",
+      "x": 64,
+      "z": 248.6,
+      "facing": 3.141592653589793,
+      "skin": "#f0c9a0",
+      "cloth": "#c4a03a",
+      "pants": "#4a3b2a",
+      "hair": "#b8862b",
+      "skirt": true,
+      "lines": [
+        "Tecido, linha e botão! Conserto roupa rasgada de briga também.",
+        "Você está com a roupa toda chamuscada... andou perto da Brasa?",
+        "Volte quando quiser, a banca fica aqui todo dia."
+      ]
+    },
+    {
+      "id": "cid_musico",
+      "name": "Tião do Violão",
+      "mode": "fixed",
+      "x": -41,
+      "z": 325,
+      "facing": 1.5707963267948966,
+      "skin": "#a8754a",
+      "cloth": "#3a5a8a",
+      "pants": "#2a2a30",
+      "hat": "tall",
+      "hair": "#1e1410",
+      "lines": [
+        "♪ Lá na praça tem uma fonte, na fonte tem um peixinho... ♪",
+        "Toco aqui todo fim de tarde. Moeda no chapéu é bem-vinda!",
+        "Estou compondo uma música sobre o lobisomem. Falta rimar com \"uivo\"."
+      ]
+    },
+    {
+      "id": "cid_namorados1",
+      "name": "Caio",
+      "mode": "roam",
+      "x": -16,
+      "z": 341,
+      "radius": 3,
+      "skin": "#d9b08a",
+      "cloth": "#4a6a8a",
+      "pants": "#2a2a30",
+      "hair": "#3a2a1a",
+      "lines": [
+        "Estou esperando a Lívia. Ela sempre se atrasa.",
+        "Ali na fonte foi onde a gente se conheceu.",
+        "Você não viu uma moça de vestido verde por aí?"
+      ]
+    },
+    {
+      "id": "cid_namorados2",
+      "name": "Lívia",
+      "mode": "roam",
+      "x": -14,
+      "z": 345,
+      "radius": 3,
+      "skin": "#8a5a3a",
+      "cloth": "#3f8a5a",
+      "pants": "#2e2a40",
+      "hair": "#1e1410",
+      "skirt": true,
+      "lines": [
+        "Ai, o Caio vai reclamar que eu me atrasei de novo.",
+        "A praça fica linda com os lampiões acesos.",
+        "Dizem que jogar uma moeda na fonte traz sorte."
+      ]
+    },
+    {
+      "id": "cid_crianca1",
+      "name": "Duda",
+      "mode": "roam",
+      "x": -28,
+      "z": 300,
+      "radius": 6,
+      "build": "kid",
+      "skin": "#f0c9a0",
+      "cloth": "#e05a7a",
+      "pants": "#3c4f7a",
+      "hair": "#b8862b",
+      "lines": [
+        "Me pega se for capaz!",
+        "Minha mãe disse que eu não posso ir pro leste da cidade.",
+        "Você tem poderes? Mostra, mostra!"
+      ]
+    },
+    {
+      "id": "cid_crianca2",
+      "name": "Biel",
+      "mode": "roam",
+      "x": -22,
+      "z": 302,
+      "radius": 6,
+      "build": "kid",
+      "skin": "#a8754a",
+      "cloth": "#4a9ac4",
+      "pants": "#2e2a26",
+      "hair": "#1e1410",
+      "lines": [
+        "A Duda roubou minha bola!",
+        "Quando eu crescer vou ser guarda igual o Severino.",
+        "Eu sei assobiar com dois dedos. Quer ver?"
+      ]
+    },
+    {
+      "id": "cid_vovo",
+      "name": "Vó Zezé",
+      "mode": "roam",
+      "x": -115,
+      "z": 392,
+      "radius": 4,
+      "skin": "#e8c09a",
+      "cloth": "#8a6a9a",
+      "pants": "#3a2a30",
+      "hair": "#eeeeee",
+      "skirt": true,
+      "speed": 0.9,
+      "lines": [
+        "Venho dar milho para os pombos todo dia.",
+        "Esse parque já foi uma fazenda, sabia? A do meu avô.",
+        "Coma direito, meu filho. Você está magrinho."
+      ]
+    },
+    {
+      "id": "cid_corredor",
+      "name": "Rafa",
+      "mode": "roam",
+      "x": -120,
+      "z": 410,
+      "radius": 14,
+      "skin": "#c89a6a",
+      "cloth": "#e0e0e0",
+      "pants": "#2a3a5a",
+      "hair": "#3a2a1a",
+      "speed": 2.6,
+      "lines": [
+        "Ufa... três voltas no parque... faltam sete!",
+        "Correr é bom pra fugir de bandido também.",
+        "Não posso parar, senão esfria!"
+      ]
+    },
+    {
+      "id": "cid_pintor",
+      "name": "Artur",
+      "mode": "roam",
+      "x": -104,
+      "z": 372,
+      "radius": 3,
+      "skin": "#f0c9a0",
+      "cloth": "#8a8a7a",
+      "pants": "#4a3b2a",
+      "hat": "cap",
+      "beard": "#6a4a2a",
+      "apron": true,
+      "lines": [
+        "Estou pintando o lago. A luz da tarde é a melhor.",
+        "Arte não enche barriga, mas enche a alma.",
+        "Quer posar para um retrato? Cobro barato."
+      ]
+    },
+    {
+      "id": "cid_policial",
+      "name": "Cabo Teresa",
+      "mode": "roam",
+      "x": 87,
+      "z": 300,
+      "radius": 10,
+      "skin": "#8a5a3a",
+      "cloth": "#2f4a6a",
+      "pants": "#1e2430",
+      "hat": "cap",
+      "hair": "#1e1410",
+      "lines": [
+        "Ronda da tarde. Tudo calmo por aqui... por enquanto.",
+        "Os galpões ficam logo ali a leste. Se for, vá preparado.",
+        "A guarda está pedindo ajuda de aventureiros contra os bandidos."
+      ]
+    },
+    {
+      "id": "cid_comerciante",
+      "name": "Seu Nonato",
+      "mode": "roam",
+      "x": 41,
+      "z": 262,
+      "radius": 8,
+      "skin": "#d8b08a",
+      "cloth": "#5a3a7a",
+      "pants": "#2a2030",
+      "hat": "tall",
+      "beard": "#8a8a8a",
+      "build": "big",
+      "lines": [
+        "Negócios, negócios! Estou indo fechar uma venda no mercado.",
+        "O largo do comércio mudou a cidade. Agora tem até boticário!",
+        "Tempo é dinheiro, meu jovem. Com licença."
+      ]
+    },
+    {
+      "id": "cid_estudante",
+      "name": "Lia Moraes",
+      "mode": "roam",
+      "x": -5,
+      "z": 380,
+      "radius": 10,
+      "skin": "#f0c9a0",
+      "cloth": "#6a4a8a",
+      "pants": "#2a2a3a",
+      "hair": "#3a2a1a",
+      "skirt": true,
+      "lines": [
+        "Estou atrasada para a aula de história!",
+        "Você sabia que esta avenida já foi um rio?",
+        "Estou estudando os elementos: fogo, raio e vento. Qual é o seu?"
+      ]
+    },
+    {
+      "id": "cid_turista",
+      "name": "Gustavo",
+      "mode": "roam",
+      "x": -5,
+      "z": 240,
+      "radius": 8,
+      "skin": "#f0d0b0",
+      "cloth": "#e0a03a",
+      "pants": "#5a7a8a",
+      "hat": "straw",
+      "lines": [
+        "Primeira vez na cidade! Onde fica o largo do comércio?",
+        "Tirei um monte de fotos da fonte. Quer dizer... desenhei.",
+        "Me disseram para não ir aos galpões. Não sou besta."
+      ]
+    },
+    {
+      "id": "cid_bebado",
+      "name": "Zé Pinga",
+      "mode": "roam",
+      "x": 110,
+      "z": 268,
+      "radius": 4,
+      "skin": "#c89a6a",
+      "cloth": "#6a5a4a",
+      "pants": "#3a3024",
+      "hair": "#6a6a6a",
+      "beard": "#6a6a6a",
+      "speed": 0.8,
+      "lines": [
+        "Eu já fui o bandido mais temido desta cidade... hic!",
+        "O Zé Ventania? Ele me deve dinheiro até hoje!",
+        "Não conta pra ninguém... o chefe tem medo de tempestade de verdade. Hic!"
+      ]
+    },
+    {
+      "id": "cid_gato",
+      "name": "Mãe do Juninho",
+      "mode": "roam",
+      "x": -130,
+      "z": 372,
+      "radius": 5,
+      "skin": "#a8754a",
+      "cloth": "#b0413e",
+      "pants": "#3a2a30",
+      "hair": "#1e1410",
+      "skirt": true,
+      "apron": true,
+      "lines": [
+        "Você viu o Juninho? Esse menino não para quieto!",
+        "Se vir ele indo para o leste, traz ele de volta, por favor.",
+        "Obrigada por cuidar da cidade, viajante."
+      ]
     }
   ]
 }

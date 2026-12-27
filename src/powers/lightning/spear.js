@@ -136,7 +136,9 @@ export function lightningSpear() {
         return false;
       }
 
-      function explode(at) {
+      // impacto com a velocidade da lança/bola: fumaça, fagulhas, destroços e poeira seguem junto
+      function explode(at) { return ctx.impact ? ctx.impact(vel.clone(), () => explodeNow(at)) : explodeNow(at); }
+      function explodeNow(at) {
         done = true;
         cleanup();
         const R = s.radius;

@@ -10,6 +10,7 @@ import { makeCustomPower } from './power.js';
 //   applyCustomPowers(powers, data)   navegador (solo e multiplayer) e servidor (cada sala)
 // ---------------------------------------------------------------------------
 const added = new WeakMap(); // sistema de poderes → ids registrados por aqui
+const replaced = new WeakMap(); // sistema de poderes → Map(id → poder original do código tirado do lugar)
 
 export function applyCustomPowers(powers, raw) {
   const data = normalizePowerData(raw);
@@ -20,15 +21,26 @@ export function applyCustomPowers(powers, raw) {
     const c = new THREE.Color(e.color);
     COLORS[e.id] = { beam: c.clone().multiplyScalar(2.6), core: c.clone().lerp(new THREE.Color(1, 1, 1), 0.5).multiplyScalar(3), flare: c.clone().multiplyScalar(3), light: c.getHex() };
   }
-  // poderes: tira os de antes e registra os de agora
+  // poderes: tira os de antes (devolvendo os originais que eles substituíam) e registra os de agora
   for (const id of added.get(powers) || []) powers.unregister(id);
+  const orig = replaced.get(powers) || new Map();
+  for (const [id, p] of orig) if (!powers.list.some((x) => x.id === id)) powers.register(p);
+  orig.clear();
+  replaced.set(powers, orig);
   const ids = [];
   for (const def of data.powers) {
-    if (!def.enabled || powers.list.some((p) => p.id === def.id)) continue;
-    powers.register(makeCustomPower(def));
+    if (!def.enabled) continue;
+    // substitui um poder do jogo (def.replaces): o do código sai e este entra no lugar (mesmo id, tecla, família e nível)
+    let was = null;
+    if (def.replaces) {
+      if (ids.includes(def.replaces)) continue; // dois poderes substituindo o mesmo: vale o primeiro
+      was = powers.list.find((p) => p.id === def.replaces) || null;
+      if (was && !was.custom) { orig.set(was.id, was); powers.unregister(was.id); } else was = null;
+    } else if (powers.list.some((p) => p.id === def.id)) continue;
+    powers.register(makeCustomPower(def, was));
     // modelos 3D do poder: só no navegador, carregados antes do primeiro uso
     if (typeof document !== 'undefined' && def.layers.some((l) => l.geo === 'model' && l.model)) import('./models.js').then((m) => m.preloadModels(def, powers.assetBase || '')).catch(() => {});
-    ids.push(def.id);
+    ids.push(def.replaces || def.id);
   }
   added.set(powers, ids);
   powers.setElements([...Object.keys(ELEMENTS)]);

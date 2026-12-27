@@ -418,5 +418,14 @@ export function createFX(scene, worldScene = scene) {
   }
 
   return { settings, fire, smoke, embers, sparks, flash, ring, shell, light, burn, shock, scorch, explosion, electricBurst,
-    bolt, arc, sparkBurst, screenFlash, groundArcs, residualCharge, update, burning, shocked, bolts };
+    bolt, arc, sparkBurst, screenFlash, groundArcs, residualCharge, update, burning, shocked, bolts,
+    // fim do aquecimento: apaga as partículas e tudo que ainda as solta (coisas pegando fogo, choques, marcas)
+    clearParticles() {
+      burning.length = 0; shocked.length = 0; residual.length = 0;
+      for (const sc of scorches) kill(sc);
+      scorches.length = 0;
+      for (const l of lights) { l.busy = false; l.follow = null; l.l.intensity = 0; }
+      for (const ps of [sparks, fire, embers, smoke]) ps.clear?.();
+      settings.alive = 0;
+    } };
 }

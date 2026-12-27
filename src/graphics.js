@@ -1,4 +1,4 @@
-import { LensPass } from './powers/lens.js';
+import { LensPass, lensField } from './powers/lens.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -264,12 +264,17 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
     gradePass.uniforms.uVignette.value = settings.vignette;
   }
 
-  function applyPreset(name) {
+  // live: troca no meio do jogo (qualidade automática). Fica de fora tudo que mudaria os shaders do cenário
+  // inteiro (número de luzes, tipo de sombra, desenhar com ou sem pós): recompilar trava o jogo por segundos.
+  const LIVE_KEEP = ['fxLights', 'lampLights', 'shadows', 'softShadows', 'grading', 'terrainDetail'];
+  function applyPreset(name, { live = false } = {}) {
     const p = presets[name];
     if (!p) return;
-    Object.assign(settings, p.gfx);
+    const keep = live ? Object.fromEntries(LIVE_KEEP.map((k) => [k, settings[k]])) : null;
+    const grassQ = grass.settings.quality;
+    Object.assign(settings, p.gfx, keep);
     Object.assign(clouds.settings, p.clouds);
-    Object.assign(grass.settings, p.grass);
+    Object.assign(grass.settings, p.grass, live ? { quality: grassQ } : null);
     Object.assign(leaves.settings, p.leaves);
     if (lakes && p.lakes) Object.assign(lakes.settings, p.lakes);
     if (dust && p.dust) Object.assign(dust.settings, p.dust);
@@ -286,7 +291,17 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
   const sunNdc = new THREE.Vector3();
   const camDir = new THREE.Vector3();
   let frameN = 0;
+  // shaders prontos ficam na memória para sempre: o three.js apaga o shader quando o último efeito que o usa
+  // some, e o próximo efeito igual travaria o jogo compilando tudo de novo
+  let pinned = 0;
+  function pinShaders() {
+    const list = renderer.info.programs;
+    if (!list || list.length === pinned) return;
+    for (const p of list) if (!p._pinned) { p._pinned = true; p.usedTimes++; }
+    pinned = list.length;
+  }
   function render(sunDir, sunVisible) {
+    pinShaders();
     if (!renderer.shadowMap.autoUpdate && (frameN++ % Math.max(1, settings.shadowEvery | 0)) === 0) renderer.shadowMap.needsUpdate = true;
     // nuvens volumétricas precisam da profundidade da cena: sempre pelo compositor
     const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled || lensPass.active;
@@ -320,10 +335,29 @@ export function createGraphics({ renderer, scene, fxScene = null, camera, sunLig
     const usePost = settings.bloom || settings.godRays || settings.grading || clouds.pass.enabled || lensPass.active;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(usePost ? rt : null);
+    // efeitos que nascem escondidos (neblina do tornado só aparece com a câmera dentro dele...) também:
+    // senão o shader deles compila na hora em que aparecem e o jogo trava
+    const shown = [];
+    fxScene?.traverse((o) => { if (!o.visible && o.material) { o.visible = true; shown.push(o); } });
     for (const sc of fxScene ? [scene, fxScene] : [scene]) renderer.compile(sc, camera, sc === fxScene ? fxScene : scene);
+    for (const o of shown) o.visible = false;
     renderer.setRenderTarget(prev);
+    pinShaders();
+  }
+  // desenha UMA vez o mundo inteiro, até o que está fora da câmera: malhas, texturas e shaders vão para a
+  // placa de vídeo na tela de carregamento, e não quando cada coisa aparece pela primeira vez
+  function warmAll(sunDir) {
+    compile();
+    for (const p of renderer.info.programs || []) p.getUniforms(); // espera cada shader ficar pronto de verdade
+    const off = [];
+    scene.traverse((o) => { if (o.frustumCulled && (o.isMesh || o.isPoints || o.isLine)) { o.frustumCulled = false; off.push(o); } });
+    // lente de mentira na frente da câmera: prepara também o filtro que entorta a imagem (buraco negro)
+    camera.updateMatrixWorld();
+    const lens = settings.lens ? lensField.add({ pos: camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(10).add(camera.position), radius: 1, power: 1, reach: 3 }) : null;
+    try { render(sunDir, 1); } finally { for (const o of off) o.frustumCulled = true; if (lens) lensField.remove(lens); }
+    pinShaders();
   }
 
   applyPreset(settings.preset);
-  return { settings, apply, applyPreset, render, resize, compile };
+  return { settings, apply, applyPreset, render, resize, compile, warmAll };
 }

@@ -9,6 +9,7 @@
 //                            | 'fixed'   (sempre parado no ponto x,z olhando para facing)
 //                            | 'roam'    (anda por aí, sempre perto do ponto x,z, até radius metros),
 //                      x, z, facing, radius, speed (m/s andando),
+//           shop: id da loja (src/shop/items.js: padaria, boticario, quitanda) = é vendedor; '' = não vende
 //           firm: true = nunca sai do lugar com vento/golpes e nunca morre (instrutor, vendedor importante)
 //           falas: lines: [texto, ...],
 //           look: modelo importado (opcional) → src/modelskin/defaults.js (useModel, model, animFiles, anims...)
@@ -52,6 +53,8 @@ export function normalizeNpc(n, i = 0) {
     speed: Math.max(0.2, Math.min(8, num(n?.speed, BUILD_SPEED[build]))),
     lines: lines.length ? lines : ['Olá, viajante!'],
   };
+  const shop = str(n?.shop).replace(/[^\w]/g, '').slice(0, 30);
+  if (shop) out.shop = shop;
   if (Array.isArray(n?.quests)) out.quests = n.quests.map(String);
   if (n?.look && (n.look.useModel || n.look.model)) out.look = normalizeModelLook(n.look, 1.75 * out.scale);
   return out;
