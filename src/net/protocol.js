@@ -47,7 +47,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 //   w (arma), st (estado do golpe), mv (golpe), mt (tempo do golpe), tg (alvo travado: id)
 //   a (ação/animação atual: [clip, t, dur] ou null), sk (acertos seguidos), cb (combo)
 export function packCharacter(id, kind, name, ch, fighter, life) {
-  const a = ch.action;
+  const a = ch.action, pf = fighter?.poise?.();
   return {
     id, k: kind, n: name,
     x: r3(ch.position.x), y: r3(ch.position.y), z: r3(ch.position.z), f: r3(ch.facing),
@@ -55,6 +55,7 @@ export function packCharacter(id, kind, name, ch, fighter, life) {
     g: ch.grounded ? 1 : 0, fl: ch.flying ? 1 : 0,
     hp: r2(life.hp), mh: r2(life.maxHp), al: life.alive ? 1 : 0, dm: life.deathMode || null,
     ...(life.maxEssence ? { es: r2(life.essence), em: r2(life.maxEssence) } : {}), // essência (poderes)
+    ...(pf != null ? { pf: +pf.toFixed(2) } : {}), // barra de resistência: 0..1, -1 = quebrada (combat/poise.js)
     ...(life.level ? { lv: life.level } : {}), // level (progress.js)
     w: fighter ? fighter.weapons.id : null,
     st: fighter ? fighter.state : null, mv: fighter?.moveId || null, mt: fighter ? r3(fighter.moveT) : 0,

@@ -1,23 +1,32 @@
+import { sight } from './look/sight.js';
 import { keyText } from './ui/keytext.js';
 import * as THREE from 'three';
 import { terrainHeight } from './terrain.js';
 import { pushOut, nearby, invalidate } from './collision.js';
 import { buildModel, HEAD_Y, HEAD_R } from './player.js';
+import { hairGeo, hairMaterial, tone } from './look/body.js';
 import { gait } from './anim/gait.js';
 import { wind } from './wind.js';
-import { terrainHeight as groundAt, WORLD_HALF } from './terrain.js';
+import { WORLD_HALF, WORLD_ZMAX } from './terrain.js';
+import { buildMantle } from './look/mantle.js';
 import { normalizeNpcs, hexNum, BUILD_SCALE } from './npcdata/index.js';
 import { flyMove } from './combat/fly.js';
+import { createConversation, makeContext } from './dialogue/engine.js';
+import { createTalkMemory } from './dialogue/memory.js';
+import { createTalkBox } from './dialogue/ui.js';
 
 // ---------------------------------------------------------------------------
 // Aldeões do vilarejo.
 // - Andam pela rede de caminhos do vilarejo: porta -> caminho -> anel da praça -> outro destino
 //   (casas, barracas da feira, poço). Entram em casa às vezes e voltam a sair.
-// - Param e olham para o jogador quando ele chega perto; tecla E abre o diálogo.
-// - Fogem para casa quando o lobisomem chega perto; à noite a maioria vai dormir.
+// - Param e olham para o jogador quando ele chega perto; tecla E abre a conversa (src/dialogue/).
+// - Correm para casa com vento forte (e do lobisomem, se ligado: src/werewolf-switch.js); à noite a maioria vai dormir.
 // - Quem define são os dados em src/npcdata (editor, aba NPCs): cada NPC é do vilarejo (acima), "fixed"
 //   (parado num ponto) ou "roam" (anda por aí perto de um ponto). Os dois últimos não entram em casa.
 // ---------------------------------------------------------------------------
+
+// chão de um NPC: quem tem altura marcada (subsolo, andares) fica sempre nela
+const floorOf = (n) => n.def.y ?? terrainHeight(n.pos.x, n.pos.z);
 
 function decorate(model, look) {
   const m = model;
@@ -35,8 +44,10 @@ function decorate(model, look) {
   acc.scale.set(K * 0.95, K * 1.1, K * 1.04); acc.position.y = HEAD_Y - 0.12 * K * 1.1;
   m.head.add(acc);
   if (look.hair) {
-    const cap = add(new THREE.SphereGeometry(0.235, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(look.hair), acc, 0, 0.13, -0.02);
-    cap.rotation.x = -0.25;
+    // corte: chapéu/capuz = rente; saia = longo ou rabo; o resto varia pela cor da pele e da roupa
+    const n = String(look.name || '').length + String(look.id || '').length, style = look.hairStyle || (look.hat || look.hood ? 'touca' : look.skirt ? (n % 2 ? 'longo' : 'rabo') : n % 3 === 0 ? 'espetado' : 'curto');
+    const g = hairGeo(style), hm = hairMaterial(hexNum(look.hair) ?? look.hair);
+    if (g) add(g, hm, m.head, 0, 0, 0);
   }
   if (look.beard) add(new THREE.ConeGeometry(0.13, 0.25, 10), mat(look.beard), acc, 0, -0.05, 0.15).rotation.x = Math.PI + 0.35;
   if (look.hat === 'straw') {
@@ -51,15 +62,16 @@ function decorate(model, look) {
   if (look.hood) add(new THREE.SphereGeometry(0.26, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), mat(look.hood), acc, 0, 0.1, -0.03);
   if (look.skirt) {
     // saia cobre as pernas (as pernas continuam animando por baixo)
-    add(new THREE.CylinderGeometry(0.17, 0.3, 0.6, 16, 1, true), m.mats.cloth, m.root, 0, (m.hipY ?? 0.82) - 0.27, 0).material.side = THREE.DoubleSide;
+    add(tone(new THREE.CylinderGeometry(0.155, 0.3, 0.66, 22, 3, true)), m.mats.cloth, m.root, 0, (m.hipY ?? 0.82) - 0.27, 0).material.side = THREE.DoubleSide;
   }
-  if (look.apron) add(new THREE.BoxGeometry(0.3, 0.5, 0.02), mat(0xf2efe6), m.torso, 0, 0.22, 0.12);
+  if (look.apron) add(new THREE.BoxGeometry(0.3, 0.5, 0.02), mat(0xf2efe6), m.torso, 0, 0.2, 0.125);
 }
 
 // corpo + roupas do NPC a partir da definição (jogo e preview do editor). i = posição na lista (varia a altura)
 export function buildNpcModel(def, i = 0) {
   const model = buildModel({ skinColor: hexNum(def.skin), clothColor: hexNum(def.cloth), pantsColor: hexNum(def.pants) });
   decorate(model, def);
+  if (def.manto) { for (const c of model.root.children) c.visible = false; model.mantle = buildMantle(def.manto); model.root.add(model.mantle); }
   const scale = (def.build === 'normal' ? BUILD_SCALE.normal + (i % 3) * 0.03 - 0.02 : BUILD_SCALE[def.build]) * def.scale;
   model.root.scale.setScalar(scale);
   return { model, scale };
@@ -184,7 +196,7 @@ export function createNPCs({ scene, village, colliders }) {
         show(n);
         n.object.rotation.set(0, n.facing, 0);
         n.pos.copy(n.home ? n.home.chain[n.home.chain.length - 1] : n.spot);
-        n.pos.y = groundAt(n.pos.x, n.pos.z);
+        n.pos.y = floorOf(n);
         n.vel.set(0, 0, 0);
         n.at = n.home || null; n.state = 'idle'; n.timer = 1 + Math.random() * 3; n.air = null; n.running = false;
         n.path = []; n.idx = 0; n.target = null; n.stuck = 0; n.lastDist = 1e9;
@@ -220,7 +232,7 @@ export function createNPCs({ scene, village, colliders }) {
       const village = def.mode === 'village';
       const home = village ? doors[(vi * 5) % doors.length] : null;
       const start = village ? destinations[(vi * 7 + 3) % destinations.length] : null;
-      const spot = new THREE.Vector3(def.x, groundAt(def.x, def.z), def.z);
+      const spot = new THREE.Vector3(def.x, def.y ?? terrainHeight(def.x, def.z), def.z);
       const pos = village ? start.chain[start.chain.length - 1].clone() : spot.clone();
       const collider = { x: pos.x, z: pos.z, r: 0.35 * scale + 0.05, npc: true, h: 1.8 * scale };
       colliders.push(collider);
@@ -231,7 +243,7 @@ export function createNPCs({ scene, village, colliders }) {
         state: 'idle', timer: 1 + Math.random() * 4, path: [], idx: 0,
         speed: def.speed * (0.9 + Math.random() * 0.2),
         running: false, phase: Math.random() * 10, stuck: 0, lastDist: 1e9,
-        nightOwl: village && vi % 4 === 3, lineIdx: 0, label: null,
+        nightOwl: village && vi % 4 === 3, label: null,
         faceTarget: village ? null : def.facing,
         resist: (def.build === 'kid' ? 0.8 : def.build === 'big' ? 1.2 : 1) * (0.9 + Math.random() * 0.25), air: null, dead: false,
       });
@@ -248,112 +260,84 @@ export function createNPCs({ scene, village, colliders }) {
     .npc-label { position: fixed; transform: translate(-50%, -100%); pointer-events: none; font: 600 13px system-ui, sans-serif;
       color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000; white-space: nowrap; z-index: 5; }
     .npc-label small { display: block; text-align: center; font-weight: 500; opacity: .85; }
-    .npc-dialog { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); width: min(640px, 90vw);
-      background: rgba(20, 16, 12, .82); border: 2px solid #c9a86a; border-radius: 10px; padding: 14px 18px 12px;
-      color: #f3ead8; font: 16px/1.45 Georgia, serif; z-index: 6; box-shadow: 0 6px 24px rgba(0,0,0,.45); display: none; }
-    .npc-dialog b { color: #e8c37a; display: block; margin-bottom: 4px; font: 700 15px system-ui, sans-serif; }
-    .npc-dialog i { display: block; text-align: right; font: 12px system-ui, sans-serif; opacity: .7; margin-top: 6px; }
-    .npc-dialog .ttl { color: #ffd76a; font: 700 13px system-ui, sans-serif; margin-bottom: 4px; letter-spacing: .3px; }
-    .npc-dialog .sub { font: 13px/1.5 system-ui, sans-serif; opacity: .9; margin-top: 6px; white-space: pre-line; }
-    .npc-dialog .ch { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
-    .npc-dialog .ch button { background: rgba(232,195,122,.16); color: #f3ead8; border: 1px solid #c9a86a; border-radius: 7px; padding: 5px 12px; font: 600 13px system-ui, sans-serif; cursor: pointer; }
-    .npc-dialog .ch button:hover { background: rgba(232,195,122,.32); }
-    .npc-dialog .ch button kbd { background: #e8c37a; color: #221a10; border-radius: 4px; padding: 0 5px; margin-right: 6px; font-weight: 700; }
     .npc-label .qm { display: block; text-align: center; font: 900 22px system-ui, sans-serif; color: #ffd23a; text-shadow: 0 0 6px #000, 0 2px 3px #000; }
     .npc-label .qm.turn { color: #ffe86a; }
     .npc-label .qm.wait { color: #b8b8b8; }
-    .npc-prompt { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 6; display: none;
+    .npc-prompt { position: fixed; left: 50%; bottom: 132px; transform: translateX(-50%); z-index: 6; display: none;
       background: rgba(20,16,12,.7); color: #f3ead8; padding: 6px 14px; border-radius: 16px; font: 14px system-ui, sans-serif; }
     .npc-prompt kbd { background: #e8c37a; color: #221a10; border-radius: 4px; padding: 1px 7px; font-weight: 700; margin-right: 6px; }
   `;
   document.head.appendChild(css);
-  const dialogEl = document.createElement('div'); dialogEl.className = 'npc-dialog'; document.body.appendChild(dialogEl);
   const promptEl = document.createElement('div'); promptEl.className = 'npc-prompt'; document.body.appendChild(promptEl);
   const labels = document.createElement('div'); document.body.appendChild(labels);
 
   let talking = null;     // NPC na conversa
-  // onTalk: multiplayer avisa o servidor (o aldeão fica parado conversando)
-  // dialog(npc) → páginas extras no começo da conversa: [{ text, title?, sub?, choices?: [{ label, act() }] }] (quests)
-  // mark(npc) → '!' | '?' | '…' | null: sinal sobre a cabeça (quests)
-  const hooks = { onTalk: null, dialog: null, mark: null };
-  let lines = [];
-  let lineIdx = 0;
-  let nearest = null;
-  let world = { night: 0, wind: 0, werewolfDist: 1e9, destroyed: 0 };
+  // hooks (cada um opcional):
+  //   onTalk(npc, abriu)   multiplayer avisa o servidor (o aldeão fica parado conversando)
+  //   dialog(npc) → opções de fora, em destaque na conversa: [{ kind: 'quest'|'shop', tag, label, run() → páginas | false }]
+  //   mark(npc) → '!' | '?' | '…' | null: sinal sobre a cabeça (quests)
+  //   player() → { name, level, element, quests, hour }: quem está conversando (main.js)
+  //   ruin(pos) → true se tem prédio do mapa destruído por perto
+  const hooks = { onTalk: null, dialog: null, mark: null, player: null, ruin: null };
+  let nearest = null, promptName = null;
+  let world = { night: 0, wind: 0, destroyed: 0 };
 
-  function situational() {
-    if (world.werewolfDist < 45) return 'Você viu aquilo?! O lobisomem está por perto! Entre numa casa, rápido!';
-    if (world.destroyed > 0) return world.destroyed > 3 ? 'Metade do vilarejo foi pelos ares... Vamos ter que reconstruir tudo.' : 'O vento derrubou uma casa! Ainda bem que não tinha ninguém dentro.';
-    if (world.wind > 1.6) return 'Segure o chapéu! Esse vento está forte demais!';
-    if (world.night > 0.6) return 'Já é tarde... Não devia andar por aí a esta hora.';
-    return null;
-  }
-  function openDialog(npc) {
-    talking = npc;
-    hooks.onTalk?.(npc, true);
-    const s = situational();
-    // fala da situação primeiro, depois duas falas do personagem (variando a cada conversa)
-    const own = npc.def.lines?.length ? npc.def.lines : ['...'];
-    lines = [];
-    const extra = hooks.dialog?.(npc) || [];
-    lines.push(...extra);
-    if (s && !extra.length) lines.push(s);
-    for (let k = 0; k < (extra.length ? 1 : 2); k++) lines.push(own[(npc.lineIdx + k) % own.length]);
-    npc.lineIdx = (npc.lineIdx + 1) % own.length;
-    lineIdx = 0;
-    showLine();
-  }
-  // página: texto simples ou { text, title, sub, choices } (escolhas: E = a primeira, 1 2 3 = cada uma)
-  const page = () => { const l = lines[lineIdx]; return typeof l === 'string' ? { text: l } : l || { text: '' }; };
-  function showLine() {
-    dialogEl.innerHTML = '';
-    const pg = page();
-    const b = document.createElement('b'); b.textContent = talking.name;
-    dialogEl.append(b);
-    if (pg.title) { const t = document.createElement('div'); t.className = 'ttl'; t.textContent = pg.title; dialogEl.append(t); }
-    const p = document.createElement('div'); p.textContent = keyText(pg.text); // {light}, {dodge}... viram as teclas
-    dialogEl.append(p);
-    if (pg.sub) { const t = document.createElement('div'); t.className = 'sub'; t.textContent = pg.sub; dialogEl.append(t); }
-    if (pg.choices?.length) {
-      const ch = document.createElement('div'); ch.className = 'ch';
-      pg.choices.forEach((c, k) => {
-        const bt = document.createElement('button');
-        bt.innerHTML = `<kbd>${k === 0 ? 'E' : k + 1}</kbd>`;
-        bt.append(c.label);
-        bt.onclick = () => choose(k);
-        ch.append(bt);
-      });
-      dialogEl.append(ch);
-    } else {
-      const i = document.createElement('i'); i.textContent = lineIdx < lines.length - 1 ? 'E — continuar' : 'E — encerrar';
-      dialogEl.append(i);
-    }
-    dialogEl.style.display = 'block';
-  }
-  function next() { lineIdx++; if (lineIdx >= lines.length) closeDialog(); else showLine(); }
-  // escolha: act() pode devolver páginas novas (resposta do aldeão) ou false (fecha a conversa)
-  function choose(k) {
-    const c = page().choices?.[k];
-    if (!c || !talking) return;
-    const r = c.act?.();
-    if (r === false) { closeDialog(); return; }
-    if (Array.isArray(r) && r.length) { lines.splice(lineIdx + 1, 0, ...r); }
-    next();
-  }
-  function closeDialog() { if (talking) hooks.onTalk?.(talking, false); talking = null; dialogEl.style.display = 'none'; }
-
-  addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-    if (e.code === 'Escape' && talking) { closeDialog(); return; }
-    if (e.code !== 'KeyE' || e.repeat) return;
-    if (talking) {
-      if (page().choices?.length) choose(0); else next();
-    } else if (nearest) openDialog(nearest);
+  // ---------- conversa: o motor e os textos ficam em src/dialogue/ ----------
+  let talk = null, relock = false, checkT = 0, pageN = 0;
+  const memory = createTalkMemory(() => globalThis.localStorage);
+  const box = createTalkBox({
+    onPick: (i) => step(talk?.pick(i)),
+    onAdvance: () => step(talk?.advance()),
+    onClose: () => closeDialog(),
   });
+  const nearRuin = (n) => world.destroyed > 0 && village.houses.some((h) => h.health <= 0.15 && Math.hypot((h.x ?? h.pos?.x ?? 0) - n.pos.x, (h.z ?? h.pos?.z ?? 0) - n.pos.z) < 45);
+  function openDialog(npc) {
+    if (talking) closeDialog();
+    talking = npc;
+    const who = hooks.player?.() || {}, mem = memory.of(who.name, npc.def.id);
+    const ctx = makeContext({ ...who, knows: (id, topic) => memory.knows(who.name, id, topic), night: world.night, wind: world.wind,
+      ruin: nearRuin(npc) || !!hooks.ruin?.(npc.pos), scared: performance.now() - (npc.scaredAt ?? -1e9) < 45000 }, mem);
+    hooks.onTalk?.(npc, true);
+    talk = createConversation({ name: npc.name, talk: npc.def.talk, lines: npc.def.lines, ctx, mem, extras: () => hooks.dialog?.(npc) || [] });
+    // mouse livre para clicar nas opções; ao sair, volta a prender se estava preso
+    relock = !!document.pointerLockElement;
+    if (relock) document.exitPointerLock?.();
+    checkT = 0; pageN = 0;
+    showPage();
+  }
+  const optionsOf = (v) => v.options.map((o) => ({ ...o, label: keyText(o.label) }));
+  function showPage() {
+    const v = talk.view;
+    if (v.n === pageN) { box.setOptions(optionsOf(v)); return; } // só mudaram as opções: o texto fica
+    pageN = v.n;
+    box.show({ name: talking.name, role: talking.def.talk?.role || '', text: keyText(v.text), title: v.title, sub: v.sub, options: optionsOf(v) }); // {light}, {dodge}... viram as teclas
+  }
+  // fechou sem despedida = abriu outra janela (loja): o mouse continua livre para ela
+  function step(r) {
+    if (!talking) return;
+    if (r?.close) { const n = talking; talk = null; if (!r.bye) relock = false; closeDialog(); box.bye(n.name, keyText(r.bye || '')); } else showPage();
+  }
+  function closeDialog() {
+    if (!talking) return;
+    const n = talking;
+    talk?.leave(); // saiu no meio (Esc, distância, susto)
+    talk = null; talking = null;
+    memory.save();
+    box.hide();
+    hooks.onTalk?.(n, false);
+    if (relock && document.hasFocus?.()) { try { document.querySelector('canvas')?.requestPointerLock?.()?.catch?.(() => {}); } catch { /* o navegador pede um clique */ } }
+    relock = false;
+  }
+
+  const typingIn = (e) => { const t = e.target; return !!t?.matches?.('input, textarea, select, [contenteditable]'); };
+  // conversando, as teclas dela (1–6, setas, Enter, E, Esc) não chegam ao resto do jogo: 1 não solta poder
   addEventListener('keydown', (e) => {
-    if (!talking || e.repeat || !page().choices?.length) return;
-    const k = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
-    if (k >= 0) choose(k);
+    if (!talking || typingIn(e) || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (box.key(e.code, e.repeat)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyE' || e.repeat || talking || !nearest || typingIn(e)) return;
+    openDialog(nearest);
   });
 
   // ---------- comportamento ----------
@@ -444,6 +428,7 @@ export function createNPCs({ scene, village, colliders }) {
 
   function launch(n, eff) {
     if (talking === n) closeDialog();
+    n.scaredAt = performance.now();
     n.restY = undefined;
     n.state = 'air';
     n.running = false;
@@ -457,7 +442,7 @@ export function createNPCs({ scene, village, colliders }) {
   // No ar (arrastado e girando), caído no chão, ou levantando
   function updateBlown(n, dt, eff) {
     const o = n.object;
-    const ground = Math.max(groundAt(n.pos.x, n.pos.z), n.restY ?? -Infinity); // restY: caiu em cima de algo (telhado)
+    const ground = Math.max(floorOf(n), n.restY ?? -Infinity); // restY: caiu em cima de algo (telhado)
     const t = performance.now() * 0.001 + n.phase;
     if (n.state === 'air') {
       const fl = n.air.fling;
@@ -476,12 +461,12 @@ export function createNPCs({ scene, village, colliders }) {
       const fr = flyMove(fb, dt, colliders, { radius: 0.3, crash: n.life?.crash, ignore: (c) => c.npc || c.body || c === n.collider, mid: 0.9 * n.scale });
       n.vel.x = fb.vel.x; n.air.vy = fb.vel.y; n.vel.z = fb.vel.z;
       n.pos.x = THREE.MathUtils.clamp(n.pos.x, -WORLD_HALF, WORLD_HALF);
-      n.pos.z = THREE.MathUtils.clamp(n.pos.z, -WORLD_HALF, WORLD_HALF);
+      n.pos.z = THREE.MathUtils.clamp(n.pos.z, -WORLD_HALF, WORLD_ZMAX);
       o.rotation.x += n.air.spin.x * dt;
       o.rotation.z += n.air.spin.z * dt;
       n.facing += n.air.spin.y * dt;
       if (fr.landed) {
-        n.restY = fr.floor > groundAt(n.pos.x, n.pos.z) + 0.3 ? fr.floor : undefined;
+        n.restY = fr.floor > floorOf(n) + 0.3 ? fr.floor : undefined;
         n.state = 'down';
         n.timer = 2.5 + Math.random() * 2.5;
         n.vel.set(0, 0, 0);
@@ -528,9 +513,9 @@ export function createNPCs({ scene, village, colliders }) {
   }
   // ---------- desenho (a partir do estado: pos, facing, vel, state, running, bracing) ----------
   function render(n, dt) {
-    const o = n.object, m = n.model;
+    const o = n.object, m = n.model; m.mantle?.userData.breathe(performance.now() / 1000);
     o.position.copy(n.pos);
-    o.rotation.y = n.facing;
+    o.rotation.y = m.mantle ? n.def.facing : n.facing; // quem está no trono não se vira
     updateSkin(n, dt);
     if (n.state === 'air' && n.life?.held) {
       // agarrado: corpo solto e pendurado (sem se debater como se flutuasse)
@@ -559,7 +544,7 @@ export function createNPCs({ scene, village, colliders }) {
     n.phase += dt;
     gait(m, n.gait || (n.gait = {}), dt, { speed: hs, runSpeed: n.running ? Math.max(hs, 3) : 5, grounded: true });
     // conversando: gesticula com um braço e mexe a cabeça
-    if (talking === n) {
+    if (talking === n || n.netTalk) {
       const t = performance.now() * 0.001;
       m.armR.rotation.x = -0.6 + Math.sin(t * 3.1) * 0.35;
       m.armR.rotation.z = 0.3;
@@ -581,7 +566,6 @@ export function createNPCs({ scene, village, colliders }) {
     nearest = null;
     let best = settings.talkDistance;
     const wolfNear = (p) => werewolfPos && settings.flee && Math.hypot(werewolfPos.x - p.x, werewolfPos.z - p.z) < settings.fleeDistance;
-    world.werewolfDist = 1e9;
 
     for (const n of npcs) {
       if (n.dead) {
@@ -603,7 +587,6 @@ export function createNPCs({ scene, village, colliders }) {
       }
       const vill = n.mode === 'village';
       const sleepy = vill && settings.sleepAtNight && world.night > 0.6 && !n.nightOwl;
-      if (werewolfPos) world.werewolfDist = Math.min(world.werewolfDist, Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z));
       const eff = n.def?.firm ? 0 : windAt(n.pos, wv);
       const bracing = !n.hidden && eff > settings.windReact * n.resist;
       const danger = vill && (wolfNear(n.pos) || bracing);
@@ -633,7 +616,7 @@ export function createNPCs({ scene, village, colliders }) {
 
       // playerPos pode ser uma função (servidor: jogador mais perto deste aldeão)
       const pp = typeof playerPos === 'function' ? playerPos(n.pos) : playerPos;
-      const dPlayer = pp ? Math.hypot(pp.x - n.pos.x, pp.z - n.pos.z) : 1e9;
+      const dPlayer = pp && Math.abs(pp.y - n.pos.y) < 2.5 ? Math.hypot(pp.x - n.pos.x, pp.z - n.pos.z) : 1e9;
       const engaged = talking === n || n.netTalk || (dPlayer < 1.9 && !n.running);
 
       let moving = false;
@@ -679,8 +662,9 @@ export function createNPCs({ scene, village, colliders }) {
       n.pos.addScaledVector(n.vel, dt);
       // colisão com o cenário (ignora os próprios aldeões; desvio entre eles é a separação acima)
       // degraus baixos (calçada da cidade) e coisas acima da cabeça (toldos) não seguram o aldeão
-      for (const c of nearby(colliders, n.pos.x, n.pos.z, 1.5)) if (!c.npc && !c.low && !(c.mapObj && (c.h < 0.6 || c.lift > 1.8 * n.scale))) pushOut(n.pos, 0.3 * n.scale, c);
-      n.pos.y = terrainHeight(n.pos.x, n.pos.z) + stepUnder(n.pos);
+      if (!(n.def?.firm && n.def.y)) for (const c of nearby(colliders, n.pos.x, n.pos.z, 1.5)) // firme com altura própria (dentro de prédio, no trono): fica onde foi posto
+        if (!c.npc && !c.low && !(c.mapObj && (c.h < 0.6 || c.lift > 1.8 * n.scale))) pushOut(n.pos, 0.3 * n.scale, c);
+      n.pos.y = n.def.y ?? terrainHeight(n.pos.x, n.pos.z) + stepUnder(n.pos);
       n.collider.x = n.pos.x; n.collider.z = n.pos.z;
 
       // direção do corpo: andando olha para onde vai; conversando olha para o jogador
@@ -726,11 +710,11 @@ export function createNPCs({ scene, village, colliders }) {
       n.vel.set(B[o + 6], 0, B[o + 7]);
       const was = n.state;
       n.state = STATES[c & 7] || 'idle';
-      if (n.state === 'air' && was !== 'air' && talking === n) closeDialog();
+      if (n.state === 'air' && was !== 'air') { n.scaredAt = performance.now(); if (talking === n) closeDialog(); }
       n.running = !!(c & 8); n.bracing = !!(c & 16);
       const hidden = !!(c & 32);
       if (!n.dead) { n.hidden = hidden; n.object.visible = !hidden; }
-      const low = n.pos.y - groundAt(n.pos.x, n.pos.z) < 1.5;
+      const low = n.pos.y - floorOf(n) < 1.5;
       n.collider.x = !n.hidden && !n.dead && low ? n.pos.x : 1e6; n.collider.z = n.pos.z;
       render(n, dt);
     });
@@ -739,33 +723,39 @@ export function createNPCs({ scene, village, colliders }) {
   // parte só do navegador: aviso "E falar", diálogo e nomes (no multiplayer roda sem a simulação)
   function interactUI(playerPos, camera) {
     if (talking && (talking.hidden || talking.dead || Math.hypot(playerPos.x - talking.pos.x, playerPos.z - talking.pos.z) > settings.talkDistance + 1.5)) closeDialog();
+    // quest entregue ou nova enquanto conversa (no multiplayer a resposta do servidor demora um pouco)
+    if (talk && !(checkT++ % 20) && talk.refresh()) box.setOptions(optionsOf(talk.view));
     promptEl.style.display = !talking && nearest ? 'block' : 'none';
-    if (!talking && nearest) promptEl.innerHTML = `<kbd>E</kbd>Falar com ${nearest.name}`;
+    if (!talking && nearest && promptName !== nearest.name) {
+      promptName = nearest.name;
+      const k = document.createElement('kbd'); k.textContent = 'E';
+      promptEl.replaceChildren(k, `Falar com ${nearest.name}`);
+    }
     // nomes flutuando sobre os aldeões próximos
     updateLabels(camera, playerPos);
   }
 
   // multiplayer (navegador): a simulação está no servidor; aqui só a conversa e os nomes
-  function interact(dt, { playerPos, werewolfPos, dayState, windStrength, destroyed, camera }) {
+  function interact(dt, { playerPos, dayState, windStrength, destroyed, camera }) {
     world.night = dayState ? dayState.night : 0;
     world.wind = windStrength || 0;
     world.destroyed = destroyed || 0;
-    world.werewolfDist = 1e9;
     nearest = null;
     let best = settings.talkDistance;
     for (const n of npcs) {
       if (n.hidden || n.dead) continue;
-      if (werewolfPos) world.werewolfDist = Math.min(world.werewolfDist, Math.hypot(werewolfPos.x - n.pos.x, werewolfPos.z - n.pos.z));
-      const d = Math.hypot(playerPos.x - n.pos.x, playerPos.z - n.pos.z);
+      const d = Math.hypot(playerPos.x - n.pos.x, playerPos.z - n.pos.z) + (Math.abs(playerPos.y - n.pos.y) > 2.5 ? 99 : 0); // outro andar não conta
       if (d < best) { best = d; nearest = n; }
     }
     interactUI(playerPos, camera);
   }
 
   function updateLabels(camera, playerPos) {
+    const now = performance.now();
     for (const n of npcs) {
       const d = Math.hypot(playerPos.x - n.pos.x, playerPos.z - n.pos.z);
-      const mark = hooks.mark?.(n) || null;
+      if (!(n._markAt > now)) { n._markAt = now + 200 + Math.random() * 60; n._mark = hooks.mark?.(n) || null; } // quests: não muda a cada quadro
+      const mark = n._mark;
       const vis = camera && !n.hidden && !n.dead && n !== talking && ((settings.showNames && d < 14) || (mark && d < 60));
       if (!vis) { if (n.label) n.label.style.display = 'none'; continue; }
       if (!n.label) {
@@ -774,6 +764,7 @@ export function createNPCs({ scene, village, colliders }) {
         labels.appendChild(n.label);
       }
       camV.copy(n.pos); camV.y += 2.05 * n.scale;
+      if (!sight.sees(n, camera.position, camV)) { n.label.style.display = 'none'; continue; } // atrás de parede ou de laje
       camV.project(camera);
       if (camV.z > 1) { n.label.style.display = 'none'; continue; }
       n.label.style.display = 'block';

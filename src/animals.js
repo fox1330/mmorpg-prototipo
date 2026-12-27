@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { terrainHeight, WORLD_HALF } from './terrain.js';
+import { terrainHeight, WORLD_HALF, WORLD_ZMAX } from './terrain.js';
 import { VILLAGE } from './village.js';
 import { flyMove } from './combat/fly.js';
 
 // ---------------------------------------------------------------------------
 // Cercados com animais, encostados nas aberturas da cerca do vilarejo:
-//   leste = vacas, norte = bois, oeste = ovelhas.
+//   leste = vacas, nordeste = bois (fora da estrada da cidade), oeste = ovelhas.
 // Os animais pastam (cabeça baixa), andam devagar pelo cercado e se assustam
 // (correm) com o lobisomem por perto ou com vento muito forte.
 // ---------------------------------------------------------------------------
@@ -13,7 +13,7 @@ import { flyMove } from './combat/fly.js';
 const C = VILLAGE;
 export const PENS = [
   { kind: 'cow', x: C.x + 58, z: C.z, hx: 7, hz: 10, count: 5 },
-  { kind: 'ox', x: C.x, z: C.z + 58, hx: 10, hz: 7, count: 3 },
+  { kind: 'ox', x: C.x + 30, z: C.z + 60, hx: 10, hz: 7, count: 3 },
   { kind: 'sheep', x: C.x - 58, z: C.z, hx: 7, hz: 10, count: 8 },
 ];
 // nome de cada tipo de animal (vida, quests: id 'animal:<tipo>')
@@ -119,6 +119,32 @@ function buildSheep(rng) {
   return { root, legs: legsArr, head, tail, size: 0.7, radius: 0.45, headDown: 0.9 };
 }
 
+// junta as peças que se mexem juntas (corpo, cada perna, cabeça, rabo) numa malha só, com a cor em cada vértice:
+// o bicho fica igual e passa de ~24 para 7 chamadas de desenho (e o mesmo tanto a menos na sombra)
+const COAT = new THREE.MeshStandardMaterial({ roughness: 0.9, vertexColors: true });
+function fuse(body) {
+  for (const g of [body.root, body.head, body.tail, ...body.legs]) {
+    const parts = g.children.filter((o) => o.isMesh), pos = [], nor = [], col = [];
+    const n3 = new THREE.Matrix3(), v = new THREE.Vector3();
+    for (const o of parts) {
+      o.updateMatrix(); n3.getNormalMatrix(o.matrix);
+      const geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry, p = geo.attributes.position, n = geo.attributes.normal, c = o.material.color;
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).applyMatrix4(o.matrix); pos.push(v.x, v.y, v.z);
+        v.fromBufferAttribute(n, i).applyMatrix3(n3).normalize(); nor.push(v.x, v.y, v.z);
+        col.push(c.r, c.g, c.b);
+      }
+      g.remove(o);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    part(geo, COAT, g, 0, 0, 0);
+  }
+  return body;
+}
+
 const BUILDERS = { cow: buildCow, ox: buildOx, sheep: buildSheep };
 const SPEED = { cow: 0.9, ox: 0.75, sheep: 1.1 };
 
@@ -170,7 +196,7 @@ export function createAnimals({ scene, colliders }) {
   for (const pen of PENS) {
     const blocks = buildPen(pen, group, colliders);
     for (let i = 0; i < pen.count; i++) {
-      const body = BUILDERS[pen.kind](rng);
+      const body = fuse(BUILDERS[pen.kind](rng));
       const pos = new THREE.Vector3(pen.x + (rng() - 0.5) * pen.hx * 1.4, 0, pen.z + (rng() - 0.5) * pen.hz * 1.4);
       body.root.rotation.y = rng() * Math.PI * 2;
       group.add(body.root);
@@ -247,7 +273,7 @@ export function createAnimals({ scene, colliders }) {
         fb.vel.x = f.vx; fb.vel.y = f.vy; fb.vel.z = f.vz;
         const fr = flyMove(fb, dt, colliders, { radius: a.body.radius * 0.8, crash: a.life?.crash, ignore: (c) => c === a.collider || c.dyn || c.npc || c.body, mid: 0.6 * a.body.size });
         f.vx = fb.vel.x; f.vy = fb.vel.y; f.vz = fb.vel.z;
-        a.pos.x = THREE.MathUtils.clamp(fb.pos.x, -WORLD_HALF, WORLD_HALF); a.pos.z = THREE.MathUtils.clamp(fb.pos.z, -WORLD_HALF, WORLD_HALF);
+        a.pos.x = THREE.MathUtils.clamp(fb.pos.x, -WORLD_HALF, WORLD_HALF); a.pos.z = THREE.MathUtils.clamp(fb.pos.z, -WORLD_HALF, WORLD_ZMAX);
         a.pos.y = terrainHeight(a.pos.x, a.pos.z);
         a.hopY = Math.max(0, fb.pos.y - a.pos.y);
         if (Math.hypot(f.vx, f.vz) > 0.1) a.facing = Math.atan2(f.vx, f.vz);

@@ -1,5 +1,7 @@
 import { connect, defaultServerUrl, normalizeServerUrl } from '../net/client.js';
 import { ELEMENTS, elementInfo } from '../powers/elements.js';
+import { menu } from './menu/index.js';
+import { icon } from './menu/art.js';
 
 // ---------------------------------------------------------------------------
 // Tela inicial: jogar sozinho, ou conectar num servidor e entrar/criar uma sala.
@@ -52,6 +54,7 @@ css.textContent = `
   #lobby .big.solo { background: linear-gradient(180deg, #ffb347, #e0702a); box-shadow: 0 8px 26px rgba(255,140,50,.35); color: #2a1406; }
   #lobby .big.online { margin-top: 10px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); }
   #lobby .big.online.on { background: rgba(110,170,255,.18); border-color: rgba(140,190,255,.5); }
+  #lobby .cfg { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 15px; padding: 12px; } #lobby .cfg .mi { width: 20px; height: 20px; }
   #lobby .row { display: flex; gap: 10px; align-items: center; }
   #lobby .row > input { flex: 1; }
   #lobby .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -90,11 +93,12 @@ export function openLobby({ beforeEnter = null, peek = null } = {}) {
     const saved = JSON.parse(localStorage.getItem('mmorpg.lobby') || '{}');
     const embers = Array.from({ length: 18 }, () => `<i class="ember" style="left:${(Math.random() * 100).toFixed(1)}%;--dx:${Math.round((Math.random() - 0.5) * 160)}px;animation-duration:${(9 + Math.random() * 10).toFixed(1)}s;animation-delay:${(-Math.random() * 18).toFixed(1)}s;transform:scale(${(0.5 + Math.random()).toFixed(2)})"></i>`).join('');
     root.innerHTML = `<div class="stars"></div><div class="sun"></div>${MOUNTAINS}${embers}<div class="vign"></div><div class="box">
-      <div class="logo"><h1>MMORPG</h1><div class="sub">Protótipo · o mundo dos elementos</div>
+      <div class="logo"><h1>MMORPG</h1><div class="sub">O mundo dos elementos</div>
         <div class="els">${Object.values(ELEMENTS).map((e) => e.icon).join(' ')}</div></div>
       <div id="lb-hero"></div>
       <button class="big solo" id="lb-solo">▶ Jogar sozinho</button>
       <button class="big online" id="lb-online">🌐 Jogar online com os amigos</button>
+      <button class="big online cfg" id="lb-cfg">${icon('graphics')}Configurações</button>
       <div class="online-box" id="lb-obox">
       <label>Servidor</label>
       <div class="row"><input id="lb-url" value="${esc(new URLSearchParams(location.search).get('servidor') ? defaultServerUrl() : saved.url || defaultServerUrl())}" placeholder="endereço do servidor (ex.: algo.trycloudflare.com)"><button id="lb-connect">Conectar</button></div>
@@ -115,7 +119,7 @@ export function openLobby({ beforeEnter = null, peek = null } = {}) {
       </div>
       </div>
       <div class="msg" id="lb-msg"></div>
-      <div class="foot">PROTÓTIPO · FEITO COM THREE.JS</div>
+      <div class="foot">O MUNDO DOS ELEMENTOS</div>
     </div>`;
     document.body.appendChild(root);
     const $ = (id) => root.querySelector('#' + id);
@@ -136,6 +140,7 @@ export function openLobby({ beforeEnter = null, peek = null } = {}) {
       } else hero.innerHTML = `<label>Seu nome</label><input id="lb-name" maxlength="24" placeholder="Como os outros vão te ver" value="${esc(saved.name || '')}">`;
     }
     renderHero();
+    $('lb-cfg').onclick = () => menu.open('graphics');
     $('lb-online').onclick = () => { const on = $('lb-obox').classList.toggle('on'); $('lb-online').classList.toggle('on', on); };
     if (new URLSearchParams(location.search).get('servidor')) $('lb-online').click(); // veio pelo link do amigo
     // sem personagem: cria antes de conectar (o nome vem dele)

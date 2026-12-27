@@ -43,12 +43,13 @@ export function voxelGeometry(st) {
         const base = pos.length / 3, A = [0, 0, 0], du = [0, 0, 0], dv = [0, 0, 0];
         A[d] = off[d] + k * s[d]; A[u] = off[u] + i * s[u]; A[v] = off[v] + j * s[v];
         du[u] = w * s[u]; dv[v] = h * s[v];
-        pos.push(A[0], A[1], A[2], A[0] + du[0], A[1] + du[1], A[2] + du[2], A[0] + du[0] + dv[0], A[1] + du[1] + dv[1], A[2] + du[2] + dv[2], A[0] + dv[0], A[1] + dv[1], A[2] + dv[2]);
         const sg = c > 0 ? 1 : -1, N = [0, 0, 0]; N[d] = sg;
+        // os 4 cantos sempre na mesma ordem de desenho (0 1 2, 0 2 3): face virada para trás troca o 2º com o 4º (voxel-pool.js conta com isto)
+        const E = sg > 0 ? du : dv, F = sg > 0 ? dv : du;
+        pos.push(A[0], A[1], A[2], A[0] + E[0], A[1] + E[1], A[2] + E[2], A[0] + du[0] + dv[0], A[1] + du[1] + dv[1], A[2] + du[2] + dv[2], A[0] + F[0], A[1] + F[1], A[2] + F[2]);
         const ac = Math.abs(c) - 1; // aCut: 0 fora, 1 cratera, 2 interior
         for (let q = 0; q < 4; q++) { nor.push(N[0], N[1], N[2]); cut.push(ac); }
-        if (sg > 0) idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-        else idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
         i += w;
       }
     }
@@ -85,6 +86,7 @@ export function createDebris(scene, settings) {
   const hooks = { onLand: null };
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _c = new THREE.Color(), _w = { x: 0, y: 0, z: 0 };
 
+  const none = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < CAP; i++) mesh.setMatrixAt(i, none);
   function add(it, shade) {
     items[next] = it;
     mesh.setColorAt(next, _c.clone().multiplyScalar(shade));
@@ -307,7 +309,7 @@ export function createDebris(scene, settings) {
     const fields = vortexField.sinks.length > 0 || vortexField.list.some((o) => o.debris > 0);
     for (let i = 0; i < mesh.count; i++) {
       const it = items[i];
-      if (!it) { _m.makeScale(0, 0, 0); mesh.setMatrixAt(i, _m); continue; }
+      if (!it) continue; // já apagado
       it.age += dt;
       const held = fields ? pullOf(it, dt) : 0;
       if (it.eaten || it.age > it.life) { items[i] = null; _m.makeScale(0, 0, 0); mesh.setMatrixAt(i, _m); continue; }
@@ -333,10 +335,10 @@ export function createDebris(scene, settings) {
       _s.set(it.sx * fade, it.sy * fade, it.sz * fade);
       mesh.setMatrixAt(i, _m.compose(_p.set(it.x, it.y, it.z), _q, _s));
     }
-    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, Math.max(1, mesh.count) * 16); mesh.instanceMatrix.needsUpdate = true;
     mesh.count = top; // tudo que está vivo fica abaixo de top
     if (!alive) next = 0;
   }
-  function clear() { items.fill(null); mesh.count = 0; next = 0; }
+  function clear() { items.fill(null); for (let i = 0; i < CAP; i++) mesh.setMatrixAt(i, none); mesh.count = 0; next = 0; }
   return { mesh, hooks, burst, spray, update, clear, get alive() { return alive; } };
 }

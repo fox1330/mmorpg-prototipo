@@ -119,7 +119,7 @@ export function createClouds({ scene, sky }) {
         float n = noise(vUv * 4.0) * 0.5 + noise(vUv * 9.0) * 0.25;
         float a = smoothstep(1.0, 0.25, r + (n - 0.35) * 0.5) * vFade * uOpacity;
         if (a < 0.01) discard;
-        vec3 col = mix(uShade, uLit, vShade) + uLit * vSun * 0.35;
+        vec3 col = mix(uShade, uLit, vShade) + uLit * vSun * 0.15;
         gl_FragColor = vec4(col, a * 0.92);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -253,7 +253,7 @@ export function createClouds({ scene, sky }) {
         float stepLen = (t1 - t0) / uSteps;
         float jitter = hash13(vec3(gl_FragCoord.xy, 7.0));
         float mu = dot(dir, uSunDir);
-        float phase = 0.6 + 0.9 * pow(max(mu, 0.0), 8.0) + 0.25 * pow(max(mu, 0.0), 2.0); // brilho contra o sol
+        float phase = 0.6 + 0.16 * pow(max(mu, 0.0), 8.0) + 0.1 * pow(max(mu, 0.0), 2.0); // brilho contra o sol
         float lstep = (uTop - uBottom) * 0.1;
         float sunUp = smoothstep(-0.05, 0.1, uSunDir.y);
 
@@ -263,17 +263,17 @@ export function createClouds({ scene, sky }) {
           if (float(i) >= uSteps) break;
           float t = t0 + (float(i) + jitter) * stepLen;
           vec3 p = ro + dir * t;
-          float d = cloudDensity(p, 4);
+          float d = cloudDensity(p, t < 1700.0 ? 5 : 4);
           if (d > 0.002) {
             float ls = 0.0;
             for (int k = 0; k < 6; k++) {
               if (float(k) >= uLightSteps) break;
               ls += cloudDensity(p + uSunDir * (float(k) + 0.5) * lstep, 2);
             }
-            float beer = exp(-ls * lstep * 0.01);
+            float beer = 0.12 + 0.88 * exp(-ls * lstep * 0.022);
             float powder = 1.0 - exp(-d * 4.0);
             float hfrac = clamp((p.y - uBottom) / (uTop - uBottom), 0.0, 1.0);
-            vec3 col = uLit * beer * phase * mix(0.6, 1.0, powder) * sunUp + uAmbient * mix(0.45, 1.0, hfrac);
+            vec3 col = uLit * beer * phase * mix(0.6, 1.0, powder) * sunUp + uAmbient * mix(0.32, 1.0, hfrac) * mix(1.0, 0.72, clamp(d * 1.4, 0.0, 1.0)); // miolo e base mais escuros: a nuvem tem volume
             // perspectiva aérea: nuvens distantes se misturam com o horizonte e somem
             float far = smoothstep(uMaxDist * 0.35, uMaxDist, t);
             col = mix(col, uHorizon, far * 0.7);
@@ -354,12 +354,13 @@ export function createClouds({ scene, sky }) {
           }
         }
 
+        c.rgb *= uBoost; { float m = max(c.r, max(c.g, c.b)), e = 0.5; if (m > e) c.rgb *= (e + 0.3 * (1.0 - exp(-(m - e) / 0.3))) / m; } // nuvem nunca passa do branco: não estoura nem acende o brilho
         #ifdef IN_PLACE
           // desenhado por cima da própria cena com mistura: cena * alfa + cor (mantém a profundidade)
-          gl_FragColor = vec4(c.rgb * uBoost, c.a * shade);
+          gl_FragColor = vec4(c.rgb, c.a * shade);
         #else
           vec3 scene = texture2D(tDiffuse, vUv).rgb;
-          gl_FragColor = vec4(scene * shade * c.a + c.rgb * uBoost, 1.0);
+          gl_FragColor = vec4(scene * shade * c.a + c.rgb, 1.0);
         #endif
       }
     `,
@@ -410,6 +411,7 @@ export function createClouds({ scene, sky }) {
     }
   }
   const pass = new CloudPass();
+  pass.quads = [fsQuad, compQuadIn]; // para o aquecimento dos shaders (graphics.js)
 
   // ======================= ATUALIZAÇÃO =======================
   function update(dt, camera, renderer, day) {

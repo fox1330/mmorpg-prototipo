@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { smoothGL } from '../look/smooth-gl.js';
 import { buildModel } from '../player.js';
 import { elementInfo } from '../powers/elements.js';
 import { CHARACTER_DEFAULTS, HAIR_STYLES, HAIR_COLORS, EYE_COLORS, SKIN_TONES, normalizeCharacter, rollElement } from './defaults.js';
@@ -84,20 +85,20 @@ export function openCharacterCreator({ settings = CHARACTER_DEFAULTS, name = '' 
 
     // ---------- prévia 3D ----------
     const pcv = root.querySelector('.prev canvas');
-    const renderer = new THREE.WebGLRenderer({ canvas: pcv, antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({ canvas: pcv, antialias: true, alpha: true }), gl = smoothGL(renderer);
     renderer.setPixelRatio(1);
     renderer.setSize(600, 800, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     const scene = new THREE.Scene();
     const cam = new THREE.PerspectiveCamera(30, 600 / 800, 0.1, 50);
-    cam.position.set(0, 1.25, 5.2); cam.lookAt(0, 1.0, 0);
+    cam.position.set(0, 1.2, 4.15); cam.lookAt(0, 0.94, 0);
     scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x403528, 1.6));
     const key = new THREE.DirectionalLight(0xfff1d6, 2.2); key.position.set(2, 4, 3); scene.add(key);
     const rim = new THREE.DirectionalLight(0x9fc4ff, 1.2); rim.position.set(-3, 2, -3); scene.add(rim);
     const model = buildModel();
     model.armL.rotation.z = -0.12; model.armR.rotation.z = 0.12;
     scene.add(model.root);
-    let yaw = 0.35, drag = null, idle = 0;
+    let yaw = 0.1, drag = null, idle = 0;
     pcv.addEventListener('pointerdown', (e) => { drag = e.clientX; pcv.setPointerCapture(e.pointerId); });
     pcv.addEventListener('pointermove', (e) => { if (drag != null) { yaw += (e.clientX - drag) * 0.012; drag = e.clientX; idle = 0; } });
     pcv.addEventListener('pointerup', () => { drag = null; });
@@ -194,7 +195,7 @@ export function openCharacterCreator({ settings = CHARACTER_DEFAULTS, name = '' 
       model.root.rotation.y = yaw;
       // respira devagar
       model.torso.position.y = (model.hipY ?? 0.82) + Math.sin(now / 600) * 0.006;
-      renderer.render(scene, cam);
+      if (gl.ready(scene, cam)) renderer.render(scene, cam);
       if (spin) {
         spin.t += raw; // tempo real: termina na hora certa mesmo com poucos quadros
         const u = Math.min(1, spin.t / spin.dur), k = 1 - Math.pow(1 - u, 4); // desacelera no fim

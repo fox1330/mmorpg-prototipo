@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { TERRAIN_GLSL } from './terrain.js';
+import { TERRAIN_GLSL, TERRAIN_U } from './terrain.js';
 import { wind, GUST_GLSL } from './wind.js';
 import { env } from './env.js';
+import { FLOWER_GLSL } from './look/fields.js';
 
 // Grama "infinita": um campo de lâminas instanciadas que acompanha o jogador.
 // Cada lâmina tem posição fixa no mundo (via mod no shader), então não "desliza".
@@ -37,41 +38,39 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
     shadows: true,        // recebe a sombra real do sol/lua (árvores, casas, personagens)
     shadowStrength: 0.6,  // quão escura é a sombra na grama
     sss: 1.0,             // subsurface scattering: luz atravessando as lâminas (contra o sol)
+    flowers: 1,           // quantidade de flores (x; 0 = nenhuma)
     sssPower: 4,          // foco do brilho (maior = só bem contra o sol)
   };
-  // Geometria de uma lâmina: segmentos afinando até a ponta. y vai de 0 a 1.
+  // Geometria de um tufo: 3 lâminas finas e meio tortas, de alturas diferentes. y vai de 0 a 1 em cada uma (aHm = altura dela).
   function bladeGeometry(segs, width) {
-  const verts = [];
-  const idx = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const w = 0.055 * width * (1 - t * 0.85);
-    if (i < segs) {
-      verts.push(-w, t, 0, w, t, 0);
-    } else {
-      verts.push(0, 1, 0);
+    const verts = [], hm = [], idx = [];
+    for (const [ox, oz, rot, h, lean] of [[0, 0, 0.3, 1, 0.1], [0.11, 0.07, 2.2, 0.74, -0.16], [-0.08, 0.12, 4.1, 0.56, 0.2]]) {
+      const b = hm.length, c = Math.cos(rot), q = Math.sin(rot);
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs, w = 0.0165 * width * (1 - t * 0.55), ln = lean * t * t, put = (x) => { verts.push(ox + x * c + ln * q, t, oz + x * q - ln * c); hm.push(h); };
+        if (i < segs) { put(-w); put(w); } else put(0);
+      }
+      for (let i = 0; i < segs - 1; i++) { const k = b + i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      const last = b + (segs - 1) * 2; idx.push(last, last + 1, last + 2);
     }
-  }
-  for (let i = 0; i < segs - 1; i++) {
-    const a = i * 2;
-    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-  }
-  const last = (segs - 1) * 2;
-  idx.push(last, last + 1, last + 2);
-  return { verts, idx };
+    return { verts, hm, idx };
   }
 
   const geo = new THREE.InstancedBufferGeometry();
-  let bladeKey = '';
+  let bladeKey = ''; const blades = new Map();
   function setBlade() {
     const segs = Math.max(1, Math.min(6, Math.round(settings.segments))), w = Math.max(0.2, settings.width);
     const key = segs + '|' + w;
     if (key === bladeKey) return;
-    const { verts, idx } = bladeGeometry(segs, w);
-    if (bladeKey) geo.dispose(); // buffers novos vão para a GPU no próximo quadro
+    // cada formato de lâmina é feito uma vez e guardado (trocar de qualidade só troca qual é usado)
+    let b = blades.get(key);
+    if (!b) {
+      const { verts, hm, idx } = bladeGeometry(segs, w);
+      geo.setIndex(idx);
+      b = { pos: new THREE.Float32BufferAttribute(verts, 3), hm: new THREE.Float32BufferAttribute(hm, 1), idx: geo.index }; blades.set(key, b);
+    }
     bladeKey = key;
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    geo.setIndex(idx);
+    geo.setAttribute('position', b.pos); geo.setAttribute('aHm', b.hm); geo.setIndex(b.idx);
   }
   setBlade();
 
@@ -79,7 +78,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
   // Garante espaço para `needed` lâminas; mantém as existentes e sorteia só as novas.
   function ensureCapacity(needed) {
     if (needed <= offsets.length / 4) return;
-    const cap = Math.min(HARD_LIMIT, Math.ceil(needed * 1.25)); // folga para não realocar a cada passo
+    const cap = Math.min(HARD_LIMIT, Math.ceil(needed * 1.02)); // folga para não realocar a cada passo
     const next = new Float32Array(cap * 4);
     next.set(offsets);
     fillBlades(next, offsets.length / 4);
@@ -99,9 +98,9 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       uPush: { value: 1 },
       uSize: { value: distance * 2 },
       uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-      uBase: { value: new THREE.Color(0x2d5a14) },
-      uTip: { value: new THREE.Color(0x9ccf4a) },
-      uGround: { value: new THREE.Color(0x3d7a1c) },
+      uBase: { value: new THREE.Color(0x24400f) },
+      uTip: { value: new THREE.Color(0x86a545) },
+      uGround: { value: new THREE.Color(0x56702c) },
       uShadowMap: { value: null },
       uShadowMatrix: { value: new THREE.Matrix4() },
       uShadowSize: { value: new THREE.Vector2(2048, 2048) },
@@ -117,7 +116,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
     },
   ]);
   // Uniforms de vento são compartilhados (merge clona, então ligamos depois)
-  Object.assign(uniforms, wind.uniforms, env.uniforms);
+  Object.assign(uniforms, wind.uniforms, env.uniforms, TERRAIN_U);
 
   const vertexShader = /* glsl */ `
       #include <common>
@@ -125,6 +124,13 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       ${TERRAIN_GLSL}
       ${GUST_GLSL}
       attribute vec4 aOffset;
+      #ifdef FLOWER
+      attribute vec3 aHead; attribute float aPetal; varying float vPetal;
+      uniform float uFlowers;
+      ${FLOWER_GLSL}
+      #else
+      attribute float aHm;
+      #endif
       uniform float uTime;
       uniform vec3 uPlayer;
       uniform float uPush;
@@ -147,8 +153,9 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       uniform vec4 uPatch[MAX_PATCH];     // x, z, meia-largura, meia-profundidade
       uniform vec2 uPatchR[MAX_PATCH];    // cos, sen do giro
       uniform int uPatchN;
+      uniform sampler2D uTrail;           // trilhas (src/world/trails.js)
       float patchMask(vec2 p) {
-        float m = 1.0;
+        float m = 1.0 - texture2D(uTrail, (p + 512.0) / 1024.0).r;
         for (int i = 0; i < MAX_PATCH; i++) {
           if (i >= uPatchN) break;
           vec2 d = p - uPatch[i].xy, r = uPatchR[i];
@@ -196,7 +203,8 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         float dist = length(rel);
         float fade = 1.0 - smoothstep(hs * 0.7, hs * 0.98, dist);
         float rnd = hash(aOffset.xy * 1000.0);
-        float hgt = aOffset.w * uHeight * fade * clearMask(wp) * patchMask(wp) * lakeMask(wp) * (1.0 - cityK(wp)); // sem grama na cidade
+        vec3 te = terrEdit(wp); float ge = te.y; // grama posta (1) ou tirada (-1) no editor de terreno: vale até na cidade
+        float hgt = aOffset.w * uHeight * fade * mix(clearMask(wp) * patchMask(wp) * lakeMask(wp) * (1.0 - cityK(wp)), 1.0, smoothstep(0.25, 0.7, ge)) * (1.0 + clamp(ge, -1.0, 0.0)); // sem grama na cidade
         // queimado: grama baixa e preta; brasas logo depois do fogo
         float sc = 0.0, heat = 0.0;
         for (int i = 0; i < 12; i++) {
@@ -213,9 +221,17 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
           hgt *= 1.0 - smoothstep(uCastDist * 0.8, uCastDist, dist);
         #endif
 
-        float t = position.y;
         float c = cos(aOffset.z), s = sin(aOffset.z);
-        vec3 local = vec3(position.x * c, t * hgt, position.x * s);
+        #ifdef FLOWER
+        // flor: o miolo fica na ponta do caule (aHead), as pétalas em volta dele
+        hgt = hgt * 1.1 + 0.02; hgt *= step(rnd, flowerField(wp) * 0.95 * uFlowers * (1.0 - 0.9 * clamp(ge, 0.0, 1.0)) + 0.02) * (1.0 - sc);
+        float t = aHead.y; vec3 pp = position * (0.75 + fract(rnd * 57.0) * 0.6) * smoothstep(0.08, 0.3, hgt);
+        vec3 local = vec3(aHead.x * c + aHead.z * s, t * hgt, aHead.z * c - aHead.x * s) + vec3(pp.x * c + pp.z * s, pp.y, pp.z * c - pp.x * s); local *= step(0.045, hgt);
+        vPetal = aPetal;
+        #else
+        float t = position.y;
+        hgt *= aHm; vec3 local = vec3(position.x * c + position.z * s, t * hgt, position.z * c - position.x * s); local *= step(0.02, hgt); // sem altura = nem o risco no chão
+        #endif
 
         // Vento: onda grande (rajadas) + ondulação média + tremida fina
         vec2 wdir = normalize(uWindDir);
@@ -252,7 +268,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         // Mantém o comprimento aproximado ao dobrar
         local.y -= length(bend) * 0.55 * t;
 
-        vec3 world = vec3(wp.x, terrainHeight(wp), wp.y) + local;
+        vec3 world = vec3(wp.x, terrainHeight(wp) + te.z, wp.y) + local;
         vWorldPos = world;
         vShadowCoord = uShadowMatrix * vec4(world, 1.0);
 
@@ -293,6 +309,9 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       uniform vec3 uLightCol;
       varying float vScorch;
       varying float vHeat;
+      #ifdef FLOWER
+      varying float vPetal;
+      #endif
       varying vec4 vShadowCoord;
       varying vec3 vWorldPos;
 
@@ -318,7 +337,12 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         vec3 tip = uTip * (0.8 + vRand * 0.4);
         tip = mix(tip, vec3(0.75, 0.78, 0.35), step(0.93, vRand) * 0.6); // algumas mais secas
         vec3 col = mix(uBase, tip, smoothstep(0.0, 1.0, vH));
-        float ao = mix(0.45, 1.0, smoothstep(0.0, 0.6, vH));
+        #ifdef FLOWER
+        float fk = fract(vRand * 91.7);
+        col = mix(vec3(0.07, 0.13, 0.8), vec3(0.3, 0.14, 0.78), smoothstep(0.3, 0.9, fk)); col = mix(col, vec3(0.86, 0.84, 0.92), step(0.93, fk)); col = mix(col, vec3(0.85, 0.32, 0.5), step(0.97, fk));
+        col *= 0.75 + 0.45 * vPetal; col = mix(vec3(0.9, 0.7, 0.2), col, smoothstep(0.2, 0.34, vPetal));
+        #endif
+        float ao = mix(0.4, 1.0, smoothstep(0.0, 0.6, vH));
         float sun = 0.7 + 0.3 * clamp(uSunDir.y, 0.0, 1.0);
         // brilho nas pontas quando a rajada passa
         col += vec3(0.08, 0.09, 0.03) * vWind * vH;
@@ -343,8 +367,12 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         float sss = (pow(back, uSSSPower) + 0.12 * back) * uSSS;
         #endif
         sss *= smoothstep(0.15, 1.0, vH) * (0.75 + 0.5 * vRand) * sh * lightUp;
-        col += vec3(0.55, 0.78, 0.12) * uLightCol * sss * 0.6;
-        col = mix(col, uGround * uLightTint, vFar * 0.85);
+        #ifdef FLOWER
+        col += col * uLightCol * sss * 0.7;
+        #else
+        col += vec3(0.42, 0.52, 0.1) * uLightCol * sss * 0.5;
+        col = mix(col, uGround * uLightTint * mix(vec3(0.7), uLightCol * 0.8 + 0.2, 0.5), vFar * 0.7);
+        #endif
         col = mix(col, vec3(0.04, 0.032, 0.025) * uLightTint, vScorch * 0.92);
         col += vec3(2.2, 0.55, 0.08) * vHeat * step(0.55, vRand) * vH; // brasas
         col *= vShadow;
@@ -371,6 +399,25 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
   });
   mesh.castShadow = settings.castShadows;
 
+  // ---------- flores: tufos de 5 florezinhas, mesmo vento e mesmas clareiras da grama ----------
+  const fgeo = new THREE.InstancedBufferGeometry(), FCAP = 42000;
+  {
+    const pos = [], head = [], pet = [], ix = []; let s = 5; const rr = () => (s = (s * 16807) % 2147483647) / 2147483647; rr();
+    for (let k = 0; k < 5; k++) {
+      const hx = (rr() - 0.5) * 0.5, hz = (rr() - 0.5) * 0.5, hy = 0.95 + rr() * 0.55, tilt = rr() * 6.283, R = 0.058 + rr() * 0.022, tx = Math.cos(tilt) * 0.5, tz = Math.sin(tilt) * 0.5, b = pos.length / 3;
+      const put = (x, z, y, p) => { pos.push(x, y + x * tx + z * tz, z); head.push(hx, hy, hz); pet.push(p); };
+      put(0, 0, 0, 0); // miolo
+      for (let i = 0; i < 10; i++) { const a = ((i >> 1) + (i % 2 ? 0.37 : -0.37)) / 5 * 6.283; put(Math.cos(a) * R, Math.sin(a) * R, 0.016, 1); }
+      for (let i = 0; i < 10; i += 2) ix.push(b, b + 1 + i, b + 2 + i);
+    }
+    fgeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); fgeo.setAttribute('aHead', new THREE.Float32BufferAttribute(head, 3)); fgeo.setAttribute('aPetal', new THREE.Float32BufferAttribute(pet, 1)); fgeo.setIndex(ix);
+    const off = new Float32Array(FCAP * 4); fillBlades(off, 0); fgeo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(off, 4)); fgeo.instanceCount = 0;
+  }
+  uniforms.uFlowers = { value: 1 };
+  const fmat = new THREE.ShaderMaterial({ uniforms, fog: true, side: THREE.DoubleSide, defines: { FLOWER: '' }, vertexShader, fragmentShader: mat.fragmentShader });
+  const flowers = new THREE.Mesh(fgeo, fmat); flowers.frustumCulled = false; flowers.name = 'flores';
+  mesh.add(flowers);
+
   // Clareiras
   const MAX_CLEAR = 40;
   uniforms.uClearArea = { value: new THREE.Vector4(0, 0, -1, 0) };
@@ -383,6 +430,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
   uniforms.uPatch = { value: Array.from({ length: MAX_PATCH }, () => new THREE.Vector4()) };
   uniforms.uPatchR = { value: Array.from({ length: MAX_PATCH }, () => new THREE.Vector2(1, 0)) };
   uniforms.uPatchN = { value: 0 };
+  const noTrail = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); noTrail.needsUpdate = true; uniforms.uTrail = { value: noTrail };
   // clareiras do mapa: [{ x, z, hx, hz, rot }]
   function setPatches(list = []) {
     list.slice(0, MAX_PATCH).forEach((p, i) => {
@@ -411,7 +459,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
     const low = settings.quality === 'Leve';
     if (low !== lowNow) {
       lowNow = low;
-      for (const m of [mat, mesh.customDepthMaterial]) { if (low) m.defines = { ...(m.defines || {}), GRASS_LOW: '' }; else if (m.defines) delete m.defines.GRASS_LOW; m.needsUpdate = true; }
+      for (const m of [mat, fmat, mesh.customDepthMaterial]) { if (low) m.defines = { ...(m.defines || {}), GRASS_LOW: '' }; else if (m.defines) delete m.defines.GRASS_LOW; m.needsUpdate = true; }
     }
     const size = Math.max(settings.distance, 5) * 2;
     uniforms.uSize.value = size;
@@ -423,6 +471,8 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
     ensureCapacity(needed);
     geo.instanceCount = needed;
     settings.blades = needed;
+    uniforms.uFlowers.value = Math.max(0, settings.flowers); flowers.visible = settings.flowers > 0;
+    fgeo.instanceCount = Math.min(FCAP, Math.round(size * size * 4.4 * Math.min(1, settings.density / 13)));
   }
   applySettings();
   let lightRef = null, rendererRef = null;
@@ -456,7 +506,7 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
       uniforms.uSSSPower.value = Math.max(0.5, settings.sssPower);
       if (lightRef) {
         const sm = lightRef.shadow;
-        const on = settings.shadows && rendererRef.shadowMap.enabled && lightRef.castShadow && sm.map;
+        const on = settings.shadows && sm.intensity > 0 && lightRef.castShadow && sm.map;
         uniforms.uShadowOn.value = on ? 1 : 0;
         uniforms.uShadowMap.value = on ? sm.map.texture : null;
         uniforms.uShadowMatrix.value = sm.matrix; // referência: atualizada no passe de sombra
@@ -464,8 +514,15 @@ export function createGrass({ distance = 40, density = 22 } = {}) {
         uniforms.uLightCol.value.copy(lightRef.color).multiplyScalar(lightRef.intensity / 2.6);
       }
     },
+    // aquecimento: chama fn com cada variante do shader da grama (completa e leve), com sombra
+    eachVariant(fn) {
+      const q = settings.quality, v = mesh.visible;
+      for (const k of q === 'Leve' ? ['Alta', 'Leve'] : ['Leve', 'Alta']) { settings.quality = k; applySettings(); mesh.visible = true; mesh.castShadow = true; fn(k); }
+      settings.quality = q; applySettings(); mesh.visible = v; mesh.castShadow = settings.castShadows && settings.enabled;
+    },
+    reserve: (n) => ensureCapacity(Math.round(n)), // lugar para n lâminas desde já (graphics.js)
     setClearings,
-    setPatches,
+    setPatches, setMask(t) { uniforms.uTrail.value = t; },
     addScorch,
     setSun(dir) { uniforms.uSunDir.value.copy(dir); },
     // liga a grama à luz principal (sombra + cor do SSS)

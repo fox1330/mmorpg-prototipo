@@ -1,11 +1,15 @@
 import { packItems } from './shop/items.js';
+import { cleanClothes, ownedWear } from './wardrobe/items.js';
 // ---------------------------------------------------------------------------
 // Level e atributos (o mesmo código roda no navegador e no servidor).
 //
 // Cada level dá pointsPerLevel pontos para colocar nos atributos (sem limite por atributo).
+// Resistência não se compra com pontos: sobe treinando (src/training/gym.js, Centro de Treino da torre).
+// Agilidade aceita pontos e também sobe lutando (src/training/duel.js).
 //   força       → dano dos socos (punhos)
 //   essência    → essência máxima
-//   resistência → menos dano sofrido (todo tipo de dano), com limite
+//   resistência → menos dano sofrido (todo tipo de dano), com limite; barra de resistência maior e
+//                 menos tempo atordoado (combat/poise.js); força desgasta mais a barra dos outros
 //   mente       → (sem função por enquanto)
 //   técnica     → poderes mais fortes e maiores
 //   velocidade  → velocidade de CORRIDA (andar não muda)
@@ -18,15 +22,16 @@ import { packItems } from './shop/items.js';
 //   packProgress(st) / unpackProgress(obj)      rede e salvamento
 // ---------------------------------------------------------------------------
 export const ATTRS = [
-  { id: 'str', name: 'Força', icon: '💪', desc: 'Dano dos socos' },
+  { id: 'str', name: 'Força', icon: '💪', desc: 'Dano dos socos e quebra a barra de resistência dos outros' },
   { id: 'ess', name: 'Essência', icon: '🔷', desc: 'Essência máxima' },
-  { id: 'res', name: 'Resistência', icon: '🛡', desc: 'Menos dano sofrido' },
+  { id: 'res', name: 'Resistência', icon: '🛡', trainOnly: true, desc: 'Menos dano, barra de resistência maior e menos atordoamento' },
   { id: 'mind', name: 'Mente', icon: '🧠', desc: 'Ainda sem efeito' },
-  { id: 'tech', name: 'Técnica', icon: '✴', desc: 'Força e tamanho dos poderes' },
+  { id: 'tech', name: 'Técnica', icon: '✴', desc: 'Força e tamanho dos poderes; gasta menos essência e vence a Resistência dos outros nos poderes que prendem' },
   { id: 'spd', name: 'Velocidade', icon: '💨', desc: 'Velocidade de corrida' },
   { id: 'agi', name: 'Agilidade', icon: '🦘', desc: 'Super pulo (Shift + pular) mais alto e dash no ar (Shift) mais forte' },
 ];
 const IDS = ATTRS.map((a) => a.id);
+export const SPEND_ATTRS = ATTRS.filter((a) => !a.trainOnly); // os que aparecem na tela de atributos
 
 export const PROGRESS_DEFAULTS = {
   enabled: true,
@@ -50,8 +55,9 @@ export const PROGRESS_DEFAULTS = {
 export function newProgress() {
   // element: elemento do personagem (src/character/): só os poderes dele (src/unlocks.js)
   // skills: ids dos nós da árvore de habilidades que o jogador aprendeu (clicando; src/skilltree/)
+  // clothes: roupas compradas [ids]; wear: { r: roupa, c: capa } no corpo (src/wardrobe/items.js)
   // items: bolsa { id: quantidade } (src/shop/items.js: comprados nas lojas da cidade)
-  return { level: 1, xp: 0, points: 0, money: 0, element: '', skills: [], items: {}, attrs: Object.fromEntries(IDS.map((id) => [id, 0])) };
+  return { level: 1, xp: 0, points: 0, money: 0, element: '', skills: [], items: {}, clothes: [], wear: null, train: { res: 0, agi: 0 }, attrs: Object.fromEntries(IDS.map((id) => [id, 0])) };
 }
 
 export function xpToNext(level, s = PROGRESS_DEFAULTS) {
@@ -82,15 +88,15 @@ export function addLevels(st, n, s = PROGRESS_DEFAULTS) {
 }
 
 export function spend(st, id, s = PROGRESS_DEFAULTS, n = 1) {
-  if (!IDS.includes(id) || !(n > 0) || st.points < n) return false;
+  if (!SPEND_ATTRS.some((a) => a.id === id) || !(n > 0) || st.points < n) return false;
   st.points -= n;
   st.attrs[id] += n;
   return true;
 }
 
-// devolve os pontos gastos (refazer a distribuição)
+// devolve os pontos gastos (refazer a distribuição); o que veio de treino fica
 export function refund(st) {
-  for (const id of IDS) { st.points += st.attrs[id]; st.attrs[id] = 0; }
+  for (const { id } of SPEND_ATTRS) { st.points += st.attrs[id]; st.attrs[id] = 0; }
 }
 
 export function effects(st, s = PROGRESS_DEFAULTS) {
@@ -117,7 +123,7 @@ export function applyEffects(st, s, { life = null, fighter = null, character = n
     e.punch *= f.punch; e.power *= f.power; e.size *= f.size; e.run *= f.run;
     e.resist = 1 - (1 - e.resist) * (1 - Math.min(0.9, Math.max(0, f.resist)));
   }
-  if (life) { life.essenceBonus = e.essence; life.resist = e.resist; life.level = st.level; }
+  if (life) { life.essenceBonus = e.essence; life.resist = e.resist; life.level = st.level; life.pts = { str: st.attrs?.str || 0, res: st.attrs?.res || 0, tech: st.attrs?.tech || 0 }; }
   if (fighter) fighter.punchMul = e.punch;
   if (character) {
     character.runMul = e.run;
@@ -130,7 +136,7 @@ export function applyEffects(st, s, { life = null, fighter = null, character = n
 }
 
 export function packProgress(st) {
-  return { lv: st.level, xp: st.xp, pt: st.points, m: st.money | 0, el: st.element || '', sk: st.skills || [], it: packItems(st.items), a: IDS.map((id) => st.attrs[id] | 0) };
+  return { lv: st.level, xp: st.xp, pt: st.points, m: st.money | 0, el: st.element || '', sk: st.skills || [], it: packItems(st.items), cl: cleanClothes(st.clothes), wr: ownedWear(st), a: IDS.map((id) => st.attrs[id] | 0), tr: [st.train?.res || 0, st.train?.agi || 0] };
 }
 export function unpackProgress(o, st = newProgress()) {
   if (!o) return st;
@@ -140,7 +146,9 @@ export function unpackProgress(o, st = newProgress()) {
   st.money = Math.max(0, o.m | 0);
   if (typeof o.el === 'string' && o.el) st.element = o.el.slice(0, 40); // vazio: mantém (o servidor ainda não recebeu o personagem)
   IDS.forEach((id, i) => { st.attrs[id] = Math.max(0, (o.a?.[i]) | 0); });
+  st.train = { res: Math.max(0, +o.tr?.[0] || 0), agi: Math.max(0, +o.tr?.[1] || 0) };
   st.items = packItems(o.it);
+  st.clothes = cleanClothes(o.cl); st.wear = o.wr || null; st.wear = ownedWear(st); // roupas (src/wardrobe/items.js)
   st.skills = Array.isArray(o.sk) ? o.sk.filter((x) => typeof x === 'string').slice(0, 300).map((x) => x.slice(0, 60)) : [];
   return st;
 }

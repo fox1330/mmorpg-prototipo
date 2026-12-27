@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeightFast } from '../terrain.js';
+import { terrainHeightFast, floorBulk } from '../terrain.js';
 import { env } from '../env.js';
 import { vortexField } from '../vortexfield.js';
 
@@ -36,6 +36,7 @@ export class ParticleSystem {
     this.age = f(1); this.life = f(1).fill(-1);
     this.s0 = f(1); this.s1 = f(1); this.a0 = f(1);
     this.drag = f(1); this.buoy = f(1); this.turb = f(1); this.ground = f(1);
+    this.fl = f(1); // altura do chão embaixo de cada uma
     this.w = f(2); this._tick = 0; // vento guardado por partícula (a conta das ondas é cara: refeita a cada 4 quadros)
     this.rampIdx = new Uint8Array(max);
     this.ramps = [];
@@ -161,18 +162,21 @@ export class ParticleSystem {
     for (let i = 0; i < this.count; i++) {
       if (this.life[i] < 0) { gCol[i * 4 + 3] = 0; continue; }
       this.age[i] += dt;
-      const t = this.age[i] / this.life[i];
-      if (t >= 1) { this.life[i] = -1; gCol[i * 4 + 3] = 0; continue; }
-      top = i + 1;
+      if (this.age[i] >= this.life[i]) { this.life[i] = -1; gCol[i * 4 + 3] = 0; }
+    }
+    const bulk = this.wind?.bulk, swirl = vortexField.list.length > 0;
+    if (bulk) bulk(p, w, this.count, this.life, this.age, tick, dt);
+    for (let i = 0; i < this.count; i++) {
+      if (this.life[i] < 0) continue;
       const j = i * 3;
       // arrasto (em direção ao vento, se houver)
-      if (this.wind && ((i & 3) === tick || this.age[i] <= dt)) { W.x = 0; W.z = 0; this.wind(p[j], p[j + 2], W); w[i * 2] = W.x; w[i * 2 + 1] = W.z; }
+      if (this.wind && !bulk && ((i & 3) === tick || this.age[i] <= dt)) { W.x = 0; W.z = 0; this.wind(p[j], p[j + 2], W); w[i * 2] = W.x; w[i * 2 + 1] = W.z; }
       const k = 1 - Math.exp(-this.drag[i] * dt);
       v[j] += (w[i * 2] - v[j]) * k;
       v[j + 1] += (0 - v[j + 1]) * k * 0.5 + this.buoy[i] * dt;
       v[j + 2] += (w[i * 2 + 1] - v[j + 2]) * k;
       // redemoinhos (Tornado): leva a partícula em espiral
-      if (vortexField.list.length) vortexField.apply(p[j], p[j + 1], p[j + 2], v, j, dt);
+      if (swirl) vortexField.applyAt(p, v, j, dt);
       // turbulência: redemoinhos baratos (senos com fase por partícula)
       const tb = this.turb[i];
       if (tb > 0) {
@@ -182,8 +186,15 @@ export class ParticleSystem {
         v[j + 1] += Math.sin(ph * 0.7) * tb * 0.5 * dt;
       }
       p[j] += v[j] * dt; p[j + 1] += v[j + 1] * dt; p[j + 2] += v[j + 2] * dt;
+      this.fl[i] = 0;
+    }
+    floorBulk(p, this.fl, this.count, this.ground);
+    for (let i = 0; i < this.count; i++) {
+      if (this.life[i] < 0) continue;
+      top = i + 1;
+      const j = i * 3, t = this.age[i] / this.life[i];
       if (this.ground[i]) {
-        const g = terrainHeightFast(p[j], p[j + 2]) + 0.05;
+        const g = this.fl[i] + 0.05;
         if (p[j + 1] < g) { p[j + 1] = g; if (v[j + 1] < 0) v[j + 1] *= -0.2; v[j] *= 0.9; v[j + 2] *= 0.9; }
       }
       gPos[j] = p[j]; gPos[j + 1] = p[j + 1]; gPos[j + 2] = p[j + 2];
@@ -200,6 +211,7 @@ export class ParticleSystem {
     }
     this.count = top;
     this.geo.setDrawRange(0, top);
+    if (!top) return 0; // nada vivo: faixa de tamanho 0 faria o WebGL mandar o vetor INTEIRO (1 MB por quadro à toa)
     for (const name of ['position', 'aColor', 'aSize']) {
       const a = this.geo.attributes[name];
       a.clearUpdateRanges();

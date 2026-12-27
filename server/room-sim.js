@@ -2,6 +2,7 @@ import { fakeScene } from './headless.js';
 import { Player, PLAYER_TUNE } from '../src/player.js';
 import { createHealth } from '../src/health.js';
 import { createCombatCore } from '../src/combat/core.js';
+import { pressClick } from '../src/combat/press.js';
 import { createDummy } from '../src/combat/dummy.js';
 import { WEAPONS } from '../src/combat/weapons.js';
 import { spawnPoint, buildWorldLayout } from '../src/world/layout.js';
@@ -24,12 +25,20 @@ import { createMapCarver, CARVE_READONLY } from '../src/map/carve.js';
 import { bindQuestActions } from '../src/quests/actions.js';
 import { createTrainingSim } from '../src/training/sim.js';
 import { createRival } from '../src/training/rival.js';
+import { createTrainingCenter, DUEL_SETTINGS } from '../src/training/center-sim.js';
+import { createExplore, EXPLORE } from '../src/explore/sim.js';
+import { CHEST_TIERS, TRIALS } from '../src/world/wilds.js';
+import { DUEL_ID } from '../src/training/duel.js';
+import { GYM, MACHINES } from '../src/training/gym.js';
+import { noPowersAt } from '../src/world/shield.js';
 import { rivalStage } from '../src/quests/core.js';
 import { canUsePower, UNLOCK_DEFAULTS } from '../src/unlocks.js';
 import { abilityUnlocked, learnNode } from '../src/skilltree/core.js';
 import { normalizeCharacter, CHARACTER_DEFAULTS } from '../src/character/defaults.js';
 import { summonFor, summonAt } from '../src/summon.js';
+import { liftGo } from '../src/world/lifts.js';
 import { SHOP_SETTINGS, buyItem, useItem, createItemEffects } from '../src/shop/items.js';
+import { WARDROBE, PRICES as CLOTHES_PRICES, COLORS as CLOTHES_COLORS, CLOTHES, CLOTHES_IDS, buyClothes, wearClothes, ownedWear, cleanClothes } from '../src/wardrobe/items.js';
 import { createBandits } from '../src/bandits/index.js';
 import { applyBanditTypes } from '../src/bandits/defaults.js';
 import { PROGRESS_DEFAULTS, newProgress, addXp, addLevels, spend, refund, applyEffects, packProgress } from '../src/progress.js';
@@ -81,6 +90,7 @@ export class RoomSim {
     });
     this.dummy.life.netId = 'dummy';
     this.dummy.fighter.netId = 'dummy';
+    this.progressSettings = { ...PROGRESS_DEFAULTS }; // level e atributos: usado também pelos sistemas abaixo
     // sacos de pancada e bonecos que atacam (objetos do mapa, src/training/)
     this.training = createTrainingSim({ health: this.health, core: this.core, emit: (e) => this.emit(e) });
     this.training.sync(creatures?.map?.objects);
@@ -88,6 +98,9 @@ export class RoomSim {
     this.rival = createRival({ scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core, settings: this.training.settings, stepFighter: true,
       opponents: () => [...this.players.values()].map((p) => ({ fighter: p.fighter, stage: rivalStage(p.quests, this.quests.defs), wait: 9 })) });
     this.rival.sync(creatures?.map?.objects);
+    // Centro de Treino (subsolo da torre): aparelhos de Resistência e a Mestra Kaede
+    this.center = createTrainingCenter({ scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core, stepFighter: true,
+      xpSettings: this.progressSettings, who: (id) => this.players.get(id) || null, onProgress: (id) => { const p = this.players.get(id); if (p) this.emitProgress(p); }, emit: (e) => this.emit(e) });
 
     // mundo vivo e poderes
     const plist = () => [...this.players.values()];
@@ -110,7 +123,7 @@ export class RoomSim {
     const khPseudo = (k) => ({ id: k.netId, character: k.character, life: k.life, fighter: k.fighter });
     this.kheigars = createKheigars({
       scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core, forms: this.forms, dive: this.dive, stepFighter: true,
-      targets: () => [...this.players.values()].map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })),
+      targets: () => [...this.players.values()].filter((p) => !p.life.safe).map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })),
       castPower: (k, id, aim, dir) => this.powers.cast(khPseudo(k), { id, aim, dir }),
       powerUp: (k, on) => this.powers.powerUp(khPseudo(k), on, 'fire'),
       scaleOf: (b) => this.powers.powers.scaleOf(b),
@@ -126,7 +139,7 @@ export class RoomSim {
     this.bandits = createBandits({
       scene: fakeScene, colliders: this.colliders, health: this.health, combat: this.core, stepFighter: true,
       ...(creatures?.bandits ? { types: applyBanditTypes({}, creatures.bandits.types), spawns: creatures.bandits.spawns } : {}),
-      targets: () => [...this.players.values()].map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })),
+      targets: () => [...this.players.values()].filter((p) => !p.life.safe).map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })),
       castPower: (b, id, aim, dir) => this.powers.cast(khPseudo(b), { id, aim, dir }),
       emit: (ev) => {
         this.emit(ev);
@@ -142,6 +155,7 @@ export class RoomSim {
     this.sync.register('health', this.health.settings);
     this.sync.register('dummy', this.dummy.settings);
     this.sync.register('training', this.training.settings);
+    this.sync.register('gym', GYM); this.sync.register('duel', DUEL_SETTINGS); for (const m of MACHINES) this.sync.register('gym.' + m.id, m, ['need', 'power', 'grow', 'xp']); // Centro de Treino
     this.sync.register('weapons', WEAPONS);
     this.sync.register('day', this.day);
     this.sync.register('wind', wind, WIND_KEYS);
@@ -156,9 +170,9 @@ export class RoomSim {
     this.sync.register('bandits', this.bandits.settings);
     for (const [id, t] of Object.entries(this.bandits.types)) this.sync.register('bd.' + id, t);
     this.sync.register('shop', SHOP_SETTINGS);
+    this.sync.register('clothes', WARDROBE); this.sync.register('clothesPrices', CLOTHES_PRICES); this.sync.register('clothesColors', CLOTHES_COLORS); // roupas (src/wardrobe/)
     this.sync.register('mapCarve', this.carve.settings, Object.keys(this.carve.settings).filter((k) => !CARVE_READONLY.includes(k)));
     // level e atributos (progress.js): o servidor guarda o de cada jogador enquanto ele está na sala
-    this.progressSettings = { ...PROGRESS_DEFAULTS };
     this.sync.register('progress', this.progressSettings);
     this.unlockSettings = { ...UNLOCK_DEFAULTS }; // desbloqueio de poderes (src/unlocks.js)
     this.sync.register('unlocks', this.unlockSettings);
@@ -176,6 +190,9 @@ export class RoomSim {
     this.questData = quests?.data || null;
     this.quests.setDefs(this.questData);
     this.sync.register('quests', this.quests.settings);
+    // exploração (src/explore/): lugares descobertos, baús e corridas
+    this.explore = createExplore({ players: plist, xpSettings: this.progressSettings, emit: (e) => this.emit(e), onProgress: (p) => this.emitProgress(p), onQuests: (p) => this.emit({ k: 'quest', t: p.id, q: packQuests(p.quests) }) });
+    this.sync.register('explore', EXPLORE); for (const [k, v] of Object.entries(CHEST_TIERS)) this.sync.register('chest.' + k, v, ['xp', 'money']); for (const t of TRIALS) this.sync.register('trial.' + t.id, t, ['ouro', 'prata', 'xp', 'agi', 'money']);
     // golpes, esquivas e contra-ataques contam nas quests (tutorial)
     bindQuestActions(this.core, (f, kind, life) => { const p = plist().find((x) => x.fighter === f); if (p) this.quests.action(p, kind, life); });
     this.store = createSettingsStore();
@@ -191,9 +208,9 @@ export class RoomSim {
     this.core.on('slam', (f) => this.emit({ k: 'slam', a: f.netId, w: f.weapons.id, mv: f.moveId }));
     // agarrar (combat/fighter.js): efeitos para todos; quem foi agarrado segue a posição do servidor
     //   e: take | lift | lower | slam | throw | slamHit | throwHit | end (r = motivo)
-    this.core.on('grab', ({ e, reason, attacker, target, vel, lifted, air }) => {
+    this.core.on('grab', ({ e, reason, attacker, target, vel, lifted, air, stun, decay }) => {
       if (e === 'try') return; // a animação já vai na foto
-      this.emit({ k: 'cg', e, a: attacker.netId, t: target?.netId ?? null, ...(reason ? { r: reason } : {}), ...(lifted ? { l: 1 } : {}), ...(air ? { ar: 1 } : {}),
+      this.emit({ k: 'cg', e, a: attacker.netId, t: target?.netId ?? null, ...(reason ? { r: reason } : {}), ...(lifted ? { l: 1 } : {}), ...(air ? { ar: 1 } : {}), ...(stun != null ? { st: stun, dc: decay } : {}),
         ...(vel ? { v: [vel.x, vel.y, vel.z].map((x) => +x.toFixed(2)) } : {}) });
     });
     // bateu numa casa: ela sofre dano (e pode quebrar)
@@ -260,6 +277,7 @@ export class RoomSim {
     const p = this.players.get(id);
     if (!p) return;
     this.core.removeFighter(p.fighter);
+    this.center.leave(id); this.explore.leave(id);
     this.forms.forget(p.character);
     this.health.unregister(p.life);
     const i = this.colliders.indexOf(p.character.selfCollider);
@@ -305,7 +323,12 @@ export class RoomSim {
       case 'aim': this.powers.aim(p, c); break;
       case 'recast': this.powers.recast(p, String(c.id)); break;
       case 'release': this.powers.release(p, String(c.id)); break;
-      case 'talk': this.world.talk(p, c.i | 0, !!c.on); if (c.on) { const n = this.world.npcs.list[c.i | 0]; if (n) this.quests.talk(p, n.name); } break;
+      case 'talk': this.world.talk(p, c.i | 0, !!c.on); if (c.on) { const n = this.world.npcs.list[c.i | 0]; if (n) this.quests.talk(p, n.name, c.d ? false : undefined); } break;
+      case 'qh': { // puxou o assunto da quest e ouviu a resposta: confere o aldeão e a distância
+        const n = this.world.npcs.list[c.i | 0], pos = p.character.position;
+        if (n && !n.dead && !n.hidden && Math.hypot(n.pos.x - pos.x, n.pos.z - pos.z) < 7) this.quests.talk(p, n.name, String(c.id));
+        break;
+      }
       case 'qa': case 'qt': { // aceitar / entregar: confere o aldeão e a distância
         const n = this.world.npcs.list[c.i | 0];
         if (!n || n.dead || n.hidden) break;
@@ -316,30 +339,43 @@ export class RoomSim {
       case 'qx': this.quests.abandon(p, String(c.id)); break;
       case 'qk': this.quests.skip(p, String(c.id)); break; // pular o tutorial
       case 'qs': this.quests.sceneEnded(p, String(c.id)); break; // viu a cutscene que abre a quest
-      case 'pu': if (c.on && this.unlockSettings.enabled && !abilityUnlocked('powerUp', p.progress, p.quests, this.quests.defs)) break; // ainda não aprendeu (árvore)
+      case 'pu': if (c.on && noPowersAt(p.character.position)) break; // zona protegida (src/world/shield.js)
+        if (c.on && this.unlockSettings.enabled && !abilityUnlocked('powerUp', p.progress, p.quests, this.quests.defs)) break; // ainda não aprendeu (árvore)
         if (c.on && p.life.alive) this.quests.action(p, 'powerup'); this.powers.powerUp(p, !!c.on, String(c.e || 'fire').slice(0, 16)); break;
+      case 'resist': pressClick(p.life, this.core.settings); break; // clicou para se livrar da gravidade (combat/press.js)
       case 'form': if (!c.f) this.setForm(p, null); break; // o jogador só pode pedir para voltar
       case 'attr': if (spend(p.progress, String(c.id), this.progressSettings)) this.emitProgress(p); break;
       case 'cs': this.cutsceneSummon(p, c); break; // cutscene com "surgir criatura" (só as que existem na cena)
       case 'buy': { // loja: só perto de um vendedor daquela loja
-        const sid = String(c.s), pos = p.character.position;
-        const near = this.world.npcs.list.some((n) => n.def?.shop === sid && n.pos && Math.hypot(n.pos.x - pos.x, n.pos.z - pos.z) < 7);
+        const sid = String(c.s);
+        const near = this.nearShop(p, sid);
         const r = near ? buyItem(p.progress, sid, String(c.id), Math.max(1, Math.min(20, c.n | 0))) : { ok: false, msg: 'Chegue perto do vendedor.' };
         if (r.ok) this.emitProgress(p);
         this.emit({ k: 'shop', t: p.id, ok: r.ok ? 1 : 0, msg: r.msg });
         break;
       }
+      case 'lift': if (p.life.alive && !p.character.heldBy && liftGo(p.character.position, String(c.id), c.f | 0)) p.character.velocity.set(0, 0, 0); break; // elevador: só quem está na porta dele
       case 'use': {
         const r = useItem(p.progress, String(c.id), { life: p.life, health: this.health, effects: this.itemFx });
         if (r.ok) { if (r.effect === 'recharge') this.powers.resetCooldowns(p); this.emitProgress(p); }
         this.emit({ k: 'shop', t: p.id, ok: r.ok ? 1 : 0, msg: r.msg, effect: r.effect || '' });
         break;
       }
+      case 'explore': this.explore.command(p, c); break; // baús e corridas (src/explore/sim.js)
+      case 'gym': this.center.command(p.id, c); break; // Centro de Treino (src/training/center-sim.js)
       case 'learn': if (learnNode(String(c.id).slice(0, 60), p.progress, p.quests, this.quests.defs)) this.emitProgress(p); break; // árvore de habilidades
+      case 'cloth': case 'wear': { // roupas: comprar só no ateliê; trocar em qualquer lugar (se a sala deixar)
+        const near = this.nearShop(p, 'atelie'), buy = c.t === 'cloth';
+        const r = !p.life.alive ? { ok: false, msg: 'Agora não dá.' } : !near && (buy || !WARDROBE.anywhere) ? { ok: false, msg: 'Chegue perto do Noar, no ateliê.' }
+          : buy ? buyClothes(p.progress, String(c.id).slice(0, 40)) : wearClothes(p.progress, { r: typeof c.r === 'string' ? c.r.slice(0, 40) : undefined, c: typeof c.w === 'string' ? c.w.slice(0, 40) : undefined });
+        if (r.ok) { this.emitProgress(p); this.emitWear(p); }
+        this.emit({ k: 'cloth', t: p.id, ok: r.ok ? 1 : 0, msg: r.msg });
+        break;
+      }
       case 'char': { // personagem (src/character/): elemento (só os poderes dele) e aparência para os outros
         const ch = normalizeCharacter(c.c);
         if (!ch) break;
-        p.char = ch;
+        p.char = ch; ch.wear = ownedWear(p.progress);
         p.progress.element = ch.element;
         this.emitProgress(p);
         this.emit({ k: 'char', a: p.id, c: ch });
@@ -348,9 +384,13 @@ export class RoomSim {
     }
   }
 
+  nearShop(p, sid) { const pos = p.character.position; return this.world.npcs.list.some((n) => n.def?.shop === sid && n.pos && Math.hypot(n.pos.x - pos.x, n.pos.z - pos.z) < 7); }
+  emitWear(p) { if (p.char) { p.char.wear = ownedWear(p.progress); this.emit({ k: 'char', a: p.id, c: p.char }); } } // os outros veem a roupa nova
+
   lifeById(id) {
     if (id === 'dummy') return this.dummy.life;
     if (id === 'rival') return this.rival.life;
+    if (id === DUEL_ID) return this.center.duel.life;
     if (typeof id === 'string' && id[0] === 'T') return this.training.lifeById(id) || this.players.get(id)?.life || null;
     if (typeof id === 'string' && id[0] === 'B') return this.bandits.byNetId(id)?.life || null;
     if (typeof id === 'string' && id[0] === 'K') return this.kheigars.byNetId(id)?.life || null;
@@ -384,6 +424,7 @@ export class RoomSim {
     this.bandits.update(dt);
     this.itemFx.update(dt);
     this.rival.update(dt);
+    this.center.update(dt); this.explore.update(dt);
     this.training.update(dt);
     this.world.update(dt, { day: this.day });
     this.powers.update(dt);
@@ -392,6 +433,7 @@ export class RoomSim {
     this.forms.update(dt);
     this.health.applyMax();
     this.health.update(dt);
+    this.core.poise.tick(dt); // barras de resistência voltam com o tempo
     // hora do dia
     if (!this.day.paused) { this.day.time += (dt * 24) / Math.max(this.day.dayMinutes * 60, 1); if (this.day.time >= 24) this.day.time -= 24; }
   }
@@ -424,6 +466,7 @@ export class RoomSim {
     const d = this.dummy;
     e.push(packCharacter('dummy', 'd', d.life.name, d.character, d.fighter, d.life));
     const rv = this.rival;
+    const kd = this.center.duel; e.push(packCharacter(DUEL_ID, 'd', kd.life.name, kd.character, kd.fighter, kd.life));
     if (rv.active) e.push(packCharacter('rival', 'd', rv.life.name, rv.character, rv.fighter, rv.life));
     for (const k of this.kheigars.list) e.push({ ...packCharacter(k.netId, 'k', k.life.name, k.character, k.fighter, k.life), ...(k.enraged ? { rg: 1 } : {}) });
     for (const b of this.bandits.list) if (!b.hidden) e.push({ ...packCharacter(b.netId, 'b', b.life.name, b.character, b.fighter, b.life), ty: b.type });
@@ -510,13 +553,14 @@ export class RoomSim {
     if (p && msg.a === 'xp') { addXp(p.progress, n, this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'lv') { addLevels(p.progress, Math.round(n), this.progressSettings); this.emitProgress(p); return; }
     if (p && msg.a === 'money') { addMoney(p.progress, n); this.emitProgress(p); return; }
-    if (p && msg.a === 'lvReset') { const { money, element } = p.progress; p.progress = newProgress(); Object.assign(p.progress, { money, element }); this.emitProgress(p); return; }
+    if (p && msg.a === 'lvReset') { const { money, element, clothes, wear } = p.progress; p.progress = newProgress(); Object.assign(p.progress, { money, element, clothes, wear }); this.emitProgress(p); return; }
     if (p && String(msg.a).startsWith('form:')) { this.setForm(p, String(msg.a).slice(5) || null); return; } // painel: testar forma
     if (p && String(msg.a).startsWith('q:')) { this.questAdmin(p, String(msg.a).slice(2)); return; } // painel: quests
     if (msg.a === 'mapRebuild') { this.carve.restoreAll(); return; } // painel: reconstruir o mapa
     if (p && msg.a === 'refund') { refund(p.progress); this.emitProgress(p); return; }
     if (p && msg.a === 'tp' && [msg.x, msg.y, msg.z].every(Number.isFinite)) { p.character.position.set(+msg.x, +msg.y, +msg.z); p.character.velocity.set(0, 0, 0); return; } // painel: ir a um lugar
     if (msg.a === 'bdRespawn') { this.bandits.respawnAll(); return; } // painel → Bandidos
+    if (p && String(msg.a).startsWith('cloth:')) { const it = String(msg.a).slice(6), P = p.progress; P.clothes = it === '-' ? [] : cleanClothes([...(P.clothes || []), ...(it === '*' ? CLOTHES_IDS : [it, ...(CLOTHES[it]?.gives || [])])]); P.wear = ownedWear(P); this.emitProgress(p); this.emitWear(p); return; } // painel → Roupas (teste)
     if (p && String(msg.a).startsWith('item:')) { const it = String(msg.a).slice(5); p.progress.items = { ...(p.progress.items || {}), [it]: ((p.progress.items || {})[it] | 0) + 1 }; this.emitProgress(p); return; }
     // Kheigar (painel → Bosses → Kheigar)
     if (msg.a === 'khSpawn' && p) {
@@ -524,6 +568,7 @@ export class RoomSim {
       this.kheigars.spawn({ x: p.character.position.x + Math.sin(f) * d, z: p.character.position.z + Math.cos(f) * d }, f + Math.PI);
       return;
     }
+    if (msg.a === 'khPlay') { for (const k of this.kheigars.list) if (k.life.alive && typeof msg.id === 'string') k.director.play(msg.id); return; }
     if (msg.a === 'khClear') { this.kheigars.clear(); return; }
     if (msg.a === 'khHurt') { for (const k of this.kheigars.list) if (k.life.alive) this.health.damage(k.life, k.life.maxHp * Math.max(0, Math.min(1, +msg.n || 0.2))); return; }
     if (msg.a === 'bringDummy' && p) {

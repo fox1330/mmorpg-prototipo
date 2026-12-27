@@ -1,7 +1,11 @@
+import { createPropCull } from './map/prop-cull.js';
+import { onTerrain } from './world/terrain-edits.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terrainHeight, WORLD_HALF, cityK } from './terrain.js';
 import { wind, GUST_GLSL } from './wind.js';
+import { pineTree, leafyTree, leafMat as leafyMat, leafDepth as leafyDepth, windyWood } from './look/foliage.js';
+import { surf } from './look/surf.js';
 
 // ---------------------------------------------------------------------------
 // Árvores procedurais: tronco + galhos recursivos + tufos de folhas.
@@ -16,95 +20,6 @@ function makeRng(seed) {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
-
-// Segmento de galho (cilindro afunilado) de `start` na direção `dir`
-function branchGeo(start, dir, length, r0, r1, segments = 1) {
-  const g = new THREE.CylinderGeometry(r1, r0, length, 7, segments, false);
-  g.deleteAttribute('uv');
-  g.translate(0, length / 2, 0);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, dir));
-  g.translate(start.x, start.y, start.z);
-  return g;
-}
-
-// Tufo de folhas: vários quads com normais apontando para fora do centro do tufo
-// (dá volume de copa na iluminação) e cor levemente variada por folha.
-function leafClusterGeo(center, radius, count, rng) {
-  const geos = [];
-  const tmpColor = new THREE.Color();
-  for (let i = 0; i < count; i++) {
-    const size = 0.45 + rng() * 0.3;
-    const g = new THREE.PlaneGeometry(size, size);
-    g.deleteAttribute('uv');
-    // uv manual (o quad inteiro mapeia a textura da folha)
-    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2));
-    g.rotateZ(rng() * Math.PI * 2);
-    g.rotateX(rng() * Math.PI * 2);
-    g.rotateY(rng() * Math.PI * 2);
-    // posição aleatória dentro de um elipsoide
-    const u = rng() * Math.PI * 2, v = Math.acos(2 * rng() - 1), r = radius * Math.cbrt(rng());
-    const off = new THREE.Vector3(Math.sin(v) * Math.cos(u) * r, Math.cos(v) * r * 0.7, Math.sin(v) * Math.sin(u) * r);
-    g.translate(center.x + off.x, center.y + off.y, center.z + off.z);
-
-    const n = off.clone().normalize();
-    if (n.lengthSq() < 0.01) n.set(0, 1, 0);
-    n.y = n.y * 0.6 + 0.4; n.normalize(); // puxa um pouco pra cima: copa iluminada por cima
-    const nrm = g.attributes.normal;
-    for (let k = 0; k < nrm.count; k++) nrm.setXYZ(k, n.x, n.y, n.z);
-
-    tmpColor.setHSL(0.24 + rng() * 0.07, 0.55 + rng() * 0.2, 0.26 + rng() * 0.12);
-    const cols = [];
-    for (let k = 0; k < 4; k++) cols.push(tmpColor.r, tmpColor.g, tmpColor.b);
-    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-    // centro da folha: no shader ela gira inteira em volta dele, sem deformar
-    const c = center.clone().add(off);
-    g.setAttribute('aLeaf', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [c.x, c.y, c.z]), 3));
-    geos.push(g);
-  }
-  return geos;
-}
-
-function buildTreeTemplate(seed) {
-  const rng = makeRng(seed);
-  const wood = [];
-  const leaves = [];
-
-  const trunkH = 2.6 + rng() * 1.6;
-  const trunkR = 0.22 + rng() * 0.08;
-  const lean = new THREE.Vector3((rng() - 0.5) * 0.12, 1, (rng() - 0.5) * 0.12).normalize();
-  wood.push(branchGeo(new THREE.Vector3(0, -0.3, 0), lean, trunkH + 0.3, trunkR * 1.25, trunkR * 0.75, 8)); // subdividido para curvar com o vento
-  const trunkTop = lean.clone().multiplyScalar(trunkH + 0.3).add(new THREE.Vector3(0, -0.3, 0));
-
-  // Galhos recursivos
-  function grow(start, dir, length, radius, depth) {
-    const end = start.clone().addScaledVector(dir, length);
-    wood.push(branchGeo(start, dir, length, radius, radius * 0.65));
-    if (depth === 0) {
-      leaves.push(...leafClusterGeo(end, 1.1 + rng() * 0.5, 65, rng));
-      return;
-    }
-    const kids = depth === 2 ? 4 + Math.floor(rng() * 2) : 2 + Math.floor(rng() * 2);
-    const phase = rng() * Math.PI * 2;
-    for (let i = 0; i < kids; i++) {
-      const az = phase + (i / kids) * Math.PI * 2 + (rng() - 0.5) * 0.6;
-      const tilt = (depth === 2 ? 0.55 : 0.45) + rng() * 0.45;
-      const side = new THREE.Vector3(Math.cos(az), 0, Math.sin(az));
-      const nd = dir.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(side, Math.sin(tilt));
-      nd.y += 0.25; // galhos tendem a subir
-      nd.normalize();
-      // galhos nascem um pouco abaixo da ponta do pai, para parecer natural
-      const from = start.clone().lerp(end, 0.7 + rng() * 0.3);
-      grow(from, nd, length * (0.62 + rng() * 0.15), radius * 0.62, depth - 1);
-    }
-  }
-  grow(trunkTop.clone().addScaledVector(lean, -0.6), lean, 1.6 + rng() * 0.6, trunkR * 0.75, 2);
-  // tufo central no topo para fechar a copa
-  leaves.push(...leafClusterGeo(trunkTop.clone().add(new THREE.Vector3(0, 1.6, 0)), 1.9, 130, rng));
-
-  const woodGeo = mergeGeometries(wood);
-  const leafGeo = mergeGeometries(leaves);
-  return { woodGeo, leafGeo };
-}
 
 // Textura de folha desenhada em canvas (formato de folha com nervura)
 export function makeLeafTexture() {
@@ -128,102 +43,18 @@ export function makeLeafTexture() {
   return t;
 }
 
-// Injeta o vento no shader de um material padrão (e no de profundidade, para a sombra balançar junto)
-function addWind(material, { leaves }) {
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, wind.uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        uniform float uWindTime;
-        uniform float uWindStrength;
-        uniform vec2 uWindDir;
-        ${leaves ? 'attribute vec3 aLeaf;' : ''}
-        ${GUST_GLSL}`)
-      .replace('#include <project_vertex>', `
-        vec4 wpos = vec4(transformed, 1.0);
-        #ifdef USE_INSTANCING
-          wpos = instanceMatrix * wpos;
-          vec3 base = instanceMatrix[3].xyz;
-        #else
-          vec3 base = vec3(0.0);
-        #endif
-        wpos = modelMatrix * wpos;
-        {
-          float hgt = max(wpos.y - base.y, 0.0);
-          float ph = base.x * 0.13 + base.z * 0.09;
-          vec2 wd = normalize(uWindDir);
-          float gust = sin(dot(base.xz, wd) * 0.06 - uWindTime * 1.1) * 0.5 + 0.5;
-          float sway = sin(uWindTime * 1.7 + ph) * 0.35 + sin(uWindTime * 2.9 + ph * 1.7) * 0.15;
-          vec2 gst = gustOffset(base.xz, uWindTime * 2.0);
-          // inclinação pedida (rad) somando vento, rajada local e ondas de choque
-          vec2 push = wd * uWindStrength * (0.35 + gust * 0.65 + sway) * 0.033
-                    + vec2(-wd.y, wd.x) * sin(uWindTime * 1.3 + ph) * 0.012 * uWindStrength
-                    + gst * 0.036;
-          float raw = length(push);
-          if (raw > 0.0001) {
-            // teto suave: por mais forte que seja a força, a árvore não passa de MAX_LEAN.
-            // O tronco curva e a copa (acima dele) gira inteira, sem esticar.
-            const float MAX_LEAN = 0.35;
-            float ang = MAX_LEAN * tanh(raw / MAX_LEAN) * smoothstep(0.0, 3.5, hgt);
-            vec2 dir = push / raw;
-            vec3 rel = wpos.xyz - base;
-            float u = dot(rel.xz, dir);
-            float c = cos(ang), s = sin(ang);
-            wpos.xz += dir * (u * c + rel.y * s - u);
-            wpos.y = base.y + rel.y * c - u * s;
-          }
-          ${leaves ? `
-          // folhas: quanto mais vento (ou rajada/onda), mais elas se agitam
-          float blow = length(gst);
-          float k = clamp(uWindStrength * 0.35 + blow * 0.25, 0.0, 1.5);
-          // fase própria de cada folha e fase do ramo (folhas vizinhas balançam juntas)
-          float lp = dot(aLeaf, vec3(7.3, 5.1, 9.7));
-          float bp = dot(aLeaf, vec3(1.1, 0.8, 0.9)) + ph;
-          // 1) a folha gira inteira em volta do próprio centro (não deforma)
-          vec3 axis = normalize(vec3(sin(lp), cos(lp * 1.7), sin(lp * 2.3 + 1.0)));
-          float flap = (sin(uWindTime * 5.0 + lp) * 0.7 + sin(uWindTime * 8.3 + lp * 1.9) * 0.3) * k
-                     + sin(uWindTime * 14.0 + lp) * min(blow * 0.3, 0.6);
-          vec3 r = transformed - aLeaf;
-          vec3 turned = r * cos(flap) + cross(axis, r) * sin(flap) + axis * dot(axis, r) * (1.0 - cos(flap));
-          // 2) o ramo balança na direção do vento e sobe/desce
-          float wave = sin(uWindTime * 2.3 - bp * 1.6) + sin(uWindTime * 3.7 + bp * 2.4) * 0.5;
-          vec3 bough = vec3(wd.x * wave, sin(uWindTime * 3.1 + bp * 1.3) * 0.7, wd.y * wave) * 0.13 * k;
-          vec3 move = turned - r;
-          #ifdef USE_INSTANCING
-            move = mat3(instanceMatrix) * move;
-          #endif
-          wpos.xyz += move + bough;` : ''}
-        }
-        vec4 mvPosition = viewMatrix * wpos;
-        gl_Position = projectionMatrix * mvPosition;
-      `);
-    if (leaves) {
-      // As normais das folhas apontam para fora da copa; não inverter no verso do quad
-      shader.fragmentShader = shader.fragmentShader.replace(
-        'float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;',
-        'float faceDirection = 1.0;',
-      );
-    }
-  };
-  material.customProgramCacheKey = () => (leaves ? 'wind-leaves' : 'wind-wood');
-}
-
-export function createTrees({ count = 140, templates = 4, avoid = [] } = {}) {
+const WHITE = new THREE.Color(1, 1, 1);
+export function createTrees({ count = 140, templates = 4, avoid = [], forest = null } = {}) {
+  const woods = createPropCull();
   const group = new THREE.Group();
   const colliders = [];
 
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x8a6646, roughness: 0.95 });
-  addWind(barkMat, { leaves: false });
-  const barkDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  addWind(barkDepth, { leaves: false });
-
-  const leafTex = makeLeafTexture();
-  const leafMat = new THREE.MeshStandardMaterial({
-    map: leafTex, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85,
-  });
-  addWind(leafMat, { leaves: true });
-  const leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: 0.5 });
-  addWind(leafDepth, { leaves: true });
+  // servidor (sem tela): só posições e colisores
+  const draw = typeof HTMLCanvasElement !== 'undefined';
+  const barkMat = draw && surf(windyWood(new THREE.MeshStandardMaterial({ color: 0x8a7460, roughness: 0.95 })), 'casca');
+  const barkDepth = draw && windyWood(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+  const leafMat = draw && leafyMat(), leafDepth = draw && leafyDepth();
+  const KIND = [{ H: 9, R: 3.1 }, { H: 7.4, R: 2.7, trunk: 2.2, hue: 0.1 }, { H: 11, R: 3.4, trunk: 3.4, r0: 0.26, cards: 230 }, { H: 8, R: 3.3, trunk: 2.1, hue: 0.22, cards: 210 }];
 
   // Posições: bosques (clusters) + árvores isoladas
   const rng = makeRng(98765);
@@ -258,12 +89,10 @@ export function createTrees({ count = 140, templates = 4, avoid = [] } = {}) {
   const p = new THREE.Vector3();
 
   for (let t = 0; t < templates; t++) {
-    const { woodGeo, leafGeo } = buildTreeTemplate(1000 + t * 7919);
+    const T = draw ? leafyTree(1000 + t * 7919, KIND[t % KIND.length]) : null, woodGeo = T?.wood, leafGeo = T?.leaf;
     const list = perTemplate[t];
-    const wood = new THREE.InstancedMesh(woodGeo, barkMat, list.length);
-    const leaf = new THREE.InstancedMesh(leafGeo, leafMat, list.length);
-    wood.customDepthMaterial = barkDepth;
-    leaf.customDepthMaterial = leafDepth;
+    const wood = draw && new THREE.InstancedMesh(woodGeo, barkMat, list.length), leaf = draw && new THREE.InstancedMesh(leafGeo, leafMat, list.length);
+    if (draw) { wood.customDepthMaterial = barkDepth; leaf.customDepthMaterial = leafDepth; }
     list.forEach((s, i) => {
       const s0 = 0.85 + rng() * 0.5;
       sc.set(s0, s0 * (0.9 + rng() * 0.2), s0);
@@ -271,11 +100,10 @@ export function createTrees({ count = 140, templates = 4, avoid = [] } = {}) {
       q.setFromAxisAngle(UP, rng() * Math.PI * 2);
       p.set(s.x, terrainHeight(s.x, s.z), s.z);
       m.compose(p, q, sc);
-      wood.setMatrixAt(i, m);
-      leaf.setMatrixAt(i, m);
+      if (draw) { wood.setMatrixAt(i, m); leaf.setMatrixAt(i, m); }
       colliders.push({ x: s.x, z: s.z, r: 0.3 * s0, h: 10 * s0 });
     });
-    for (const mesh of [wood, leaf]) {
+    if (draw) for (const mesh of [wood, leaf]) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
@@ -283,5 +111,36 @@ export function createTrees({ count = 140, templates = 4, avoid = [] } = {}) {
       group.add(mesh);
     }
   }
-  return { group, colliders };
+  // floresta (src/world/wilds.js): árvores altas e juntas, divididas em pedaços para a câmera só desenhar o que vê
+  if (forest) {
+    const fr = makeRng(forest.seed), F = [], near = new Map(), key = (x, z) => Math.floor(x / 12) + ',' + Math.floor(z / 12);
+    const put = (s) => { const k = key(s.x, s.z); if (!near.has(k)) near.set(k, []); near.get(k).push(s); };
+    for (const s of spots) put({ ...s, r: 0 }); const big = [];
+    for (const a of avoid) if (forest.parts.some((p) => Math.hypot(a.x - p.x, a.z - p.z) < Math.max(p.rx, p.rz) + (a.r || 0) + 5)) big.push(a);
+    const area = forest.parts.map((p) => p.rx * p.rz), all = area.reduce((a, b) => a + b, 0);
+    for (let g = 0; g < forest.count * 30 && F.length < forest.count; g++) {
+      let w = fr() * all, pi = 0; while (pi < area.length - 1 && (w -= area[pi]) > 0) pi++; const pt = forest.parts[pi];
+      const a = fr() * Math.PI * 2, r = Math.sqrt(fr()), x = pt.x + Math.cos(a) * r * pt.rx, z = pt.z + Math.sin(a) * r * pt.rz, gap = forest.gap * (0.8 + fr() * 0.6 + r * r * 0.4);
+      if (big.some((q) => Math.hypot(q.x - x, q.z - z) < (q.r || 0) + 1.2)) continue; let bad = false;
+      for (let i = -1; i < 2 && !bad; i++) for (let j = -1; j < 2 && !bad; j++) for (const s of near.get(key(x + i * 12, z + j * 12)) || []) if (Math.hypot(s.x - x, s.z - z) < gap) { bad = true; break; }
+      if (bad) continue; if (Math.abs(x) > WORLD_HALF - 3 || cityK(x, z) > 0.02 || terrainHeight(x, z) > 26) continue; const s = { x, z, k: fr() < pt.pine ? 3 : Math.floor(fr() * 3), s: 0.85 + fr() * 0.45, ry: fr() * 6.283, h: 0.92 + fr() * 0.22 }; F.push(s); put(s);
+    }
+    const TK = [{ H: 15, R: 4, trunk: 5.6, r0: 0.42, cards: 250, size: 1.05, hue: 0.06 }, { H: 18, R: 4.4, trunk: 7.4, r0: 0.52, cards: 270, size: 1.15 }, { H: 11.5, R: 3.8, trunk: 3.8, r0: 0.32, cards: 220, size: 0.95, hue: 0.16 }, { H: 20, R: 3.5, r0: 0.36, cards: 250, pine: true }];
+    const NEAR = 95; // daqui para longe: a mesma árvore com menos placas (maiores)
+    TK.forEach((kd, k) => {
+      const make = (o) => (kd.pine ? pineTree(4200 + k * 977, o) : leafyTree(4200 + k * 977, o)), T = draw ? make(kd) : null;
+      const L = F.filter((s) => s.k === k); for (const s of L) colliders.push({ x: s.x, z: s.z, r: kd.r0 * 1.35 * s.s, h: kd.H * s.s });
+      if (!draw || !L.length) return;
+      const F2 = make({ ...kd, cards: Math.round(kd.cards * 0.3), size: (kd.size || 0.85) * 1.72 }), MS = L.map((s) => new THREE.Matrix4().compose(p.set(s.x, terrainHeight(s.x, s.z), s.z), q.setFromAxisAngle(UP, s.ry), sc.set(s.s, s.s * s.h, s.s))), W = L.map(() => WHITE);
+      for (const [Q, reach, from] of [[T, NEAR, 0], [F2, 1e5, NEAR]]) {
+      const meshes = [[Q.wood, barkMat, barkDepth], [Q.leaf, leafMat, leafDepth]].map(([geo, mt, dm]) => { const mesh = new THREE.InstancedMesh(geo, mt, L.length); mesh.customDepthMaterial = dm; mesh.castShadow = !from; mesh.receiveShadow = true; return mesh; });
+      // só as árvores na tela (ou na sombra perto do jogador) vão para a placa de vídeo: map/prop-cull.js
+      const K = woods.kind(meshes, MS, W, reach, from);
+      for (const mesh of meshes) { mesh.instanceColor = null; mesh.userData.culled = K; group.add(mesh); }
+      }
+    });
+  }
+  // terreno editado: as árvores acompanham o chão
+  if (draw) onTerrain((r) => { if (r.live) return; for (const { userData: { culled: K } } of group.children) if (K) for (let i = 0; i < K.n; i++) { const x = K.M[i * 16 + 12], z = K.M[i * 16 + 14]; if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) { const y = terrainHeight(x, z); K.S[i * 4 + 1] += y - K.M[i * 16 + 13]; K.M[i * 16 + 13] = y; K.dirty = true; } } for (const mesh of group.children) { if (mesh.userData.culled) continue; let hit = false; for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); const x = m.elements[12], z = m.elements[14]; if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) { m.elements[13] = terrainHeight(x, z); mesh.setMatrixAt(i, m); hit = true; } } if (hit) mesh.instanceMatrix.needsUpdate = true; } });
+  return { group, colliders, cull: woods.update, all: woods.all };
 }

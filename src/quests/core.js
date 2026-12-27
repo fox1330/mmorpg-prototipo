@@ -13,7 +13,7 @@
 // Objetivos (todos ao mesmo tempo, em qualquer ordem):
 //   { type: 'kill',    target: 'animal:sheep', name: 'Ovelha' (só para mostrar), count: 3 }
 //       target = id do tipo de criatura (life.typeId no health.js):
-//         'animal:sheep|cow|ox' · 'npc:<id do NPC>' · 'werewolf' · 'boss:<id do boss>' · 'creature:<id do catálogo>'
+//         'animal:sheep|cow|ox' · 'npc:<id do NPC>' · 'werewolf' (se ligado) · 'bandit:<tipo>' · 'boss:<id do boss>' · 'creature:<id do catálogo>'
 //         grupos: 'animal:*' · 'npc:*' · 'boss:*' (inclui criaturas do catálogo marcadas como boss) · 'creature:*' · 'any'
 //       (formato antigo, sem target: kind 'animal'|'npc'|'werewolf'|'creature'|'boss' + name)
 //   { type: 'talk',    npc: 'Seu Joaquim' }
@@ -43,6 +43,7 @@
 
 import { ECONOMY, formatMoney, addMoney } from '../economy/index.js';
 import { normalizeSummons } from '../summon.js';
+import { WEREWOLF_ENABLED, WEREWOLF_STANDIN } from '../werewolf-switch.js';
 
 export const QUEST_DEFAULTS = {
   enabled: true,
@@ -74,6 +75,8 @@ function normObjective(o) {
 }
 function normBase(o) {
   const type = OBJ_TYPES.includes(o?.type) ? o.type : 'kill';
+  // lobisomem desligado: o alvo vira um bandido (quest antiga não pode ficar impossível)
+  if (type === 'kill' && !WEREWOLF_ENABLED && (o.target === 'werewolf' || (!o.target && o.kind === 'werewolf'))) o = { ...o, kind: 'animal', ...WEREWOLF_STANDIN };
   if (type === 'kill') return { type, target: str(o.target), kind: str(o.kind, 'animal'), name: str(o.name), count: Math.max(1, num(o.count, 1) | 0), label: str(o.label) };
   if (type === 'talk') return { type, npc: str(o.npc, 'Seu Joaquim'), count: 1, label: str(o.label) };
   if (type === 'goto') return { type, x: num(o.x, 0), z: num(o.z, 0), r: Math.max(0.5, num(o.r, 6)), count: 1, label: str(o.label, 'Lugar marcado') };
@@ -202,7 +205,7 @@ const each = (st, defs, fn) => {
   for (const d of defs) {
     const a = st.active[d.id];
     if (!a) continue;
-    for (const i of activeObjectives(st, d)) if (fn(d.objectives[i], a, i)) changed = true; // em ordem: só os da vez contam
+    for (const i of activeObjectives(st, d)) if (fn(d.objectives[i], a, i, d)) changed = true; // em ordem: só os da vez contam
   }
   return changed;
 };
@@ -231,8 +234,10 @@ export function onKill(st, defs, life) {
 export function onAction(st, defs, action, life = null) {
   return each(st, defs, (o, a, i) => (o.type === 'action' && o.action === action && (!o.target || (life && targetMatches(o.target, life))) ? (a.c[i] = (a.c[i] | 0) + 1, true) : false));
 }
-export function onTalk(st, defs, npcName) {
-  return each(st, defs, (o, a, i) => (o.type === 'talk' && sameName(o.npc, baseName(npcName)) ? (a.c[i] = 1, true) : false));
+// said: undefined = conta tudo (navegador antigo) · false = só os sem resposta ("say"), ao abrir a conversa
+//       '<id da quest>' = o jogador puxou o assunto dessa quest e ouviu a resposta
+export function onTalk(st, defs, npcName, said = undefined) {
+  return each(st, defs, (o, a, i, d) => (o.type === 'talk' && (said === undefined || (said === false ? !o.say : d.id === said)) && sameName(o.npc, baseName(npcName)) ? (a.c[i] = 1, true) : false));
 }
 export function onPos(st, defs, pos) {
   return each(st, defs, (o, a, i) => {

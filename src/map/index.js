@@ -6,9 +6,20 @@ import { loadCreatureAssets } from '../creatures/view.js';
 import { TRAINING_TYPES } from '../training/sim.js';
 import { buildTraining } from '../training/view.js';
 import { groundMesh, drapeGround } from './ground.js';
-import { normalizeMap, applyMapColliders, updateObjectColliders } from './defaults.js';
+import { normalizeMap, applyMapColliders, updateObjectColliders, isProp } from './defaults.js';
+import { propParts, PROP_SIZE } from '../look/props.js';
+import '../look/props-int.js';
+import { signMesh } from '../look/sign.js';
 import { createMapCarver } from './carve.js';
+import { createLawn } from '../look/lawn.js';
+import { setTerrain } from '../world/terrain-edits.js';
+import { liftParts, setLifts } from '../world/lifts.js';
 import { voxelGeometry, createDebris } from './carve-view.js';
+import { lookMaterial, setMapNight, setLookTime, toneOf, batchMaterial } from '../look/facade.js';
+import { createVoxelPool } from './voxel-pool.js';
+import { createPropCull } from './prop-cull.js';
+import { fitGeometry, fitVoxels, glassInner, FIT_ATTRS } from '../look/facade-fit.js';
+import { isGlass, resetFit, GLASS_THIN } from '../look/facade-grid.js';
 
 // ---------------------------------------------------------------------------
 // Objetos do mapa no jogo (navegador): desenha e põe as colisões.
@@ -57,118 +68,19 @@ const GEO = {
   ramp: rampGeometry(),
 };
 
-// ---------- materiais (compartilhados por cor + quadriculado + acabamento) ----------
-// noite: janelas acendem (0 = dia, 1 = noite) — setMapNight(n) a cada quadro
-const NIGHT = { value: 0 };
-export function setMapNight(n) { NIGHT.value = n; }
-const LOOK_GLSL = {
-  // fachada detalhada (só shader): janelas com moldura, divisória, peitoril e reflexo; laje saliente
-  // entre andares; pilares; térreo com vitrines, porta e toldo; sujeira perto do chão. Estilo do prédio
-  // (largura das janelas, cor do toldo, moldura) sorteado pela cor dele. À noite algumas janelas acendem.
-  janelas: `{
-    vec3 n = normalize(vMapN);
-    float bh = fract(sin(dot(diffuseColor.rgb, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-    if (abs(n.y) < 0.5) {
-      vec2 t = normalize(vec2(-n.z, n.x));
-      float u = dot(vMapW.xz, t), v = vMapW.y - 0.5;
-      float W = mix(2.2, 3.1, bh), FH = 3.2;
-      vec2 cell = vec2(floor(u / W), floor(v / FH));
-      vec2 f = vec2(fract(u / W), fract(v / FH));
-      vec2 aa = fwidth(vec2(u / W, v / FH)) * 1.2;
-      float h = fract(sin(dot(cell + floor(vMapW.xz * 0.05), vec2(12.9898, 78.233))) * 43758.5453);
-      float h2 = fract(h * 17.31 + bh * 3.7);
-      vec3 wall = diffuseColor.rgb;
-      vec3 frameC = mix(vec3(0.16, 0.16, 0.17), vec3(0.86, 0.85, 0.82), step(0.5, fract(bh * 5.3)));
-      vec3 col = wall;
-      vec3 glow = vec3(0.0);
-      // pilar a cada 3 janelas
-      float pil = step(mod(cell.x, 3.0), 0.5) * (1.0 - smoothstep(0.1 - aa.x, 0.1 + aa.x, f.x));
-      col *= 1.0 - pil * 0.1;
-      if (v >= FH) {
-        // laje saliente (clara) e a sombra logo abaixo dela
-        float ledge = 1.0 - smoothstep(0.055 - aa.y, 0.055 + aa.y, f.y);
-        float shade = smoothstep(0.93 - aa.y, 0.93 + aa.y, f.y);
-        col = mix(col, wall * 1.12 + 0.05, ledge);
-        col *= 1.0 - shade * 0.12;
-        float ix = mix(0.17, 0.27, fract(bh * 9.1));
-        float fr = mapBox(f, vec2(ix - 0.03, 0.25), vec2(1.0 - ix + 0.03, 0.86), aa);   // moldura
-        float gl = mapBox(f, vec2(ix, 0.28), vec2(1.0 - ix, 0.83), aa);                  // vidro
-        float sill = mapBox(f, vec2(ix - 0.05, 0.215), vec2(1.0 - ix + 0.05, 0.255), aa); // peitoril
-        float wy = clamp((f.y - 0.28) / 0.55, 0.0, 1.0), wx = clamp((f.x - ix) / (1.0 - 2.0 * ix), 0.0, 1.0);
-        // divisória no meio e travessa em cima
-        float mull = (1.0 - smoothstep(0.018, 0.018 + aa.x * 2.0, abs(wx - 0.5))) + (1.0 - smoothstep(0.02, 0.02 + aa.y * 2.0, abs(wy - 0.74)));
-        vec3 glass = mix(vec3(0.12, 0.17, 0.24), vec3(0.3, 0.4, 0.5), h * 0.6) * (0.7 + 0.6 * wy);
-        glass = mix(glass, vec3(0.62, 0.56, 0.46) * 0.55, step(h2, 0.22) * smoothstep(0.62, 0.7, abs(wx - 0.5) * 2.0)); // cortina
-        col = mix(col, wall * 1.2 + 0.08, sill);
-        col = mix(col, frameC, fr);
-        col = mix(col, glass, gl * (1.0 - min(mull, 1.0)));
-        glow = gl * (1.0 - min(mull, 1.0)) * step(0.45, h) * uMapNight * mix(vec3(1.0, 0.76, 0.42), vec3(0.55, 0.7, 1.0), step(0.85, h2)) * 1.6;
-      } else if (v >= 0.0) {
-        // térreo: vitrine, porta a cada 4 vãos, toldo colorido
-        float door = step(abs(mod(cell.x, 4.0) - 1.0), 0.5);
-        vec3 awn = mix(mix(vec3(0.55, 0.16, 0.14), vec3(0.14, 0.38, 0.22), step(0.33, bh)), vec3(0.16, 0.26, 0.5), step(0.66, bh));
-        float aw = mapBox(f, vec2(-1.0, 0.8), vec2(2.0, 0.92), aa);
-        float fr = mapBox(f, vec2(0.04, 0.0), vec2(0.96, 0.78), aa);
-        float gl = door > 0.5 ? mapBox(f, vec2(0.3, 0.0), vec2(0.7, 0.7), aa) : mapBox(f, vec2(0.07, 0.12), vec2(0.93, 0.75), aa);
-        vec3 shop = mix(vec3(0.1, 0.12, 0.14), vec3(0.24, 0.27, 0.3), clamp(f.y / 0.75, 0.0, 1.0));
-        col = mix(col, frameC * 0.6, fr);
-        col = mix(col, door > 0.5 ? vec3(0.2, 0.15, 0.11) : shop, gl);
-        col = mix(col, awn * (0.85 + 0.15 * step(0.5, fract(u * 1.6))), aw); // listras do toldo
-        glow = gl * uMapNight * step(0.25, h) * vec3(1.0, 0.85, 0.6) * (door > 0.5 ? 0.4 : 1.2);
-      }
-      // sujeira: mais escuro perto do chão e manchas leves
-      float dirt = (1.0 - smoothstep(0.0, 1.6, v)) * 0.16 + (fract(sin(dot(floor(vec2(u * 0.7, v * 0.35)), vec2(41.3, 289.1))) * 9871.13) - 0.5) * 0.05;
-      diffuseColor.rgb = col * (1.0 - dirt);
-      mapGlow = glow;
-    } else {
-      // telhado: brita com manchas, mureta mais escura nas bordas não dá para saber aqui (sem coords locais)
-      float g1 = fract(sin(dot(floor(vMapW.xz * 4.0), vec2(12.9898, 78.233))) * 43758.5453);
-      float g2 = fract(sin(dot(floor(vMapW.xz * 0.35), vec2(39.1, 11.7))) * 9137.1);
-      diffuseColor.rgb *= 0.66 + g1 * 0.1 + g2 * 0.08;
-    }
-  }`,
-  asfalto: `{ float h = fract(sin(dot(floor(vMapW.xz * 3.0), vec2(12.9898, 78.233))) * 43758.5453); diffuseColor.rgb *= 0.9 + h * 0.14; }`,
-  calcada: `{ vec2 g = abs(fract(vMapW.xz / 1.2 - 0.5) - 0.5) * 1.2; vec2 w = fwidth(vMapW.xz) * 1.3; float l = 1.0 - smoothstep(0.0, 1.0, min(g.x / w.x, g.y / w.y)); diffuseColor.rgb *= 1.0 - l * 0.25; }`,
-  grama: `{ float h = fract(sin(dot(floor(vMapW.xz * 2.0), vec2(12.9898, 78.233))) * 43758.5453); diffuseColor.rgb *= 0.85 + h * 0.25; }`,
-  faixa: `{ float d = step(0.5, fract((vMapW.x + vMapW.z) / 4.0)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.2, 0.22), d); }`,
-  telhado: `{ float r = fract(vMapW.y * 3.0 + (vMapW.x + vMapW.z) * 0.0); float l = smoothstep(0.75, 0.95, r); diffuseColor.rgb *= 1.0 - l * 0.22; }`,
-  agua: `{ float w = sin(vMapW.x * 1.3 + vMapW.z * 0.7) * sin(vMapW.z * 1.1 - vMapW.x * 0.4); diffuseColor.rgb *= 0.92 + w * 0.08; }`,
-};
-// dentro da cratera: concreto quebrado (mais escuro, manchado, sem janelas)
-const CUT_GLSL = `{ float h = fract(sin(dot(floor(vMapW * 2.3), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.57), 0.6) * (0.78 + h * 0.22); }`;
-// interior do prédio oco: reboco nas paredes, piso de tábuas e teto claro. SEM luz própria: recebe a luz
-// e a sombra do mundo como o resto (de dia, claro onde o sol entra pelo buraco; à noite, escuro)
-const ROOM_GLSL = `{ vec3 n = normalize(vMapN); vec3 c;
-  if (n.y > 0.5) { float t = mapLine(vMapW, 1.6, 1.0); c = vec3(0.55, 0.43, 0.32) * (1.0 - t * 0.3); }
-  else if (n.y < -0.5) c = vec3(0.9, 0.89, 0.86);
-  else c = mix(diffuseColor.rgb, vec3(0.86, 0.82, 0.74), 0.75);
-  diffuseColor.rgb = c * 0.85; }`;
-const matCache = new Map();
-function greyMaterial(color, grid, look = '') {
-  const key = `${String(color).toLowerCase()}|${grid ? 1 : 0}|${look}`;
-  let m = matCache.get(key);
-  if (m) return m;
-  const L = LOOK_GLSL[look] || '';
-  m = new THREE.MeshStandardMaterial({ color, roughness: look === 'agua' ? 0.15 : look === 'janelas' ? 0.7 : 0.88, metalness: look === 'agua' ? 0.2 : 0,
-    polygonOffset: look === 'faixa', polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  m.userData.shared = true;
-  matCache.set(key, m);
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.uMapNight = NIGHT;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMapW;\nvarying vec3 vMapN;\nattribute float aCut;\nvarying float vCut;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvMapW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvMapN = mat3(modelMatrix) * objectNormal;\nvCut = aCut;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vMapW;\nvarying vec3 vMapN;\nvarying float vCut;\nuniform float uMapNight;\nfloat mapBox(vec2 p, vec2 a, vec2 b, vec2 w){ vec2 s = smoothstep(a - w, a + w, p) * (1.0 - smoothstep(b - w, b + w, p)); return s.x * s.y; }\nfloat mapLine(vec3 p, float s, float w){ vec3 g = abs(fract(p / s - 0.5) - 0.5) * s; vec3 f = fwidth(p) * w; vec3 l = 1.0 - smoothstep(vec3(0.0), f, g); return max(max(l.x, l.y), l.z); }')
-      .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 mapGlow = vec3(0.0);\nif (vCut < 0.5) {\n' + (grid ? '{ float a = mapLine(vMapW, 1.0, 1.2) * 0.22 + mapLine(vMapW, 5.0, 1.6) * 0.3; diffuseColor.rgb *= 1.0 - min(a, 0.45); }\n' : '') + L + '\n} else if (vCut < 1.5) ' + CUT_GLSL + '\nelse ' + ROOM_GLSL)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += mapGlow;');
-  };
-  m.customProgramCacheKey = () => 'map-grey5|' + (grid ? 1 : 0) + '|' + look;
-  return m;
-}
+// materiais e acabamentos (compartilhados por cor + quadriculado + acabamento): src/look/facade.js
+const greyMaterial = lookMaterial;
+export { setMapNight, setLookTime };
+
+const DARK_SIGNS = new Map(); // letreiro apagado: mesmo material com a luz em zero
+const darkSign = (mats) => mats.map((m) => { if (!m.emissiveMap) return m; let d = DARK_SIGNS.get(m); if (!d) { d = m.clone(); d.onBeforeCompile = m.onBeforeCompile; d.customProgramCacheKey = m.customProgramCacheKey; d.emissiveIntensity = 0.04; DARK_SIGNS.set(m, d); } return d; });
+const LIFT_MARK = { geo: new THREE.OctahedronGeometry(0.22), mat: new THREE.MeshBasicMaterial({ color: 0x4fc3ff }) }; // só no editor: onde clicar no elevador
+const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0), _col = new THREE.Color();
 
 // onChange(objetos): chamado quando mudam os que outros sistemas usam (sacos de pancada, clareiras na grama)
 export function createMapObjects({ scene = null, colliders, base = () => '', onChange = () => {} }) {
   let data = normalizeMap(null), key = '';
+  const lawn = createLawn(); scene.add(lawn.mesh); // grama pintada por cima de rua e calçada
   const root = new THREE.Group();
   root.name = 'mapa';
   scene?.add(root);
@@ -183,11 +95,70 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
   };
   carver.hooks.onDirty = (st) => showCarved(st);
   carver.hooks.onRestore = (id) => unCarve(id);
-  const hooks = { onBreak: null, onRebuild: null }; // onRebuild: multiplayer (pede ao servidor)
+  // ---------- luzes: prédio com qualquer estrago fica todo apagado (janelas, letreiros e placas) ----------
+  // o "prédio" é tudo que tem luz e encosta no que quebrou (andares de cima, letreiro, placas da fachada);
+  // objetos com pasta "Cidade/Torre..." contam como um prédio só
+  const lit = (o) => ['janelas', 'vidro', 'torre', 'podio', 'vitrine', 'letreiro'].includes(o.look) || /^(peca-(placa|toldo|marquise|varanda)|(peca-)?int-)/.test(o.look);
+  const unitOf = (o) => /^Cidade\/Torre/.exec(o.folder)?.[0] || '';
+  const damaged = new Set(), dark = new Set(); let darkTimer = 0;
+  const half = (o) => { const a = THREE.MathUtils.degToRad(o.ry), c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)); return [(o.w * c + o.d * s) / 2, (o.w * s + o.d * c) / 2]; };
+  function affected() {
+    const set = new Set(), units = new Set(), boxes = [];
+    for (const id of damaged) { const o = groups.get(id)?.userData.obj; if (!o || isProp(o)) continue; const u = unitOf(o); if (u) units.add(u); else if (o.h > 1.2 || lit(o)) boxes.push(o); } // (rua e calçada quebradas não apagam nada)
+    if (!units.size && !boxes.length) return set;
+    // dois passos: a base atingida acha o prédio; o prédio acha o resto das peças dele (vizinhos guardados: só calcula uma vez)
+    let list = boxes;
+    for (let pass = 0; pass < 2 && list.length; pass++) { const next = []; for (const b of list) for (const o of touching(b)) if (!set.has(o.id)) { set.add(o.id); if (!isProp(o)) next.push(o); } list = next; }
+    if (units.size) { grid(); for (const u of units) for (const o of byUnit.get(u) || []) set.add(o.id); }
+    return set;
+  }
+  // peças com luz encostadas em b (grade de 32 m)
+  const near = new Map(); let litGrid = null, byUnit = new Map(); const LG = 32;
+  function grid() {
+    if (litGrid) return litGrid;
+    litGrid = new Map(); byUnit = new Map();
+    for (const o of data.objects) {
+      if (!lit(o)) continue; const u = unitOf(o); if (u) { if (!byUnit.has(u)) byUnit.set(u, []); byUnit.get(u).push(o); continue; }
+      const [w, d] = half(o); for (let i = Math.floor((o.x - w - 1) / LG); i <= Math.floor((o.x + w + 1) / LG); i++) for (let j = Math.floor((o.z - d - 1) / LG); j <= Math.floor((o.z + d + 1) / LG); j++) { const k = i * 100003 + j, a = litGrid.get(k); if (a) a.push(o); else litGrid.set(k, [o]); }
+    }
+    return litGrid;
+  }
+  function touching(b) {
+    let r = near.get(b.id); if (r) return r; r = new Set();
+    const G = grid(), [bw, bd] = half(b);
+    for (let i = Math.floor((b.x - bw - 1) / LG); i <= Math.floor((b.x + bw + 1) / LG); i++) for (let j = Math.floor((b.z - bd - 1) / LG); j <= Math.floor((b.z + bd + 1) / LG); j++) {
+      for (const o of G.get(i * 100003 + j) || []) { const [w, d] = half(o), pad = isProp(o) ? 0.35 : -0.2; if (Math.abs(o.x - b.x) < bw + w + pad && Math.abs(o.z - b.z) < bd + d + pad) r.add(o); }
+    }
+    near.set(b.id, r); return r;
+  }
+  const _tint = new THREE.Color();
+  function setDark(id, k) { // k: 0 aceso .. 1 apagado
+    const g = groups.get(id); if (!g) return; const ref = g.userData.batchRef, o = g.userData.obj;
+    if (ref?.inst) { _tint.set(g.userData.tint); if (k > 0.5) _tint.r += 10; if (ref.kind) { if (!ref.inst.every((m) => m.material.transparent)) ref.kind.tint(ref.i, _tint); return; } for (const m of ref.inst) { if (m.material.transparent) continue; m.setColorAt(ref.i, _tint); m.instanceColor.needsUpdate = true; } return; }
+    if (o.look === 'letreiro') { const m = g.children[0]; if (m) { m.userData.lit ??= m.material; m.material = k > 0.5 ? darkSign(m.userData.lit) : m.userData.lit; } return; }
+    const fill = (geo, a, b) => { let t = geo.attributes.aOff; if (!t) { t = new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count), 1); geo.setAttribute('aOff', t); } t.array.fill(k, a, b); t.addUpdateRange(a, b - a); t.needsUpdate = true; };
+    if (ref?.mesh) fill(ref.mesh.geometry, ref.start, ref.start + ref.count);
+    if (g.userData.voxel === true) pool.dark(id, k); else if (g.userData.voxel) fill(g.userData.voxel.geometry, 0, g.userData.voxel.geometry.attributes.position.count);
+  }
+  function lights() { // recalcula quem está apagado; ao apagar, a luz pisca duas vezes antes de morrer
+    clearTimeout(darkTimer); darkTimer = 0; const now = affected();
+    for (const id of dark) if (!now.has(id)) { dark.delete(id); setDark(id, 0); }
+    const fresh = [...now].filter((id) => !dark.has(id)); for (const id of fresh) dark.add(id);
+    [[0, 1], [90, 0.25], [150, 1], [260, 0.45], [330, 1]].forEach(([t, k]) => (t ? setTimeout(() => { for (const id of fresh) if (dark.has(id)) setDark(id, k); }, t) : fresh.forEach((id) => setDark(id, k))));
+    hooks.onDark?.(dark, units());
+  }
+  const units = () => { const u = new Set(); for (const id of damaged) { const o = groups.get(id)?.userData.obj; if (o && !isProp(o)) { const k = unitOf(o); if (k) u.add(k); } } return u; };
+  const lightsSoon = () => { if (!darkTimer) darkTimer = setTimeout(lights, 30); };
+  const hooks = { onBreak: null, onRebuild: null, onDark: null }; // onRebuild: multiplayer (pede ao servidor)
   // tira o objeto da malha junta: achata só os vértices dele (guarda uma cópia para voltar)
   function hideInBatch(g, on) {
     const ref = g.userData.batchRef;
     if (!ref || ref.hidden === on) return;
+    if (ref.inst) { // peça instanciada: some encolhendo a zero
+      ref.hidden = on; if (ref.kind) { ref.kind.hide(ref.i, on); return; }
+      for (const m of ref.inst) { m.setMatrixAt(ref.i, on ? ZERO_M : g.children[0].matrixWorld); m.instanceMatrix.needsUpdate = true; }
+      return;
+    }
     const a = ref.mesh.geometry.attributes.position, s = ref.start * 3, e = (ref.start + ref.count) * 3;
     if (on) { ref.copy = a.array.slice(s, e); a.array.fill(0, s, e); }
     else if (ref.copy) { a.array.set(ref.copy, s); ref.copy = null; }
@@ -196,46 +167,82 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
   }
   function showCarved(st) {
     const g = groups.get(st.id);
-    if (!g || !g.userData.simple) return;
+    if (!g || !(g.userData.simple || g.userData.prop)) return;
+    if (!damaged.has(st.id)) { damaged.add(st.id); lightsSoon(); }
+    if (g.userData.prop) { // peça pronta: sai inteira (os pedaços voam: debris)
+      g.userData.gone = true; hideInBatch(g, true); g.visible = false;
+      return;
+    }
     const base = g.children[0];
     let vm = g.userData.voxel;
+    const bm = batchMaterial(st.o);
+    if (bm) { // no lote dos quebrados
+      g.updateMatrixWorld(true); g.userData.voxel = true;
+      pool.put(st.id, `${bm.uuid}|${base.castShadow ? 1 : 0}|${Math.floor(g.position.x / CHUNK)},${Math.floor(g.position.z / CHUNK)}`, bm, base.castShadow, fitVoxels(voxelGeometry(st), st.o, data.objects), g.matrixWorld, toneOf(st.o.color), dark.has(st.id) ? 1 : 0);
+      base.visible = false; hideInBatch(g, true); g.visible = false;
+      return;
+    }
     if (!vm) {
       vm = g.userData.voxel = new THREE.Mesh(undefined, base.material);
       vm.castShadow = base.castShadow; vm.receiveShadow = true;
       vm.userData.mapId = st.id;
       g.add(vm);
     } else vm.geometry.dispose();
-    vm.geometry = voxelGeometry(st);
+    vm.geometry = fitVoxels(voxelGeometry(st), st.o, data.objects); glassInner(vm);
+    if (dark.has(st.id)) setDark(st.id, 1);
     base.visible = false;
     hideInBatch(g, true);
     if (!(editing && hidden.has(st.id))) g.visible = true;
   }
   function unCarve(id) {
+    if (damaged.delete(id)) lightsSoon();
     const g = groups.get(id);
+    if (g?.userData.gone) { g.userData.gone = false; if (g.userData.batchRef) hideInBatch(g, false); else g.visible = !(editing && hidden.has(id)); return; }
     if (!g || !g.userData.voxel) return;
-    g.remove(g.userData.voxel); g.userData.voxel.geometry.dispose(); g.userData.voxel = null;
+    if (g.userData.voxel === true) pool.drop(id); else { g.remove(g.userData.voxel); g.userData.voxel.geometry.dispose(); }
+    g.userData.voxel = null;
     g.children[0].visible = true;
-    if (g.userData.batchRef) { hideInBatch(g, false); g.visible = false; }
+    if (g.userData.batchRef) { hideInBatch(g, false); g.visible = false; } else g.visible = !(editing && hidden.has(id));
   }
+
+  // um exemplar do vidro azul sempre na cena (bem embaixo do chão, fora da vista): o shader fica pronto no carregamento,
+  // mesmo que o mapa não tenha nenhum, e não trava ao escolher o acabamento no editor
+  { const m = new THREE.Mesh(fitGeometry(GEO.box, { type: 'box', look: 'vidro-azul', w: 1, h: 1, d: 0.2 }, []), greyMaterial('#3f86c2', false, 'vidro-azul')); m.receiveShadow = true; m.position.y = -900; m.name = 'vidro-aquecimento'; glassInner(m); root.add(m); }
 
   // ---------- lote: formas simples juntas numa malha por material (bloco de 128 m) ----------
   const CHUNK = 256;
   const batch = new THREE.Group();
   batch.name = 'mapa-lote';
   root.add(batch);
+  const pool = createVoxelPool(root); // prédios quebrados
+  const props = createPropCull(); // peças da rua
+  let signs = [], signsN = -1;
+  let gear = [], gearN = -1; // sacos de pancada e golpeadores
+  batch.updateMatrixWorld = () => {}; // tudo aqui já está na posição do mundo e não se mexe: não recalcula a cada quadro
   let editing = false, hidden = new Set(), batchTimer = 0;
   const stats = { objects: 0, batched: 0, meshes: 0 };
+  const interior = []; // malhas de dentro dos prédios: só desenha de perto (src/world/interiors.js)
+  const isInt = (o) => /^(peca-)?int-/.test(o.look), chunkOf = (g) => (isInt(g.userData.obj) ? g.userData.obj.folder : `${Math.floor(g.position.x / CHUNK)},${Math.floor(g.position.z / CHUNK)}`);
+  function markInterior(m, g) { if (!isInt(g.userData.obj)) return; if (!m.isInstancedMesh) m.geometry.computeBoundingSphere(); const s = m.isInstancedMesh ? m.boundingSphere : m.geometry.boundingSphere; m.userData.center = s.center; m.userData.reach = s.radius; m.castShadow = false; interior.push(m); }
   function clearBatch() {
-    for (const m of [...batch.children]) { batch.remove(m); m.geometry.dispose(); }
-    for (const [id, g] of groups) { g.visible = !(editing && hidden.has(id)); g.userData.batchRef = null; }
+    interior.length = 0; props.clear();
+    for (const m of [...batch.children]) { batch.remove(m); if (m.isInstancedMesh) m.dispose(); if (!m.userData.keepGeo) m.geometry.dispose(); }
+    for (const [id, g] of groups) { g.visible = !(editing && hidden.has(id)) && !g.userData.gone; g.userData.batchRef = null; }
   }
   function rebuildBatch() {
     clearTimeout(batchTimer); batchTimer = 0;
-    clearBatch();
+    clearBatch(); lawn.rebuild(data.objects); near.clear(); litGrid = null;
     stats.objects = groups.size; stats.batched = 0; stats.meshes = 0;
     if (editing) return;
-    const buckets = new Map();
+    const buckets = new Map(), inst = new Map();
     for (const g of groups.values()) {
+      if (g.userData.prop && g.userData.prop !== 'letreiro') {
+        // peças iguais no mesmo bloco: desenhadas juntas (instâncias)
+        g.updateMatrixWorld(true); g.userData.batchRef = null;
+        const k = `${g.userData.prop}|${isInt(g.userData.obj) ? chunkOf(g) : ''}`; // (as da rua: um desenho só por forma)
+        let b = inst.get(k); if (!b) inst.set(k, (b = { id: g.userData.prop, groups: [] })); b.groups.push(g);
+        continue;
+      }
       const mesh = g.userData.simple && g.children[0];
       g.userData.batchRef = null;
       if (!mesh || !mesh.isMesh || g.userData.voxel) continue; // quebrado: desenha a própria malha
@@ -243,11 +250,33 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
       let geo = mesh.geometry.clone();
       geo.applyMatrix4(mesh.matrixWorld);
       if (geo.index) geo = geo.toNonIndexed();
-      for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal') geo.deleteAttribute(k);
-      const key = `${mesh.material.uuid}|${mesh.castShadow ? 1 : 0}|${Math.floor(g.position.x / CHUNK)},${Math.floor(g.position.z / CHUNK)}`;
+      for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && !FIT_ATTRS.includes(k)) geo.deleteAttribute(k);
+      // mesmo acabamento, cores diferentes: um lote só (a cor vai nos cantos)
+      const o = g.userData.obj, mat = batchMaterial(o) || mesh.material, nv = geo.attributes.position.count;
+      if (mat !== mesh.material) { const t = toneOf(o.color), T = new Float32Array(nv * 3); for (let i = 0; i < T.length; i += 3) { T[i] = t[0]; T[i + 1] = t[1]; T[i + 2] = t[2]; } geo.setAttribute('aTone', new THREE.BufferAttribute(T, 3)); }
+      geo.setAttribute('aOff', new THREE.BufferAttribute(new Float32Array(nv), 1)); // já existe: apagar a luz não cria memória nova jogando
+      const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${chunkOf(g)}`;
       let b = buckets.get(key);
-      if (!b) buckets.set(key, (b = { mat: mesh.material, cast: mesh.castShadow, geos: [], groups: [] }));
+      if (!b) buckets.set(key, (b = { mat, cast: mesh.castShadow, geos: [], groups: [] }));
       b.geos.push(geo); b.groups.push(g);
+    }
+    for (const b of inst.values()) {
+      const ms = propParts(b.id).map((p) => {
+        const m = new THREE.InstancedMesh(p.geo, p.mat, b.groups.length);
+        m.castShadow = p.cast !== false; m.receiveShadow = true; if (p.depth) m.customDepthMaterial = p.depth;
+        m.userData.keepGeo = true; m.matrixAutoUpdate = false;
+        b.groups.forEach((g, i) => { m.setMatrixAt(i, g.userData.gone ? ZERO_M : g.children[0].matrixWorld); m.setColorAt(i, _col.set(g.userData.tint)); });
+        m.computeBoundingSphere(); batch.add(m); markInterior(m, b.groups[0]);
+        return m;
+      });
+      let kind = null;
+      if (!isInt(b.groups[0].userData.obj)) { // da rua: só as visíveis, até uma distância conforme o tamanho
+        const r = Math.max(...ms.map((m) => { if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); return m.geometry.boundingSphere.radius; }));
+        kind = props.kind(ms, b.groups.map((g) => g.children[0].matrixWorld), b.groups.map((g) => new THREE.Color(g.userData.tint)), 290 + r * 42);
+        b.groups.forEach((g, i) => { if (g.userData.gone) kind.hide(i, true); });
+      }
+      b.groups.forEach((g, i) => { g.visible = false; g.userData.batchRef = { inst: ms, kind, i, hidden: !!g.userData.gone }; });
+      stats.batched += b.groups.length; stats.meshes += ms.length;
     }
     for (const b of buckets.values()) {
       const counts = b.geos.map((x) => x.attributes.position.count);
@@ -257,13 +286,16 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
       const m = new THREE.Mesh(merged, b.mat);
       m.castShadow = b.cast; m.receiveShadow = true;
       m.matrixAutoUpdate = false;
-      batch.add(m);
+      batch.add(m); markInterior(m, b.groups[0]);
+      if (b.mat.userData.inner) { const k = glassInner(m); k.matrixAutoUpdate = false; } // vidro azul: o lado de dentro
       let start = 0;
       b.groups.forEach((g, i) => { g.visible = false; g.userData.batchRef = { mesh: m, start, count: counts[i], hidden: false }; start += counts[i]; });
       stats.batched += b.groups.length; stats.meshes++;
     }
+    for (const id of dark) setDark(id, 1);
   }
-  const batchSoon = () => { if (editing) return; clearTimeout(batchTimer); batchTimer = setTimeout(rebuildBatch, 120); };
+  let lawnTimer = 0; // editando não há lote, mas o gramado acompanha
+  const batchSoon = () => { if (editing) { clearTimeout(lawnTimer); lawnTimer = setTimeout(() => lawn.rebuild(data.objects), 250); return; } clearTimeout(batchTimer); batchTimer = setTimeout(rebuildBatch, 120); };
 
   function place(g, o) {
     g.position.set(o.x, terrainHeight(o.x, o.z) + o.y, o.z);
@@ -272,7 +304,7 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
   }
   function build(o) {
     const g = new THREE.Group();
-    g.userData.mapId = o.id;
+    g.userData.mapId = o.id; g.userData.obj = o;
     if (o.type === 'model') {
       // modelo: carrega (com cache) e põe com a altura escolhida; até lá, uma caixa fantasma
       const ph = new THREE.Mesh(GEO.box, new THREE.MeshBasicMaterial({ color: 0x8fc3ff, wireframe: true }));
@@ -303,16 +335,36 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
       const m = new THREE.Mesh(new THREE.RingGeometry(o.w * 0.4, o.w * 0.5, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: o.color, roughness: 0.9 }));
       m.position.y = o.h; m.receiveShadow = true; m.userData.mapId = o.id; m.userData.own = m.userData.ownGeo = true;
       g.add(m);
+    } else if (o.type === 'lift') {
+      // elevador: cabine e poço prontos (as portas que abrem são de src/world/interiors.js)
+      for (const p of liftParts(o)) {
+        if (p.prop) { for (const q of propParts(p.prop)) { const m = new THREE.Mesh(q.geo, q.mat); m.position.set(p.lx, p.ly, p.lz); m.scale.setScalar(p.k); m.receiveShadow = true; g.add(m); } continue; }
+        const m = new THREE.Mesh(fitGeometry(GEO.box, p, []), greyMaterial(p.color, false, p.look));
+        m.position.set(p.lx, p.ly, p.lz); m.scale.set(p.w, p.h, p.d); m.castShadow = p.h > 3; m.receiveShadow = true; g.add(m);
+      }
+      for (const f of o.stops) { const m = new THREE.Mesh(LIFT_MARK.geo, LIFT_MARK.mat); m.position.y = f.y + 1.3; m.visible = editing; m.userData.editorOnly = true; g.add(m); }
+      g.traverse((x) => { x.userData.mapId = o.id; });
     } else if (TRAINING_TYPES.includes(o.type)) {
       const t = buildTraining(o);
       g.userData.training = t.userData.training;
       g.add(...t.children);
+    } else if (isProp(o)) {
+      // peça pronta (árvore, carro, poste, letreiro...): só o desenho muda, a colisão é a da forma
+      g.userData.prop = o.look; g.userData.tint = o.color;
+      if (o.look === 'letreiro') g.add(signMesh(o));
+      else {
+        const S = PROP_SIZE[o.look], holder = new THREE.Group();
+        holder.scale.set(o.w / S[0], o.h / S[1], o.d / S[2]);
+        for (const p of propParts(o.look)) { const m = new THREE.Mesh(p.geo, p.mat); m.castShadow = p.cast !== false; m.receiveShadow = true; if (p.depth) m.customDepthMaterial = p.depth; holder.add(m); }
+        g.add(holder);
+      }
+      g.traverse((x) => { x.userData.mapId = o.id; });
     } else {
-      const mesh = new THREE.Mesh(GEO[o.type] || GEO.box, greyMaterial(o.color, o.grid, o.look));
+      const mesh = new THREE.Mesh(fitGeometry(GEO[o.type] || GEO.box, o, data.objects), greyMaterial(o.color, o.grid, o.look));
       mesh.scale.set(o.w, o.h, o.d);
       // chão fino (rua, calçada, faixa) não precisa fazer sombra
-      mesh.castShadow = o.h > 0.4; mesh.receiveShadow = true;
-      mesh.userData.mapId = o.id;
+      mesh.castShadow = o.h > 0.4 && o.look !== 'vitrine' && !isInt(o) && !(isGlass(o.look) && Math.min(o.w, o.h, o.d) <= GLASS_THIN); mesh.receiveShadow = true;
+      mesh.userData.mapId = o.id; glassInner(mesh);
       g.add(mesh);
       g.userData.simple = true; // pode entrar no lote (malha junta)
     }
@@ -320,21 +372,32 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
     return g;
   }
   function disposeGroup(g) {
-    root.remove(g);
+    root.remove(g); if (g.userData.voxel === true) pool.drop(g.userData.mapId);
     // só materiais próprios (os do modelo sem cor por cima são do cache e servem a outros)
     g.traverse((x) => { if (!x.isMesh || !x.userData.own) return; for (const m of [].concat(x.material)) m.dispose(); if (x.userData.ownGeo) x.geometry.dispose(); });
   }
   function refresh(o, { colliders: col = true } = {}) {
     const old = groups.get(o.id);
     if (old) disposeGroup(old);
+    resetFit(data.objects); // as fachadas olham os vizinhos
     const g = build(o);
     groups.set(o.id, g);
     root.add(g);
     if (col) { carver.restore(o.id, { silent: true }); updateObjectColliders(colliders, o); carver.setObjects(data.objects); }
     if (special(o)) onChange(data.objects);
+    if (o.type === 'lift') setLifts(data.objects);
     if (editing && hidden.has(o.id)) g.visible = false;
     batchSoon();
     return g;
+  }
+
+  let settingTerrain = false;
+  // o terreno mudou embaixo dos objetos: assenta de novo quem está na região (e as colisões)
+  function reseat(r) {
+    if (settingTerrain) return;
+    for (const o of data.objects) { const g = groups.get(o.id), w = o.type === 'ground' ? Math.hypot(o.w, o.d) / 2 : 0; if (g && o.x > r.x0 - w && o.x < r.x1 + w && o.z > r.z0 - w && o.z < r.z1 + w) { place(g, o); if (o.type === 'lift') updateObjectColliders(colliders, o); } }
+    for (const c of colliders) c._top = undefined;
+    setLifts(data.objects); onChange(data.objects); batchSoon();
   }
 
   const special = (o) => ['ground', 'rival'].includes(o.type) || TRAINING_TYPES.includes(o.type);
@@ -345,9 +408,9 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
     set(d) {
       const n = normalizeMap(d), k = JSON.stringify(n);
       if (k === key) return false; // igual ao que já está (ex.: o próprio editor acabou de salvar)
-      key = k; data = n;
+      key = k; data = n; settingTerrain = true; setTerrain(n.terrain); settingTerrain = false; // o chão primeiro: os objetos se apoiam nele
       for (const g of groups.values()) disposeGroup(g);
-      groups.clear();
+      groups.clear(); damaged.clear(); dark.clear();
       for (const o of data.objects) { const g = build(o); groups.set(o.id, g); root.add(g); }
       applyMapColliders(colliders, data);
       carver.setObjects(data.objects);
@@ -356,12 +419,12 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
       return true;
     },
     // o editor mexe em data.objects direto e chama estes
-    refresh,
-    place: (o) => { const g = groups.get(o.id); if (!g) return; place(g, o); if (special(o)) onChange(data.objects); batchSoon(); },
+    refresh, reseat,
+    place: (o) => { const g = groups.get(o.id); if (!g) return; place(g, o); if (special(o)) onChange(data.objects); if (o.type === 'lift') setLifts(data.objects); batchSoon(); },
     add(o) { data.objects.push(o); return refresh(o); },
     remove(id) {
       const i = data.objects.findIndex((o) => o.id === id);
-      if (i >= 0) { carver.restore(id, { silent: true }); const [o] = data.objects.splice(i, 1); updateObjectColliders(colliders, o, true); carver.setObjects(data.objects); if (special(o)) onChange(data.objects); }
+      if (i >= 0) { carver.restore(id, { silent: true }); const [o] = data.objects.splice(i, 1); updateObjectColliders(colliders, o, true); carver.setObjects(data.objects); if (special(o)) onChange(data.objects); if (o.type === 'lift') setLifts(data.objects); }
       const g = groups.get(id);
       if (g) { disposeGroup(g); groups.delete(id); }
       batchSoon();
@@ -370,7 +433,8 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
     setEditing(on) {
       editing = !!on;
       if (!editing) hidden = new Set();
-      else { carver.restoreAll(); debris.clear(); } // editando: tudo inteiro (o servidor também reconstrói)
+      for (const g of groups.values()) if (g.userData.obj.type === 'lift') g.traverse((x) => { if (x.userData.editorOnly) x.visible = editing; });
+      if (editing) { carver.restoreAll(); debris.clear(); } // editando: tudo inteiro (o servidor também reconstrói)
       rebuildBatch();
     },
     carver, hooks,
@@ -381,12 +445,17 @@ export function createMapObjects({ scene = null, colliders, base = () => '', onC
     eat: (center, r) => (editing ? 0 : carver.eat(center, r)),
     // pedaços de chão e pedra jogados por uma explosão perto do chão (só visual)
     spray: (center, radius, k) => debris.spray(center, radius, k),
-    get debris() { return debris; },
+    get debris() { return debris; }, get dark() { return dark; }, get interior() { return interior; },
+    // chamado a cada quadro: cullProps(câmera, centro, raio da sombra, altura do espelho da rua)
+    cullProps: props.update, props,
     update(dt) { carver.update(dt); debris.update(dt); },
     rebuild() { if (carver.remote) hooks.onRebuild?.(); else { carver.restoreAll(); debris.clear(); } },
     clearDebris: () => debris.clear(),
     setHidden(ids) { hidden = new Set(ids); if (editing) for (const [id, g] of groups) g.visible = !hidden.has(id); },
-    get stats() { return stats; },
+    // peças sem lote (letreiros): somem de longe, conforme o tamanho (main.js cullFar)
+    get signs() { if (signsN !== root.children.length) { signsN = root.children.length; signs = root.children.filter((g) => /^letreiro/.test(g.userData.obj?.look || '')); } return signs; },
+    get gear() { if (gearN !== root.children.length) { gearN = root.children.length; gear = root.children.filter((g) => g.userData.obj && /^(bag|striker)$/.test(g.userData.obj.type)); } return gear; },
+    get stats() { return stats; }, get pool() { return pool; },
     groupOf: (id) => groups.get(id) || null,
     byId: (id) => data.objects.find((o) => o.id === id) || null,
     markSaved(d) { key = JSON.stringify(normalizeMap(d)); },

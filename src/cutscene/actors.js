@@ -10,12 +10,13 @@ import { normalizeCreature } from '../creatures/defaults.js';
 import { buildAnimal } from '../animals.js';
 import { BOSS_TYPES } from '../bosses/index.js';
 import { loadModel } from '../models.js';
+import { WEREWOLF_ENABLED } from '../werewolf-switch.js';
 
 // criaturas que vêm do próprio jogo (não do catálogo do editor): ref = 'game:<id>'
 export const GAME_CREATURES = [
   ...BOSS_TYPES.map((b) => ['game:boss:' + b.id, `👹 ${b.name} (boss)`]),
   ['game:kheigar', '🐯 Kheigar (boss)'],
-  ['game:werewolf', '🐺 Lobisomem'],
+  ...(WEREWOLF_ENABLED ? [['game:werewolf', '🐺 Lobisomem']] : []),
   ['game:cow', '🐄 Vaca'], ['game:ox', '🐂 Boi'], ['game:sheep', '🐑 Ovelha'],
 ];
 
@@ -55,7 +56,7 @@ export function createActor(def, env) {
     if (B) { prop = B.build().root; height = B.height || 4; group.add(prop); }
     else if (game === 'werewolf') {
       height = 2.7; prop = new THREE.Group(); group.add(prop);
-      loadModel('./assets/models/werewolf.fbx', { height }).then((m) => { if (prop) prop.add(m.root); }).catch(() => {});
+      if (WEREWOLF_ENABLED) loadModel('./assets/models/werewolf.fbx', { height }).then((m) => { if (prop) prop.add(m.root); }).catch(() => {});
     } else { const an = buildAnimal(game, 7); prop = an.root; prop.scale.setScalar(an.size || 1); height = 1.5 * (an.size || 1); group.add(prop); }
   } else if (def.kind === 'player' || def.kind === 'human' || def.kind === 'npc') {
     const npc = def.kind === 'npc' ? npcs?.defs?.find((d) => d.name === def.ref) : null;

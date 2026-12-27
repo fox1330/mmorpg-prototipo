@@ -23,8 +23,14 @@ function windFn(x, z, out) {
   const d = wind.uniforms.uWindDir.value;
   out.x = d.x * wind.current * 4;
   out.z = d.y * wind.current * 4;
-  wind.blastAt(x, z, out);
+  wind.blastFast(x, z, out);
 }
+// o mesmo para todas as partículas da vez (ver wind.blastBulk)
+windFn.bulk = (pos, out, n, life, age, tick, dt) => {
+  const d = wind.uniforms.uWindDir.value, x = d.x * wind.current * 4, z = d.y * wind.current * 4;
+  for (let i = 0; i < n; i++) { if (life[i] < 0 || ((i & 3) !== tick && age[i] > dt)) continue; out[i * 2] = x; out[i * 2 + 1] = z; }
+  wind.blastBulk(pos, out, n, life, age, tick, dt);
+};
 
 function scorchTexture() {
   const c = document.createElement('canvas');
@@ -105,7 +111,7 @@ export function createFX(scene, worldScene = scene) {
     }
   }
 
-  const settings = { quality: 1, maxParticles: 1, lightCount: 4, lights: true, burnTime: 1, scorch: true, screenFlash: true, electric: 1.6, alive: 0 };
+  const settings = { quality: 1, maxParticles: 1, lightCount: 4, lights: true, burnTime: 1, scorch: true, scorchDark: 0.5, scorchMax: 2, scorchLife: 15, scorchSize: 6, screenFlash: true, electric: 1.6, alive: 0 };
 
   // ---------- flashes (esferas aditivas) ----------
   const flashGeo = new THREE.SphereGeometry(1, 24, 16);
@@ -185,21 +191,25 @@ export function createFX(scene, worldScene = scene) {
   // ---------- marcas de queimado ----------
   const scorchTex = scorchTexture();
   const scorches = [];
-  function scorch(x, z, r, life = 45) {
+  function scorch(x, z, r, life = 0, o = null) { // max: quantas marcas podem se somar no mesmo lugar
     if (!settings.scorch) return;
-    const N = 18;
+    const { dark = settings.scorchDark, max = settings.scorchMax, glow = 1 } = o || {}; life = life || settings.scorchLife;
+    if (!o) r = Math.min(r, settings.scorchSize); // poderes gigantes não pintam o campo inteiro de preto
+    if (max && scorches.filter((o) => Math.hypot(o.m.position.x - x, o.m.position.z - z) < (o.r + r) * 0.6).length >= max) return;
+    const N = Math.max(12, Math.min(36, Math.round(r * 3)));
     const geo = new THREE.PlaneGeometry(r * 2, r * 2, N, N);
     geo.rotateX(-Math.PI / 2);
+    // gira o desenho, não a malha: a malha já está moldada no terreno (girada, metade entrava no chão)
+    { const uv = geo.attributes.uv, a = Math.random() * 6.28, c = Math.cos(a), s = Math.sin(a); for (let i = 0; i < uv.count; i++) { const u = uv.getX(i) - 0.5, v = uv.getY(i) - 0.5; uv.setXY(i, 0.5 + u * c - v * s, 0.5 + u * s + v * c); } }
     const p = geo.attributes.position;
-    for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(x + p.getX(i), z + p.getZ(i)) + 0.06);
-    const mat = new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, fog: true });
-    const glowMat = new THREE.MeshBasicMaterial({ map: scorchTex, color: new THREE.Color(1.1, 0.3, 0.04), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+    for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(x + p.getX(i), z + p.getZ(i)) + 0.13);
+    const mat = new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: true });
+    const glowMat = new THREE.MeshBasicMaterial({ map: scorchTex, color: new THREE.Color(1.1, 0.3, 0.04), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
     const m = new THREE.Mesh(geo, mat);
     const g = new THREE.Mesh(geo, glowMat);
     m.position.set(x, 0, z); g.position.set(x, 0.01, z);
-    m.rotation.y = g.rotation.y = Math.random() * 6;
     worldScene.add(m, g); // marca de queimado é parte do chão
-    scorches.push({ m, g, t: 0, life });
+    scorches.push({ m, g, t: 0, life, r, dark, glow });
     if (scorches.length > 20) { const o = scorches.shift(); kill(o); }
   }
   function kill(o) { worldScene.remove(o.m, o.g); o.m.geometry.dispose(); } // material não é descartado: o shader fica pronto na GPU (descartar = recompilar no próximo poder = travada)
@@ -338,10 +348,11 @@ export function createFX(scene, worldScene = scene) {
       r.m.scale.setScalar(r.r * (0.1 + 0.9 * (1 - (1 - k) * (1 - k))));
       r.m.material.opacity = 1 - k;
     }
-    // limite de partículas e luzes (PCs fracos). Luz escondida sai da conta dos shaders (mais leve).
+    // limite de partículas e luzes (PCs fracos). Luz fora do limite fica com intensidade 0: o shader pula o cálculo
+    // dela (look/steady.js). NUNCA esconder a luz: mudar a quantidade recompila tudo e trava o jogo.
     for (const ps of [fire, embers, smoke, sparks]) ps.limit = Math.round(ps.max * Math.max(0.05, Math.min(1, settings.maxParticles)));
     const nl = settings.lights ? Math.max(0, Math.min(lights.length, settings.lightCount | 0)) : 0;
-    lights.forEach((s, i) => { const on = i < nl; if (s.l.visible !== on) { s.l.visible = on; if (!on) { s.busy = false; s.follow = null; } } });
+    lights.forEach((s, i) => { if (i >= nl && s.busy) { s.busy = false; s.follow = null; } });
     for (const s of lights) {
       if (!s.busy) { s.l.intensity = 0; continue; }
       s.t += dt;
@@ -356,8 +367,8 @@ export function createFX(scene, worldScene = scene) {
       const s = scorches[i];
       s.t += dt;
       if (s.t > s.life) { kill(s); scorches.splice(i, 1); continue; }
-      s.m.material.opacity = Math.min(1, (s.life - s.t) / 8);
-      s.g.material.opacity = Math.max(0, 1 - s.t / 7) * (0.6 + Math.random() * 0.25);
+      s.m.material.opacity = Math.min(1, (s.life - s.t) / Math.min(8, s.life * 0.5)) * s.dark;
+      s.g.material.opacity = Math.max(0, 1 - s.t / 7) * (0.6 + Math.random() * 0.25) * s.glow;
     }
     // fogo nas coisas queimando
     const q = settings.quality;

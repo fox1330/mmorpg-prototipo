@@ -1,4 +1,4 @@
-import { terrainHeight } from './terrain.js';
+import { terrainHeight, groundAt, insideCave, caveWall } from './terrain.js';
 
 // Colisão 2D (plano XZ) entre um círculo (jogador/NPC) e os colisores do mundo.
 // Colisores:
@@ -62,6 +62,26 @@ const out = [];
 let stamp = 1;
 
 export function invalidate(list) { list._grid = null; }
+// troca só alguns colisores (prédio quebrado) sem refazer a grade inteira: tira os que `gone(c)` aponta e põe os de `add`
+export function swapColliders(list, gone, add) {
+  const g = list._grid && list._grid.n === list.length ? list._grid : null, old = [];
+  let w = 0;
+  for (let i = 0; i < list.length; i++) { const c = list[i]; if (gone(c)) old.push(c); else list[w++] = c; }
+  list.length = w;
+  for (const c of add) list.push(c);
+  if (!g || old.some((c) => c.npc || c.dyn)) { list._grid = null; return; }
+  for (const c of old) eachCell(c, (k) => { const a = g.cells.get(k), i = a ? a.indexOf(c) : -1; if (i >= 0) a.splice(i, 1); });
+  for (const c of add) put(g, c);
+  g.n = list.length;
+}
+function eachCell(c, f) {
+  const r = radiusOf(c), x0 = Math.floor((c.x - r) / CELL), x1 = Math.floor((c.x + r) / CELL), z0 = Math.floor((c.z - r) / CELL), z1 = Math.floor((c.z + r) / CELL);
+  for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) f(i * 100003 + j);
+}
+function put(g, c) {
+  if (c.npc || c.dyn) { g.dyn.push(c); return; }
+  eachCell(c, (k) => { const a = g.cells.get(k); if (a) a.push(c); else g.cells.set(k, [c]); });
+}
 
 function radiusOf(c) { return c.type === 'box' ? Math.hypot(c.hx, c.hz) : c.r; }
 export function isOff(c) { return c.x > 1e5 || (c.house && c.house.health <= 0.15); }
@@ -75,30 +95,19 @@ export function topOf(c) {
 }
 
 function build(list) {
-  const cells = new Map(), dyn = [];
-  for (const c of list) {
-    if (c.npc || c.dyn) { dyn.push(c); continue; }
-    const r = radiusOf(c);
-    const x0 = Math.floor((c.x - r) / CELL), x1 = Math.floor((c.x + r) / CELL);
-    const z0 = Math.floor((c.z - r) / CELL), z1 = Math.floor((c.z + r) / CELL);
-    for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
-      const k = i * 100003 + j;
-      let a = cells.get(k);
-      if (!a) cells.set(k, (a = []));
-      a.push(c);
-    }
-  }
-  list._grid = { cells, dyn, n: list.length };
-  return list._grid;
+  const g = { cells: new Map(), dyn: [], n: list.length };
+  for (const c of list) put(g, c);
+  return (list._grid = g);
 }
 
 // Colisores perto de (x, z) num raio r. Devolve um array reaproveitado (use antes da próxima consulta).
 export function nearby(list, x, z, r = 1) {
   let g = list._grid;
   if (!g || g.n !== list.length) g = build(list);
-  out.length = 0;
+  let n = 0; // reaproveita o vetor: esvaziar e encher de novo criava lixo a cada consulta (centenas por quadro)
   const s = ++stamp;
-  for (const c of g.dyn) if (!isOff(c)) out.push(c);
+  const D = g.dyn, q = r + CELL;
+  for (let i = 0; i < D.length; i++) { const c = D[i], R = c.type === 'box' ? q + c.hx + c.hz : q + c.r, dx = c.x - x, dz = c.z - z; if (dx < R && dx > -R && dz < R && dz > -R && !isOff(c)) out[n++] = c; } // corpos: só os de perto
   const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
   const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
   for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
@@ -107,9 +116,10 @@ export function nearby(list, x, z, r = 1) {
     for (const c of a) {
       if (c._q === s || isOff(c)) continue;
       c._q = s;
-      out.push(c);
+      out[n++] = c;
     }
   }
+  if (out.length !== n) out.length = n;
   return out;
 }
 
@@ -124,11 +134,39 @@ export function inside(c, x, z, pad = 0) {
   return Math.hypot(x - c.x, z - c.z) <= c.r + pad;
 }
 
+// Altura do piso embaixo do ponto (terreno, laje ou telhado), sem mover ninguém. y = altura de quem pergunta.
+export function floorAt(list, x, z, y, step = 0.5) {
+  let f = terrainHeight(x, z);
+  for (const c of nearby(list, x, z, 0.5)) {
+    if (c.body || c.npc || c.dyn || !inside(c, x, z)) continue;
+    const top = c.ramp ? rampTop(c, x, z) : topOf(c); if (top > f && top <= y + step) f = top;
+  }
+  return f;
+}
+
 // O colisor ocupa a altura y? (projéteis: passam por cima e por baixo de vãos/buracos)
 export function solidAt(c, y, pad = 0.2) {
   const top = topOf(c);
   if (y > top + pad) return false;
   return !(c.lift > 0.3 && y < top - (c.hh ?? c.h) - pad);
+}
+
+// câmera dentro de prédio: de "a" até "b", quanto do caminho está livre (0..1)? Só paredes e lajes.
+export function cameraClear(list, a, b, pad = 0.22) {
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z; let best = 1;
+  const L = [...nearby(list, (a.x + b.x) / 2, (a.z + b.z) / 2, Math.hypot(dx, dz) / 2 + 1)];
+  for (const c of L) {
+    if (!c.mapObj || c.type !== 'box' || c.ramp || !(c.hh >= 1.9 || c.hx * c.hz > 1.5)) continue;
+    const cos = Math.cos(c.rot || 0), sin = Math.sin(c.rot || 0), top = topOf(c), base = top - c.hh;
+    const ox = a.x - c.x, oz = a.z - c.z, o = [ox * cos - oz * sin, a.y - (top + base) / 2, ox * sin + oz * cos], d = [dx * cos - dz * sin, dy, dx * sin + dz * cos], h = [c.hx + pad, c.hh / 2 + pad, c.hz + pad];
+    let t0 = 0, t1 = 1;
+    for (let i = 0; i < 3 && t0 <= t1; i++) {
+      if (Math.abs(d[i]) < 1e-6) { if (Math.abs(o[i]) > h[i]) t1 = -1; continue; }
+      const p = (-h[i] - o[i]) / d[i], q = (h[i] - o[i]) / d[i]; t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q));
+    }
+    if (t0 <= t1 && t0 > 0 && t0 < best) best = t0;
+  }
+  return best;
 }
 
 // topo de uma rampa no ponto (x, z)
@@ -145,10 +183,20 @@ export function rampTop(c, x, z) {
 //   prevY: altura dos pés ANTES do movimento deste passo. Caindo rápido, o pé pode passar do topo
 //   mais que um degrau num passo só; se no passo anterior ele estava acima do topo, é pouso (não empurra).
 //   info: objeto opcional; info.c = colisor que virou o chão (null = terreno)
+const _cw = { x: 0, z: 0 };
 export function resolve(list, pos, radius, { step = 0.35, skip = null, onPush = null, filter = null, prevY = null, info = null } = {}) {
-  const ground = terrainHeight(pos.x, pos.z);
+  let caveTop = Infinity;
+  { // caverna (src/world/relief.js): parede e teto de pedra
+    const cv = insideCave(pos.x, pos.z, pos.y);
+    if (cv) {
+      const gap = radius + 0.25 - cv.d, cave = cv.cave; caveTop = Math.max(cv.floor, cv.floor + cv.h - 1.78);
+      if (gap > 0) { caveWall(cave, pos.x, pos.z, _cw); const g = Math.min(gap, 1.2); pos.x += _cw.x * g; pos.z += _cw.z * g; onPush?.({ nx: _cw.x, nz: _cw.z }, null); }
+    }
+  }
+  const ground = groundAt(pos.x, pos.z, pos.y), under = ground < terrainHeight(pos.x, pos.z) - 1; // under: no subsolo
   let floor = ground;
-  if (info) info.c = null;
+  if (info) { info.c = null; info.ceil = false; }
+  if (pos.y > caveTop) { pos.y = caveTop; if (info) info.ceil = true; }
   for (let pass = 0; pass < 2; pass++) {
     const cand = nearby(list, pos.x, pos.z, radius + 1);
     for (const c of cand) {
@@ -166,7 +214,12 @@ export function resolve(list, pos, radius, { step = 0.35, skip = null, onPush = 
         continue;
       }
       const landed = prevY !== null && prevY >= top - Math.max(step, 0.05);
-      if (!landed && c.lift > 0.3 && pos.y + 1.75 < topOf(c) - (c.hh ?? c.h)) continue;
+      // subiu e bateu a cabeça embaixo de uma laje: para no teto (antes era jogado para fora do prédio)
+      if (prevY !== null && (c.lift > 0.3 || under) && !c.ramp) {
+        const base = topOf(c) - (c.hh ?? c.h);
+        if (prevY + 1.75 <= base + 0.02 && pos.y + 1.75 > base && inside(c, pos.x, pos.z, 0)) { pos.y = base - 1.76; if (info) info.ceil = true; continue; }
+      }
+      if (!landed && (c.lift > 0.3 || under) && pos.y + 1.75 < topOf(c) - (c.hh ?? c.h)) continue;
       if (pos.y >= top - step || (landed && inside(c, pos.x, pos.z, radius * 0.5))) {
         // em cima (ou quase): vira chão se estiver sobre a área dele
         if (pass === 1 && top > floor && inside(c, pos.x, pos.z, radius * 0.5)) { floor = top; if (info) info.c = c; }

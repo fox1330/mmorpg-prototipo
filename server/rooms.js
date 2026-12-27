@@ -52,12 +52,19 @@ export function createLobby({ config, creatures = null, quests = null, skillTree
         const { ws, ...s } = room.sim.snapshot(); // ws: vento interno (já vai em env)
         const tm = +room.sim.time.toFixed(3);
         const sv = +(room.tickMs ?? 0).toFixed(2); // ms por passo (diagnóstico: tela F3)
-        for (const m of room.members) send(m, { t: 'snap', tm, sv, ack: room.sim.players.get(m.id)?.ack ?? 0, ...s });
+        for (const m of room.members) { const p = room.sim.players.get(m.id); send(m, { t: 'snap', tm, sv, ack: p?.ack ?? 0, ...nearOnly(m, p, s) }); }
       }
     }, 1000 / 60);
     joinRoom(c, room, password, true);
   }
 
+  // só o que está perto da pessoa vai em toda foto: criaturas longe não vão; bandidos longe vão uma vez por segundo (os outros ids em "far")
+  const FAR = 190;
+  function nearOnly(m, p, s) {
+    if (!p) return s; const at = p.character.position, far = [], n = (m.snapN = (m.snapN | 0) + 1) % SNAP_HZ === 0, known = (m.known ||= new Set());
+    const e = s.e.filter((q) => { if (q.k !== 'b' || n || !known.has(q.id) || Math.hypot(q.x - at.x, q.z - at.z) < FAR) { known.add(q.id); return true; } far.push(q.id); return false; });
+    return { ...s, e, ...(far.length ? { far } : {}), cr: s.cr?.filter((c) => Math.hypot(c[2] - at.x, c[4] - at.z) < FAR) };
+  }
   function broadcast(room, msg, except = null) { for (const m of room.members) if (m !== except) send(m, msg); }
 
   function joinRoom(c, room, password, creating = false) {
@@ -65,7 +72,7 @@ export function createLobby({ config, creatures = null, quests = null, skillTree
     if (!creating && room.password && room.password !== clean(password, 32) && !c.admin) return send(c, { t: 'error', msg: 'Senha da sala errada.' });
     if (room.members.size >= MAX_PLAYERS) return send(c, { t: 'error', msg: 'Sala cheia.' });
     if (c.room) leaveRoom(c);
-    c.room = room;
+    c.room = room; c.known = null; // ids que essa pessoa já recebeu (nearOnly)
     room.members.add(c);
     const p = room.sim.addPlayer(c.id, c.name);
     broadcast(room, { t: 'ev', l: [{ k: 'join', id: c.id, n: c.name }] }, c);

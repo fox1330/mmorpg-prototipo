@@ -17,7 +17,7 @@ import { createSkillTreeStore } from './server/skilltree-store.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const config = loadServerConfig();
-const PORT = process.env.PORT || config.port || 5173;
+const PORT = process.env.PORT || config.port || 5200;
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',

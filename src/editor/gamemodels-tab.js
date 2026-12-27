@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { smoothGL } from '../look/smooth-gl.js';
 import { el, select, button } from './form.js';
 import { createModelLookEditor } from './model-look.js';
 import { createModelSkin } from '../modelskin/skin.js';
+import { WEREWOLF_ENABLED } from '../werewolf-switch.js';
 import { GAME_MODEL_KINDS, normalizeGameModels, normalizeModelLook } from '../modelskin/defaults.js';
 import { gameModels } from '../modelskin/game.js';
 import { buildAnimal } from '../animals.js';
@@ -22,7 +24,7 @@ export function createGameModelsTab(E) {
   const formEl = el('div', { style: 'flex:1;min-width:0;overflow:auto;padding:12px 18px' });
   page.append(listEl, formEl);
 
-  const ids = Object.keys(GAME_MODEL_KINDS);
+  const ids = Object.keys(GAME_MODEL_KINDS).filter((id) => id !== 'werewolf' || WEREWOLF_ENABLED);
   let models = {}, sel = ids[0], dirty = false;
   const saveBtn = button('💾 Salvar', () => save(), 'pri');
   const mark = (v = true) => { dirty = v; saveBtn.disabled = !dirty; saveBtn.textContent = dirty ? '💾 Salvar (alterado)' : '💾 Salvar'; };
@@ -61,8 +63,9 @@ export function createGameModelsTab(E) {
   const view = el('canvas', { width: W, height: H, style: `width:${W}px;height:${H}px;border-radius:10px;background:radial-gradient(#2a3442,#141a22)` });
   let renderer = null, pscene = null, pcam = null, pivot = null, raf = 0, shown = false, pskin = null, last = 0, buildN = 0;
   const pslot = { v: 'idle' };
+  let gl = null;
   function initPreview() {
-    renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true, alpha: true });
+    renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true, alpha: true }); gl = smoothGL(renderer);
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     renderer.setSize(W, H, false);
     pscene = new THREE.Scene();
@@ -102,7 +105,7 @@ export function createGameModelsTab(E) {
     const now = performance.now(), dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
     last = now;
     pskin?.update(dt, pslot.v);
-    renderer.render(pscene, pcam);
+    if (gl.ready(pscene, pcam)) renderer.render(pscene, pcam);
     raf = requestAnimationFrame(loop);
   }
 

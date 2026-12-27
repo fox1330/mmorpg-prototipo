@@ -62,7 +62,7 @@ export const MOVE_FIELDS = {
 };
 
 // golpes originais (antes de qualquer mudança do editor)
-const BASE = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(WEAPONS).map(([w, d]) => [w, d.moves]))));
+const BASE = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(WEAPONS).filter(([, d]) => !d.npc).map(([w, d]) => [w, d.moves]))));
 
 // lista para o editor: [{ w, weapon, icon, id, name, clip }]
 export function moveList() {

@@ -8,15 +8,15 @@
 //   CAMP      Esconderijo dos bandidos: acampamento fora da cidade, a leste
 //   CAMP_ROAD trilha da rua da cidade até o acampamento
 // ---------------------------------------------------------------------------
-export const COMMERCE = { x0: 92, x1: 128, z0: 221, z1: 257 };
-export const ALLEY = { x0: 138, x1: 174, z0: 313, z1: 349 };
-export const CAMP = { x: 228, z: 304, r: 24 };
-export const CAMP_ROAD = { x0: 175, x1: CAMP.x - CAMP.r + 2, z: 308 };
+export const COMMERCE = { x0: 92, x1: 128, z0: 341, z1: 377 };
+export const ALLEY = { x0: 138, x1: 174, z0: 433, z1: 469 };
+export const CAMP = { x: 228, z: 424, r: 24 };
+export const CAMP_ROAD = { x0: 175, x1: CAMP.x - CAMP.r + 2, z: 428 };
 
 // lojas do Largo do Comércio: posição do balcão e para onde o vendedor olha (radianos, 0 = +z, como nos NPCs)
 // (os NPCs vendedores ficam atrás do balcão; o gerador desenha a loja em volta)
 export const SHOP_SPOTS = {
-  padaria: { x: 101, z: 247.4, facing: Math.PI },
-  boticario: { x: 119, z: 247.4, facing: Math.PI },
-  quitanda: { x: 120.6, z: 232, facing: -Math.PI / 2 },
+  padaria: { x: 101, z: 367.4, facing: Math.PI },
+  boticario: { x: 119, z: 367.4, facing: Math.PI },
+  quitanda: { x: 120.6, z: 352, facing: -Math.PI / 2 },
 };

@@ -113,6 +113,7 @@ export function createDeathFX({ fx, health }) {
       const copies = list.map((m) => {
         const c = m.clone();
         c.userData.from = m.color ? m.color.clone() : null;
+        c.userData.face = !!m.map && m.transparent; // rosto pintado: some enquanto o corpo vira carvão
         return c;
       });
       o.material = Array.isArray(orig) ? copies : copies[0];
@@ -164,6 +165,7 @@ export function createDeathFX({ fx, health }) {
           const glow = (1 - Math.min(1, a.t / settings.charTime)) * (0.6 + 0.4 * Math.sin(a.t * 23));
           for (const { copies } of e._mats || []) for (const m of copies) {
             if (m.color && m.userData.from) m.color.copy(m.userData.from).lerp(CHAR, k);
+            if (m.userData.face) m.opacity = 1 - k;
             const sh = a.element === 'shock';
             if (m.emissive) m.emissive.setRGB((sh ? 0.05 : 0.2) * glow * k, (sh ? 0.09 : 0.045) * glow * k, (sh ? 0.25 : 0.005) * glow * k);
             if (m.roughness !== undefined) m.roughness = 1;

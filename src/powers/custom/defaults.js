@@ -28,6 +28,9 @@ export const POWER_KINDS = [
   ['spray', 'Jato contínuo (lança-chamas, segura a tecla)'],
   ['leap', 'Salto (pula longe e explode ao cair)'],
   ['rain', 'Chuva no ponto mirado (projéteis caindo do céu)'],
+  ['gravity', 'Aumento gravitacional (segure a tecla: ergue, esmaga e prende; o alvo clica para resistir)'],
+  ['orbit', 'Órbita de esferas em volta de si (dano perto, para projéteis)'],
+  ['field', 'Campo protetor (cúpula: defende golpes de fora gastando essência; enfraquece quem está dentro)'],
 ];
 export const POWER_POSES = [['throw', 'Arremessar (mão direita)'], ['push', 'Empurrar (duas mãos)'], ['raise', 'Erguer os braços'], ['open', 'Abrir os braços (onda)'], ['point', 'Apontar (mão estendida)'], ['crouch', 'Encolher e explodir (aura)'], ['clap', 'Bater palmas (à frente)'], ['none', 'Nenhuma']];
 // explosão padrão do jogo (a mesma da Bola de Fogo, Relâmpago, Lança...): clarão, onda de choque, fumaça e flare
@@ -96,7 +99,7 @@ export const SWARM_SHAPES = [['disk', 'Disco girando'], ['cloud', 'Nuvem em órb
 export const EVENT_TRIGGERS = [
   ['castStart', 'Começou a conjurar'], ['cast', 'Lançou (fim da conjuração)'], ['tick', 'A cada X segundos (enquanto dura)'],
   ['ground', 'Encostou no chão'], ['wall', 'Encostou numa parede / casa'], ['hit', 'Acertou alguém'], ['kill', 'Matou alguém'], ['impact', 'Explodiu / impacto'],
-  ['capture', 'Engoliu / prendeu alguém'], ['maxSize', 'Chegou no tamanho máximo'], ['release', 'Soltou a tecla'], ['noEssence', 'Acabou a essência'], ['timeout', 'Acabou o tempo'], ['end', 'O poder terminou'],
+  ['capture', 'Engoliu / prendeu alguém'], ['maxSize', 'Chegou no tamanho máximo'], ['release', 'Soltou a tecla'], ['noEssence', 'Acabou a essência'], ['timeout', 'Acabou o tempo'], ['block', 'O campo defendeu um golpe'], ['break', 'O campo quebrou'], ['end', 'O poder terminou'],
 ];
 export const EVENT_AT = [['point', 'Onde aconteceu'], ['ground', 'No chão, embaixo'], ['caster', 'Em quem lançou'], ['hand', 'Na mão'], ['aim', 'No ponto mirado']];
 // tipo → [texto, campos que o editor mostra]
@@ -197,6 +200,8 @@ export const POWER_DEFAULTS = {
   anim: ANIM_DEFAULTS,
   // segurar a tecla para carregar: até chargeMax s, dano x chargePower e tamanho x chargeSize no máximo
   chargeHold: false, chargeMax: 1.5, chargePower: 2, chargeSize: 1.5,
+  // tetos em x vezes o normal (scale.js): ao lançar · com Power Up (0 = igual) · segurando/crescendo (0 = livre)
+  maxSizeK: 0, maxDmgK: 0, maxSizePuK: 0, maxDmgPuK: 0, maxSizeHoldK: 0, maxDmgHoldK: 0,
   // joga para o alto quem é acertado (m/s a mais para cima)
   launch: 0,
   // área em chamas depois do impacto: dura zoneTime s, raio x zoneSize, zonePower de dano por segundo
@@ -209,6 +214,25 @@ export const POWER_DEFAULTS = {
   leapUp: 14, leapForward: 16, airJumps: 0, airUp: 12, dive: false, diveSpeed: 45, diveBoost: 1.6, flightDamage: false,
   // chuva: raio da área onde caem
   area: 8,
+  // gravidade: tempo erguido e dificuldade de resistir · órbita: altura e tempo de cada esfera voltar depois de parar
+  // um projétil · campo: quanto dano a menos (0..1) e se a cúpula anda com quem lançou · camPull: câmera se afasta (m)
+  liftTime: 1, resistHard: 1, orbitY: 2, blockTime: 2.5, guard: 0.6, domeFollow: true, camPull: 0,
+  // Técnica de quem lança: gasta menos essência (techSave por ponto: lançar, gasto contínuo, defender) e bate mais (techDmg por ponto,
+  // além do que a Técnica já dá a todo poder)
+  techSave: 0, techDmg: 0,
+  // gravidade segurável: holdMax = tempo máximo segurando (0 = enquanto houver essência); cresce até cobrir o alvo (coverK x o raio dele;
+  // 0 = não cresce) e aí gasta mais (upkeepGrow); growK = quanto Técnica/Power Up aumentam a coluna; cada "clique" de quem resiste gasta
+  // resistCost de essência, + resistPerRes por ponto de Resistência dele
+  holdMax: 0, coverK: 1.35, growK: 0, resistCost: 0.8, resistPerRes: 0.04,
+  // disputa Técnica × Resistência (combat/duel.js)
+  duelBase: 10, duelK: 1, duelFree: 0.4, duelDmg: 0.35, duelHard: 0.5, slowMin: 0.06,
+  // alvo mais forte que quem lançou (vida e atributos): essência x força^gapK, até gapMax vezes. seal: o alvo não usa poderes; sealLoose: nem quem resiste e anda
+  gapK: 0.5, gapMax: 12, seal: true, sealLoose: true,
+  // cada tentativa do alvo de se livrar custa pela força dele (combat/duel.js strainOf) e cansa mais a cada segundo preso
+  resistForce: 1, resistMax: 40, resistGrow: 0.15,
+  // campo: velocidade de quem lançou, dano que os inimigos dentro causam (x), preço de cada golpe parado (fixo + por dano),
+  // golpe mais forte que blockMax (+ blockPerTech por ponto de Técnica) quebra o campo; quanto passa parado (leak) e ao quebrar (breakLeak)
+  selfSlow: 0.45, weakK: 0.6, blockCost: 2, blockPerDmg: 0.25, blockMax: 110, blockPerTech: 4, leak: 0, breakLeak: 0.5,
   // substitui um poder do jogo (mesmo id: mesma tecla, árvore de habilidades e nível)
   replaces: '',
   // kind 'game'
@@ -219,6 +243,10 @@ export const ELEMENT_DEFAULTS = { id: '', name: 'Novo elemento', icon: '✦', co
 
 // limites de cada número (min, max): o servidor corta o que vier de fora
 export const POWER_LIMITS = {
+  liftTime: [0, 5], resistHard: [0.2, 10], orbitY: [0, 10], blockTime: [0.1, 30], guard: [0, 0.95], camPull: [0, 20],
+  techSave: [0, 1], techDmg: [0, 1], holdMax: [0, 600], coverK: [0, 5], growK: [0, 1], resistCost: [0, 50], resistPerRes: [0, 2],
+  duelBase: [0.1, 200], duelK: [0, 4], duelFree: [0, 0.95], duelDmg: [0, 3], duelHard: [0, 3], slowMin: [0, 1], gapK: [0, 3], gapMax: [1, 100], resistForce: [0, 3], resistMax: [1, 500], resistGrow: [0, 5],
+  selfSlow: [0, 1], weakK: [0, 1], blockCost: [0, 200], blockPerDmg: [0, 10], blockMax: [0, 10000], blockPerTech: [0, 500], leak: [0, 1], breakLeak: [0, 1],
   slot: [1, 9], cost: [0, 500], cooldown: [0, 120], castTime: [0, 5], recover: [0, 5],
   power: [0, 5000], damage: [0, 20], force: [0, 100], radius: [0.2, 60], burnTime: [0, 30], wind: [0, 40], shake: [0, 5],
   speed: [1, 200], gravity: [-30, 60], size: [0.05, 5], maxTime: [0.2, 20], count: [1, 80], spread: [0, 90],
@@ -235,6 +263,7 @@ export const POWER_LIMITS = {
   upkeep: [0, 500], upkeepGrow: [0, 5], growTo: [0.1, 20], growSecs: [0.1, 120], floorGap: [0, 20],
   resistMin: [0, 1.01], slowK: [0, 1], maxHeld: [0, 30], coreK: [0.1, 10], swirl: [0, 5], ripRange: [0, 5], rip: [0, 60], ripSize: [0.3, 6], ripWhole: [0, 2000], ripGrow: [0, 3], mapEat: [0, 3], suckRange: [0.1, 6], suckNear: [0, 8], suckFar: [0, 4], suckCurve: [0.2, 5], dustSpiral: [0, 4], dustSpiralOpacity: [0, 1], lensPower: [0, 5], lensSize: [1, 12],
   scorch: [0, 3], fires: [0, 40], fireTime: [0, 60], chargeArcs: [0, 60], chain: [0, 12], chainRange: [1, 60],
+  maxSizeK: [0, 20], maxDmgK: [0, 20], maxSizePuK: [0, 40], maxDmgPuK: [0, 40], maxSizeHoldK: [0, 60], maxDmgHoldK: [0, 60],
   chargeMax: [0.1, 10], chargePower: [1, 10], chargeSize: [1, 5], launch: [0, 60], zoneTime: [0, 30], zoneSize: [0.1, 5], zonePower: [0, 2000],
   heatTime: [0, 20], heatMax: [1, 10], leapUp: [0, 80], leapForward: [0, 80], airJumps: [0, 5], airUp: [0, 80], diveSpeed: [5, 150], diveBoost: [1, 5], area: [0.5, 60],
 };
@@ -356,14 +385,14 @@ export function normalizePower(raw, elementIds = BASE_ELEMENTS) {
     status: pick(r.status, POWER_STATUS, d.status), impact: pick(r.impact, IMPACT_SHAPES, d.impact),
     hideWeapon: r.hideWeapon !== false, core: r.core !== false, light: hex(r.light, d.light),
     explosion: pick(r.explosion, EXPLOSION_TYPES, d.explosion), lockMove: !!r.lockMove,
-    shock: !!r.shock, shockRing: r.shockRing !== false, shockColor: hex(r.shockColor, d.shockColor), skyBolt: !!r.skyBolt, column: r.column !== false, bosses: !!r.bosses,
+    shock: !!r.shock, shockRing: r.shockRing !== false, shockColor: hex(r.shockColor, d.shockColor), skyBolt: !!r.skyBolt, column: r.column !== false, bosses: !!r.bosses, seal: r.seal !== false, sealLoose: r.sealLoose !== false,
     shader: normalizeShader(r.shader),
     emitters: (Array.isArray(r.emitters) ? r.emitters : []).slice(0, MAX_EMITTERS).map(normalizeEmitter),
     layers: (Array.isArray(r.layers) ? r.layers : []).slice(0, MAX_LAYERS).map(normalizeLayer),
     events: (Array.isArray(r.events) ? r.events : []).slice(0, MAX_EVENTS).map(normalizeEvent),
     anim: { file: file(r.anim?.file), clip: str(r.anim?.clip, '', 80), mode: pick(r.anim?.mode, ANIM_MODES, 'fit'), speed: clampNum(r.anim?.speed, [0.05, 10], 1) },
     aimWhen: pick(r.aimWhen, CAST_AIMS, d.aimWhen), hold: !!r.hold, chargeHold: !!r.chargeHold, coneBoom: !!r.coneBoom, dive: !!r.dive, flightDamage: !!r.flightDamage,
-    replaces: typeof r.replaces === 'string' && /^[a-z][a-z0-9_-]{1,40}$/i.test(r.replaces) && !r.replaces.startsWith('cp_') ? r.replaces : '', capture: !!r.capture, lens: !!r.lens, stopOnBody: !!r.stopOnBody,
+    replaces: typeof r.replaces === 'string' && /^[a-z][a-z0-9_-]{1,40}$/i.test(r.replaces) && !r.replaces.startsWith('cp_') ? r.replaces : '', capture: !!r.capture, lens: !!r.lens, stopOnBody: !!r.stopOnBody, domeFollow: r.domeFollow !== false,
     base: typeof r.base === 'string' && /^[a-z][a-z0-9-]{1,40}$/i.test(r.base) ? r.base : '', game: normalizeGame(r.game), shaders: normalizeShaderMap(r.shaders),
     tint: { on: !!r.tint?.on, hue: clampNum(r.tint?.hue, [-180, 180], 0), sat: clampNum(r.tint?.sat, [0, 4], 1), bright: clampNum(r.tint?.bright, [0, 5], 1), color: hex(r.tint?.color, d.tint.color), paint: clampNum(r.tint?.paint, [0, 1], 0) },
   };

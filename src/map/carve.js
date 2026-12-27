@@ -1,6 +1,7 @@
 import { terrainHeight } from '../terrain.js';
-import { collidersFor, shapeOf } from './defaults.js';
-import { invalidate } from '../collision.js';
+import { collidersFor, shapeOf, isProp } from './defaults.js';
+import { swapColliders } from '../collision.js';
+import { guardedObject } from '../world/shield.js';
 
 // ---------------------------------------------------------------------------
 // Destruição local dos objetos do mapa (cidade, caixas, cilindros, rampas...).
@@ -78,12 +79,14 @@ function hash3(x, y, z) {
 }
 
 export function canCarve(o, s = CARVE_DEFAULTS) {
+  if (o.y < -0.3) return false; // subsolo e fundação não quebram
+  if (guardedObject(o)) return false; // a torre principal não quebra (campo de força)
   return SHAPED.has(o.type) && o.h >= s.minHeight && Math.min(o.w, o.d) >= 0.2;
 }
 // oco por dentro? (o.hollow no objeto força sim/não; senão: caixa com janelas grande o bastante)
 export function isHollow(o, s = CARVE_DEFAULTS) {
   if (o.type !== 'box' || o.hollow === false || !s.interior) return false;
-  return o.hollow === true || (o.look === 'janelas' && Math.min(o.w, o.d) >= 4 && o.h >= 2.8);
+  return o.hollow === true || (['janelas', 'vidro', 'vidro-azul', 'vidro-azul-v', 'torre', 'podio'].includes(o.look) && Math.min(o.w, o.d) >= 4 && o.h >= 2.8);
 }
 
 // grade de cubinhos de um objeto (criada no primeiro golpe)
@@ -170,6 +173,7 @@ export function suctionForce(prof, f) {
 export function createMapCarver({ colliders, settings = null, remote = false } = {}) {
   const S = settings || { ...CARVE_DEFAULTS };
   const hooks = { onDirty: null, onRestore: null, onCarve: null, onEvent: null };
+  let boxes = 0; // caixas de colisão dos danificados
   let objects = [], byId = new Map(), grid = new Map(), time = 0;
   const states = new Map(), dirty = new Set(), pending = [];
   const _l = { x: 0, y: 0, z: 0 };
@@ -214,6 +218,8 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
       cells[i] = 0; removed.push(i);
     }
     if (!removed.length) return 0;
+    // peça pronta (poste, carro, árvore...): quebra inteira de uma vez
+    if (isProp(o)) for (let i = 0; i < cells.length; i++) if (cells[i]) { cells[i] = 0; removed.push(i); }
     if (fresh) states.set(id, st);
     st.count -= removed.length;
     const loose = dropLoose(st, x0, x1, y0, y1, z0, z1, mode === MODE_BLAST ? Math.max(S.looseMax | 0, S.blastLoose | 0) : S.looseMax | 0);
@@ -523,27 +529,20 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
     dirty.clear();
   }
 
-  // tira os colisores de um objeto numa passada só (a lista tem milhares)
-  function dropColliders(id) {
-    let w = 0;
-    for (let i = 0; i < colliders.length; i++) { const c = colliders[i]; if (c.mapObj !== id) colliders[w++] = c; }
-    colliders.length = w;
-  }
+  // troca os colisores de um objeto numa passada só (a lista tem milhares; a grade só muda onde ele está)
   function applyColliders(st) {
-    dropColliders(st.id);
-    for (const c of collidersOf(st)) colliders.push(c);
-    invalidate(colliders);
+    const list = collidersOf(st);
+    swapColliders(colliders, (c) => c.mapObj === st.id, list);
+    boxes += list.length - (st.boxes || 0); st.boxes = list.length;
   }
 
   function restore(id, { silent = false, colliders: col = true } = {}) {
     const st = states.get(id);
     if (!st) return;
-    states.delete(id); dirty.delete(id);
+    states.delete(id); dirty.delete(id); boxes -= st.boxes || 0;
     if (col) {
-      dropColliders(id);
       const o = byId.get(id);
-      if (o) colliders.push(...collidersFor(o));
-      invalidate(colliders);
+      swapColliders(colliders, (c) => c.mapObj === id, o ? collidersFor(o) : []);
     }
     hooks.onRestore?.(id);
     if (!silent && !remote) hooks.onEvent?.({ k: 'mr', i: id });
@@ -557,9 +556,7 @@ export function createMapCarver({ colliders, settings = null, remote = false } =
     time += dt;
     if (!remote && S.regen > 0) for (const st of states.values()) if (time - st.last > S.regen) restore(st.id);
     flushSome();
-    let nc = 0;
-    for (const c of colliders) if (c.carved) nc++;
-    S.damaged = states.size; S.colliders = nc;
+    S.damaged = states.size; S.colliders = boxes;
   }
 
   // ---------- rede ----------

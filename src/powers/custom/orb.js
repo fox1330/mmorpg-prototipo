@@ -1,3 +1,5 @@
+import { growSize, growDmg } from '../scale.js';
+import { shieldPush } from '../../world/shield.js';
 import * as THREE from 'three';
 import { createHold } from '../../combat/hold.js';
 import { resistanceOf } from '../../combat/slow.js';
@@ -35,6 +37,8 @@ export function orbKind(P) {
   const acc = new Map(), seen = new Map(); // dano juntando · posição no último puxão
   const OUT = 0.45; // segundos para sumir
 
+  // cresce a partir do tamanho lançado, até o teto "ao segurar" (maxSizeHoldK vezes o normal)
+  const growTo = s.growTo > 1 ? growSize(s.size, s.growTo, def.size, s) / s.size : s.growTo;
   P.grow = () => g;
   const size = () => s.size * g;
   P.size = () => size() * Math.max(0.05, fade);
@@ -93,7 +97,7 @@ export function orbKind(P) {
     P.endPose();
     P.fire('release', pos);
     if (!mirror) {
-      if (s.burst > 0 || s.force > 0) P.hit({ center: pos, radius: suck() * 0.6, power: s.burst * g, force: s.force, damage: s.damage, sphere: true });
+      if (s.burst > 0 || s.force > 0) P.hit({ center: pos, radius: suck() * 0.6, power: growDmg(s.burst, g, def.burst, s), force: s.force, damage: s.damage, sphere: true });
       for (const x of holds.splice(0)) {
         tmp.set(Math.cos(x.a), 0.5, Math.sin(x.a)).multiplyScalar(Math.min(s.maxThrow, 8 * s.throwForce));
         x.hold.release(s.throwForce > 0 ? tmp.clone() : null);
@@ -142,14 +146,14 @@ export function orbKind(P) {
     }
     if (!tick) return;
     for (const e of H.entities) {
-      if (e === ctx.self || !e.alive || (e.active && !e.active()) || P.skips(e)) continue;
+      if (e === ctx.self || !e.alive || e.safe || (e.active && !e.active()) || P.skips(e)) continue;
       const held = holds.some((x) => x.e === e && x.hold.life);
       tmp.set(pos.x - e.pos.x, pos.y - (e.pos.y + (e.height || 1.8) * 0.5), pos.z - e.pos.z);
       const d = Math.max(0.01, tmp.length()), reach = R + (e.radius || 0.4);
       if (d > reach && !held) continue;
       const f = held ? 1 : 1 - d / reach;
       // dano acumulado em pedaços maiores (números na tela legíveis)
-      acc.set(e, (acc.get(e) || 0) + s.power * (s.edgeDamage + (1 - s.edgeDamage) * f * f) * step * k * (1 + (g - 1) * 0.5));
+      acc.set(e, (acc.get(e) || 0) + growDmg(s.power, 1 + (g - 1) * 0.5, def.power, s) * (s.edgeDamage + (1 - s.edgeDamage) * f * f) * step * k);
       const a = acc.get(e);
       if (a >= 4 || (a > 0 && Math.random() < 0.15)) {
         acc.set(e, 0);
@@ -193,9 +197,9 @@ export function orbKind(P) {
         life += dt;
         fade = Math.min(1, fade + dt / 0.35);
         const p = Math.min(1, life / s.growSecs);
-        g = 1 + (s.growTo - 1) * p;
+        g = 1 + (growTo - 1) * p;
         if (mirror && Math.abs(srvG - g) > 0.4 && life > 1) g += (srvG - g) * 0.2;
-        if (p >= 1 && !maxed) { maxed = true; if (s.growTo !== 1) P.fire('maxSize', pos); }
+        if (p >= 1 && !maxed) { maxed = true; if (growTo !== 1) P.fire('maxSize', pos); }
         // anda até a mira: acelera e freia suave (turn), no máximo a speed m/s
         target(want);
         tmp.subVectors(want, pos);
@@ -205,6 +209,7 @@ export function orbKind(P) {
         pos.addScaledVector(vel, dt);
         if (mirror) pos.lerp(srv, 1 - Math.exp(-dt * 2.5));
         else if ((netT -= dt) <= 0) { netT = 0.15; ctx.net({ p: [r2(pos.x), r2(pos.y), r2(pos.z)], g: r2(g) }); }
+        shieldPush(pos, size() * 0.6); // não entra na torre protegida
         const low = P.ground(pos.x, pos.z) + size() * 0.5 + Math.min(s.floorGap, 0.3);
         if (pos.y < low) { pos.y = low; }
         if ((floorT -= dt) <= 0 && pos.y - P.ground(pos.x, pos.z) < size() + s.floorGap + 0.3) { floorT = 0.5; P.fire('ground', tmp.set(pos.x, P.ground(pos.x, pos.z), pos.z)); }
@@ -221,7 +226,7 @@ export function orbKind(P) {
       // vento: puxa a grama, folhas e poeira para o centro, girando
       if ((windT -= dt) <= 0 && s.wind > 0 && !released) { windT = 0.35; ctx.blast({ x: pos.x, y: pos.y, z: pos.z, radius: suck() * 1.4, strength: -s.wind * (0.6 + 0.4 * g), speed: 40, duration: 0.5, width: 5 }); }
       if (vis) {
-        const R = suck(), z = size() * Math.max(0.02, fade), grown = s.growTo > 1 ? (g - 1) / (s.growTo - 1) : 1;
+        const R = suck(), z = size() * Math.max(0.02, fade), grown = growTo > 1.001 ? (g - 1) / (growTo - 1) : 1;
         if (s.wind > 0) wind.setGust(tmp.set(pos.x, P.ground(pos.x, pos.z), pos.z), R * 2, s.wind * fade, 1, R * 1.5);
         if (sink) Object.assign(sink, { x: pos.x, y: pos.y, z: pos.z, radius: R * (s.ripRange ?? 0) * 1.15, pull: (14 + s.pull * 1.5) * (0.6 + 0.4 * grown) * fade, eat: z * Math.max(0.6, s.coreK), prof: PROF });
         if (swirl) Object.assign(swirl, { x: pos.x, y: pos.y - R * 0.6, z: pos.z, radius: R, height: R * 1.6, spin: 9 * s.swirl * fade, pull: 10 * s.swirl * fade, lift: 5 * s.swirl * fade });

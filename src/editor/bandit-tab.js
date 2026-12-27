@@ -3,6 +3,7 @@ import { el, num, check, select, text, color, section, button } from './form.js'
 import { terrainHeight } from '../terrain.js';
 import { createPlacer } from './placer.js';
 import { normalizeBandits, normalizeBanditType, BANDIT_WEAPONS, BANDIT_POWERS } from '../bandits/defaults.js';
+import { OUTFITS } from '../bandits/outfits.js';
 
 // ---------------------------------------------------------------------------
 // Aba "🗡️ Bandidos" do editor (F4): os inimigos humanos do jogo.
@@ -133,6 +134,12 @@ export function createBanditTab(E) {
       num(t, 'escape', 'Chance de escapar', { min: 0, max: 1, step: 0.01, onChange: touch }),
       num(t, 'knockResist', 'Resiste a empurrão (0–1)', { min: 0, max: 1, step: 0.01, onChange: touch }));
 
+    const sAtt = section('Atributos', true);
+    sAtt.body.append(
+      num(t, 'str', '💪 Força (pontos)', { min: 0, max: 200, step: 1, onChange: touch, hint: 'Cada ponto quebra mais rápido a barra de resistência de quem apanha dele.' }),
+      num(t, 'res', '🛡 Resistência (pontos)', { min: 0, max: 200, step: 1, onChange: touch, hint: 'Aumenta a barra de resistência. Enquanto ela aguenta, os golpes não atordoam; também resiste mais ao Aumento Gravitacional.' }),
+      num(t, 'tech', '✴ Técnica (pontos)', { min: 0, max: 200, step: 1, onChange: touch, hint: 'Quanto maior, mais os poderes que prendem (Aumento Gravitacional) vencem a Resistência do alvo e mais o Campo Astral aguenta.' }));
+
     const sPow = section('Poderes', true);
     sPow.body.append(el('div', { class: 'ed-note' }, 'Os poderes que ele lança na briga (no máximo 4). Sem nenhum: só luta no braço ou na espada.'));
     for (const [pid, label] of BANDIT_POWERS) {
@@ -150,12 +157,12 @@ export function createBanditTab(E) {
 
     const sLook = section('Roupa', true);
     sLook.body.append(
-      color(t, 'skin', 'Pele', { onChange: touch }), color(t, 'cloth', 'Roupa', { onChange: touch }), color(t, 'pants', 'Calça', { onChange: touch }),
+      color(t, 'skin', 'Pele', { onChange: touch }), select(t, 'traje', 'Traje', OUTFITS, { onChange: touch }), color(t, 'cloth', 'Roupa', { onChange: touch }), color(t, 'pants', 'Calça', { onChange: touch }),
       color(t, 'mask', 'Lenço no rosto', { onChange: touch, allowEmpty: true }),
       color(t, 'hood', 'Capuz', { onChange: touch, allowEmpty: true }),
       color(t, 'band', 'Faixa na cabeça', { onChange: touch, allowEmpty: true }));
 
-    formEl.append(sId, sFight, sPow, sRew, sLook);
+    formEl.append(sId, sFight, sAtt, sPow, sRew, sLook);
   }
 
   function spawnForm(s) {

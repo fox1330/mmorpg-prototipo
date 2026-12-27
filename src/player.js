@@ -1,9 +1,13 @@
 import * as THREE from 'three';
-import { terrainHeight, WORLD_HALF } from './terrain.js';
+import { terrainHeight, groundAt, WORLD_HALF, WORLD_ZMAX } from './terrain.js';
 import { resolve } from './collision.js';
 import { followHolder } from './combat/grab.js';
 import { plowStart, plowStep, plowEnd } from './combat/fly.js';
+import { BODY, faceMaterial } from './look/body.js';
+import { surf } from './look/surf.js';
 import { gait, finishRig, registerRig, wantOf } from './anim/gait.js';
+import { flight, setChest } from './anim/flight.js';
+import { setWrist } from './anim/wrist.js';
 
 const WALK_SPEED = 4.5;
 const RUN_SPEED = 8.5;
@@ -49,94 +53,54 @@ export const HAND_Y = -0.62; // mão no braço (a partir do ombro)
 export const KNEE_Y = -0.44, ELBOW_Y = -0.3; // joelho (na perna) e cotovelo (no braço)
 export function buildModel({ skinColor = 0xf0c9a0, clothColor = 0x2f5fa8, pantsColor = 0x4a3b2a } = {}) {
   const root = new THREE.Group();
-  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.8 });
-  const cloth = new THREE.MeshStandardMaterial({ color: clothColor, roughness: 0.85 });
-  const pants = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.9 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.5 });
-  const shoe = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.7 });
-
-  const mk = (geo, mat, parent, x, y, z, sx = 1, sy = 1, sz = 1) => {
+  const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62, vertexColors: true });
+  const cloth = surf(new THREE.MeshStandardMaterial({ color: clothColor, roughness: 0.85, vertexColors: true }), 'tecido', { scale: 0.45 });
+  const pants = surf(new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.9, vertexColors: true }), 'tecido', { scale: 0.45 });
+  const eyes = faceMaterial();
+  const mk = (geo, mat, parent, x = 0, y = 0, z = 0) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
-    m.scale.set(sx, sy, sz);
-    m.castShadow = true;
+    m.castShadow = true; m.receiveShadow = true;
     m.userData.base = true; // corpo normal (forms/ esconde na transformação)
     parent.add(m);
     return m;
   };
-  const G = BODY_GEO;
-
-  // Pernas (pivô no quadril): coxa+canela afinando, joelho, pé
-  const legL = new THREE.Group(); legL.position.set(-0.095, HIP, 0); root.add(legL);
-  const legR = new THREE.Group(); legR.position.set(0.095, HIP, 0); root.add(legR);
-  for (const L of [legL, legR]) {
-    mk(G.thigh, pants, L, 0, 0, 0);
-    mk(G.knee, pants, L, 0, KNEE_Y, 0);
+  // Pernas (pivô no quadril), joelho e bota
+  const legL = new THREE.Group(); legL.position.set(-0.088, HIP, 0); root.add(legL);
+  const legR = new THREE.Group(); legR.position.set(0.088, HIP, 0); root.add(legR);
+  [legL, legR].forEach((L, i) => {
+    mk(BODY.thigh[i], pants, L);
     const K = new THREE.Group(); K.position.y = KNEE_Y; L.add(K); L.userData.knee = K;
-    mk(G.shin, pants, K, 0, 0, 0);
-    mk(G.foot, shoe, K, 0, -HIP - KNEE_Y + 0.04, 0.045);
-  }
-
-  // Tronco (pivô no quadril): bacia, barriga, peito (mais largo, achatado na frente/trás), ombros, pescoço
+    mk(BODY.shin, pants, K);
+    mk(BODY.foot, SHOE, K);
+  });
+  // Tronco (pivô no quadril), pescoço e cabeça
   const torso = new THREE.Group(); torso.position.y = HIP; root.add(torso);
-  mk(G.pelvis, pants, torso, 0, 0.03, 0, 1, 0.72, 0.68);
-  mk(G.belly, cloth, torso, 0, 0, 0, 1, 1, 0.66);
-  mk(G.chest, cloth, torso, 0, 0, 0, 1, 1, 0.6);
-  mk(G.shoulders, cloth, torso, 0, 0.54, 0, 1, 1, 0.62);
-  mk(G.neck, skin, torso, 0, 0, 0);
-
-  // Cabeça (no pescoço): crânio um pouco mais alto que largo, queixo, nariz e orelhas discretos
+  mk(BODY.pelvis, pants, torso);
+  mk(BODY.torso, cloth, torso);
+  mk(BODY.neck, skin, torso).castShadow = false;
   const head = new THREE.Group(); head.position.y = 0.665; torso.add(head);
   torso.name = 'torso'; head.name = 'head';
-  mk(G.head, skin, head, 0, HEAD_Y, 0, 0.92, 1.08, 1);
-  mk(G.jaw, skin, head, 0, HEAD_Y - 0.06, 0.012, 0.78, 0.6, 0.85);
-  mk(G.nose, skin, head, 0, HEAD_Y - 0.005, 0.1);
-  mk(G.ear, skin, head, -0.1, HEAD_Y, -0.005, 0.5, 1, 0.8);
-  mk(G.ear, skin, head, 0.1, HEAD_Y, -0.005, 0.5, 1, 0.8);
-  mk(G.eye, dark, head, -0.036, HEAD_Y + 0.018, 0.088);
-  mk(G.eye, dark, head, 0.036, HEAD_Y + 0.018, 0.088);
-
-  // Braços (pivô no ombro): manga, antebraço, mão
-  const armL = new THREE.Group(); armL.position.set(-0.215, 0.55, 0); torso.add(armL);
-  const armR = new THREE.Group(); armR.position.set(0.215, 0.55, 0); torso.add(armR);
-  for (const A of [armL, armR]) {
-    mk(G.upperArm, cloth, A, 0, 0, 0);
-    mk(G.elbow, skin, A, 0, ELBOW_Y, 0);
+  mk(BODY.head, skin, head);
+  { const f = mk(BODY.face, eyes, head); f.castShadow = false; f.renderOrder = 1; }
+  // Braços (pivô no ombro): manga dobrada no cotovelo, antebraço e mão
+  const armL = new THREE.Group(); armL.position.set(-0.2, 0.54, 0); torso.add(armL);
+  const armR = new THREE.Group(); armR.position.set(0.2, 0.54, 0); torso.add(armR);
+  [armL, armR].forEach((A, i) => {
+    mk(BODY.sleeve[i], cloth, A);
     const E = new THREE.Group(); E.position.y = ELBOW_Y; A.add(E); A.userData.elbow = E;
-    mk(G.foreArm, skin, E, 0, 0, 0);
-    mk(G.hand, skin, E, 0, HAND_Y - ELBOW_Y + 0.02, 0.005, 0.75, 1, 0.5);
-  }
+    mk(BODY.fore[i], skin, E);
+  });
 
   const model = { root, legL, legR, armL, armR, torso, head, hipY: HIP,
     kneeL: legL.userData.knee, kneeR: legR.userData.knee, elbowL: armL.userData.elbow, elbowR: armR.userData.elbow,
     thighLen: -KNEE_Y, shinLen: HIP + KNEE_Y, handY: HAND_Y - ELBOW_Y, // handY: mão a partir do cotovelo
-    mats: { skin, cloth, pants, eyes: dark } }; // eyes: cor dos olhos (character/look.js)
+    mats: { skin, cloth, pants, eyes } }; // eyes: cor dos olhos (character/look.js)
   wantOf(model);
   registerRig(model);
   return model;
 }
-// geometrias compartilhadas por todos os bonecos (muita gente na cidade: uma cópia só)
-const cap = (r0, r1, len, y0, seg = 10) => { const g = new THREE.CylinderGeometry(r0, r1, len, seg, 1); g.translate(0, y0 - len / 2, 0); return g; };
-const BODY_GEO = {
-  thigh: cap(0.082, 0.062, 0.46, -0.0),
-  shin: cap(0.06, 0.045, 0.44, 0),
-  knee: new THREE.SphereGeometry(0.062, 10, 8),
-  elbow: new THREE.SphereGeometry(0.044, 8, 6),
-  foot: new THREE.BoxGeometry(0.095, 0.075, 0.25),
-  pelvis: new THREE.SphereGeometry(0.165, 14, 10),
-  belly: cap(0.15, 0.158, 0.24, 0.32, 14),
-  chest: cap(0.19, 0.152, 0.26, 0.56, 14),
-  shoulders: new THREE.CapsuleGeometry(0.07, 0.3, 4, 10).rotateZ(Math.PI / 2),
-  neck: cap(0.045, 0.052, 0.1, 0.68, 8),
-  head: new THREE.SphereGeometry(HEAD_R, 20, 16),
-  jaw: new THREE.SphereGeometry(HEAD_R * 0.9, 16, 10),
-  nose: new THREE.ConeGeometry(0.016, 0.04, 6).rotateX(Math.PI / 2),
-  ear: new THREE.SphereGeometry(0.025, 8, 6),
-  eye: new THREE.SphereGeometry(0.014, 8, 6),
-  upperArm: cap(0.05, 0.043, 0.32, 0.02),
-  foreArm: cap(0.042, 0.032, 0.3, 0),
-  hand: new THREE.SphereGeometry(0.045, 10, 8),
-};
+const SHOE = new THREE.MeshStandardMaterial({ color: 0x2b2521, roughness: 0.6, vertexColors: true }); // um só para todos
 
 // Personagem controlável (jogador, boneco de treino, inimigos humanos): o mesmo controlador serve
 // para todos; quem muda é quem dá o input (teclado, IA). opts.model: cores do boneco.
@@ -178,6 +142,7 @@ export class Player {
     this.thrown = 0;      // segundos em que um arremesso ainda conta como "projétil" (bater forte = impacto)
     this.crashMin = 12;   // velocidade mínima (m/s) para o impacto
     this.onCrash = null;
+    this.skipCol = null;  // (colisor) → bate nele? Usado pelo salto do Kheigar que precisa passar por uma marquise
     // ao bater em algo, tira a parte da velocidade que entra no obstáculo
     this._onPush = (n, c) => {
       const vn = this.velocity.x * n.nx + this.velocity.z * n.nz;
@@ -285,6 +250,19 @@ export class Player {
       if (this.model.kneeL) finishRig(this.model);
       return;
     }
+    // pressionado contra o chão (combat/press.js): não pula, não voa, não corre e cai de vez
+    if (this.weighT > 0) {
+      this.weighT -= dt;
+      this.flying = false; this.jumpCharge = 0;
+      input = { ...input, run: false, jump: false, jumpHeld: false, chargeJump: false, flyToggle: false };
+      if (!this.grounded) this.velocity.y = Math.min(this.velocity.y, 0) - 70 * dt;
+    }
+    // dono de um campo pesado (powers/custom/field.js): anda devagar, sem correr, dar dash, super pulo nem voar
+    if (this.anchorT > 0) {
+      this.anchorT -= dt;
+      this.flying = false; this.jumpCharge = 0;
+      input = { ...input, run: false, jumpHeld: false, chargeJump: false, flyToggle: false };
+    }
     this.lastInput = input; // o combate lê (Shift + pesado = investida)
     this.camYaw = camYaw; // direção da câmera (ex.: segurando alguém, o corpo olha para onde a câmera olha)
     if (this.action && this.action.lockMove) input = { ...input, forward: 0, right: 0, jump: this.action.allowJump ? input.jump : false, jumpHeld: this.action.allowJump ? input.jumpHeld : false };
@@ -292,7 +270,17 @@ export class Player {
     if (this.selfCollider) { this.selfCollider.x = this.position.x; this.selfCollider.y = this.position.y; this.selfCollider.z = this.position.z; }
     this._update(dt, input, camYaw);
     this.applyAction(dt);
+    if (this.weighT > 0 || this.pressK > 0.01) this.pressPose(dt);
     if (this.model.kneeL) finishRig(this.model);
+  }
+
+  // corpo curvado pelo peso (joelhos dobram sozinhos: anim/gait.js)
+  pressPose(dt) {
+    const k = this.pressK = (this.pressK || 0) + ((this.weighT > 0 && this.grounded ? 1 : 0) - (this.pressK || 0)) * (1 - Math.exp(-9 * dt)), m = this.model;
+    const L = (o, a, v) => { o[a] += (v - o[a]) * k * 0.85; }, tr = Math.sin(performance.now() * 0.05) * 0.025;
+    m.torso.position.y -= 0.2 * k;
+    L(m.torso.rotation, 'x', 0.62 + tr);
+    if (!this.action) { L(m.armL.rotation, 'x', -0.75); L(m.armR.rotation, 'x', -0.75); L(m.armL.rotation, 'z', -0.22 + tr); L(m.armR.rotation, 'z', 0.22 + tr); }
   }
 
   _update(dt, input, camYaw) {
@@ -363,6 +351,11 @@ export class Player {
     const k = dashing ? 0 : 1 - Math.exp(-acc * (this.grounded || drv ? 1 : AIR_CONTROL) * soft * dt); // dash: o impulso não é freado
     this.velocity.x += (tx - this.velocity.x) * k;
     this.velocity.z += (tz - this.velocity.z) * k;
+    // esmagado (press.js): nenhum avanço de golpe, agarrão, salto ou empurrão passa da caminhada lenta
+    if (this.weighT > 0) {
+      const cap = this.tune.walk * this.speedScale * (this.slow?.k ?? 1), hs = Math.hypot(this.velocity.x, this.velocity.z);
+      if (hs > cap) { this.velocity.x *= cap / hs; this.velocity.z *= cap / hs; }
+    }
 
     // Rotação suave: para o alvo travado (anda de lado) ou para a direção do movimento
     if (this.faceTarget !== null && !(this.action && this.action.face !== undefined)) {
@@ -416,7 +409,7 @@ export class Player {
     // Gravidade e integração (uma ação pode fazer o personagem levitar: action.levitate = altura)
     const lev = this.action && this.action.levitate ? this.action.levitate(this.action.t) : 0;
     if (lev > 0) {
-      const gy = terrainHeight(this.position.x, this.position.z);
+      const gy = groundAt(this.position.x, this.position.z, this.position.y);
       this.velocity.y = (gy + lev - this.position.y) * 5;
       this.grounded = false;
     } else this.velocity.y -= GRAVITY * dt;
@@ -442,7 +435,8 @@ export class Player {
       const prevY = this.position.y;
       this.position.addScaledVector(this.velocity, dt / steps);
       if (this.plow) this.plowStep();
-      floorY = resolve(this.colliders, this.position, RADIUS, { onPush: this._onPush, skip: this.selfCollider, prevY, info, filter: this.plow ? this._plowFilter : null });
+      floorY = resolve(this.colliders, this.position, RADIUS, { onPush: this._onPush, skip: this.selfCollider, prevY, info, filter: this.plow ? this._plowFilter : this.skipCol || null });
+      if (info.ceil && this.velocity.y > 0) this.velocity.y = 0; // bateu a cabeça no teto
       if (steps > 1 && this.position.y <= floorY) { this.position.y = floorY; break; } // chegou no chão: o resto é a aterrissagem
     }
     // caiu forte em cima de algo que quebra (telhado, laje): atravessa para baixo destruindo
@@ -458,7 +452,7 @@ export class Player {
 
     // Limites do mundo
     this.position.x = THREE.MathUtils.clamp(this.position.x, -WORLD_HALF, WORLD_HALF);
-    this.position.z = THREE.MathUtils.clamp(this.position.z, -WORLD_HALF, WORLD_HALF);
+    this.position.z = THREE.MathUtils.clamp(this.position.z, -WORLD_HALF, WORLD_ZMAX);
 
     // Chão: encaixa no terreno; em descidas mantém o pé no chão
     const groundY = floorY;
@@ -520,11 +514,12 @@ export class Player {
     // perto do chão ainda colide (casas, árvores); lá no alto passa por cima de tudo
     let onTop = -Infinity;
     if (this.heightAboveGround < f.collideBelow) {
-      onTop = resolve(this.colliders, this.position, RADIUS, { step: 0, onPush: this._onPush, skip: this.selfCollider, prevY });
+      onTop = resolve(this.colliders, this.position, RADIUS, { step: 0, onPush: this._onPush, skip: this.selfCollider, prevY, info: (this._flyInfo ??= {}) });
+      if (this._flyInfo.ceil && this.velocity.y > 0) this.velocity.y = 0;
     }
     this.position.x = THREE.MathUtils.clamp(this.position.x, -WORLD_HALF, WORLD_HALF);
-    this.position.z = THREE.MathUtils.clamp(this.position.z, -WORLD_HALF, WORLD_HALF);
-    const groundY = terrainHeight(this.position.x, this.position.z);
+    this.position.z = THREE.MathUtils.clamp(this.position.z, -WORLD_HALF, WORLD_ZMAX);
+    const groundY = groundAt(this.position.x, this.position.z, this.position.y);
     // descendo voando em cima de um bloco: para no topo dele em vez de ser empurrado para o lado
     const standY = Math.max(groundY, onTop);
     if (this.position.y < standY) { this.position.y = standY; this.velocity.y = Math.max(0, this.velocity.y); }
@@ -535,23 +530,9 @@ export class Player {
     this.animateFlying(dt);
   }
 
-  animateFlying(dt) {
-    const m = this.model;
-    const hs = Math.hypot(this.velocity.x, this.velocity.z);
-    const amt = Math.min(hs / this.fly.speed, 1.3);
-    const t = performance.now() * 0.001;
-    const k = 1 - Math.exp(-6 * dt);
-    const lerp = (o, key, v) => { o[key] += (v - o[key]) * k; };
-    // parado: flutua com as pernas balançando; rápido: corpo deitado, braço à frente
-    lerp(m.torso.rotation, 'x', amt * 1.05);
-    lerp(m.legL.rotation, 'x', -amt * 1.0 + Math.sin(t * 2.0) * 0.15 * (1.3 - amt));
-    lerp(m.legR.rotation, 'x', -amt * 1.0 - Math.sin(t * 2.0) * 0.15 * (1.3 - amt));
-    lerp(m.armR.rotation, 'x', -amt * 2.4);
-    lerp(m.armL.rotation, 'x', amt * 0.4);
-    lerp(m.armL.rotation, 'z', -0.08 - (1.3 - amt) * 0.4);
-    lerp(m.armR.rotation, 'z', 0.08 + (1.3 - amt) * 0.4);
-    m.torso.position.y = HIP + Math.sin(t * 2.2) * 0.05;
-    this.relaxHead(dt);
+  animateFlying(dt) { // poses em anim/flight.js
+    const v = this.velocity, s = this.flyAnim || (this.flyAnim = {});
+    flight(this.model, s, dt, { vx: v.x, vy: v.y, vz: v.z, facing: this.facing, speed: this.fly.speed, fastSpeed: this.fly.fastSpeed, busy: !!this.action });
   }
 
   // cabeça volta a olhar para a frente depois de poses que a giram (rugido, poderes...)
@@ -561,6 +542,8 @@ export class Player {
   }
 
   animate(dt) {
+    const me = this.model; if (me.elbowL) { const d = Math.exp(-12 * dt); me.elbowL.rotation.z *= d; me.elbowR.rotation.z *= d; if (me.wrist) setWrist(me, me.wrist * d); if (me.chest) setChest(me, me.chest * d); if (this.flyAnim) this.flyAnim.chest = 0; if (this.flyAnim) this.flyAnim.palm = 0; } // abertos só no voo
+    if (this.flyAnim) this.flyAnim.gap = true; // o próximo voo começa sem a curva e o freio do anterior
     if (this.jumpSlam > 0 && !this.grounded) this.slamAir = (this.slamAir || 0) + dt;
     const m = this.model;
     const g = this.gait || (this.gait = {});
@@ -594,6 +577,6 @@ export class Player {
   }
 
   get heightAboveGround() {
-    return this.position.y - terrainHeight(this.position.x, this.position.z);
+    return this.position.y - groundAt(this.position.x, this.position.z, this.position.y);
   }
 }

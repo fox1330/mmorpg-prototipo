@@ -33,6 +33,7 @@ export const LOOK_DEFAULTS = {
   offsetY: 0,         // sobe/desce o modelo (m)
   inPlace: true,      // tira o deslocamento das animações (anda no lugar; quem move é a IA)
   tint: '',           // cor por cima (vazio = cor original), ex.: #ff8080
+  shape: '',          // forma pronta desenhada por código (src/creatures/shapes.js), quando não há modelo
 };
 
 export const ANIM_DEFAULTS = {
@@ -63,6 +64,7 @@ export const STATS_DEFAULTS = {
   damage: 1,           // multiplicador de dano de todos os ataques
   attackSpeed: 1,      // velocidade de todos os ataques (x)
   knockResist: 0.3,    // quanto ignora empurrões (0..1)
+  str: 3, res: 2, tech: 2,      // atributos: Força e Resistência (barra de resistência, combat/poise.js)
   hurtStun: 0.35,      // tempo travado ao levar um golpe (s; 0 = não para)
   xp: 20,              // XP dado a quem matar (quem estiver perto)
   xpRange: 60,

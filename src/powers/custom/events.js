@@ -28,7 +28,7 @@ export function createEvents(P) {
   // seres vivos num raio (menos quem lançou)
   function around(pos, r, fn) {
     for (const e of ctx.world.health?.entities || []) {
-      if (e === ctx.self || !e.alive || (e.active && !e.active()) || P.skips(e)) continue;
+      if (e === ctx.self || !e.alive || e.safe || (e.active && !e.active()) || P.skips(e)) continue;
       _d.set(e.pos.x - pos.x, e.pos.y + (e.height || 1.8) * 0.5 - pos.y, e.pos.z - pos.z);
       const d = _d.length();
       if (d <= r + (e.radius || 0.4)) fn(e, d, _d);

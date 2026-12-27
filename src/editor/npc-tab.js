@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { smoothGL } from '../look/smooth-gl.js';
 import { el, num, check, select, text, color, section, button } from './form.js';
 import { buildNpcModel } from '../npcs.js';
 import { normalizeNpc, MODES, HATS, BUILDS } from '../npcdata/index.js';
 import { terrainHeight } from '../terrain.js';
 import { SHOPS } from '../shop/items.js';
+import { talkSection } from './talk-form.js';
 import { createPlacer } from './placer.js';
 import { createModelLookEditor } from './model-look.js';
 import { createModelSkin } from '../modelskin/skin.js';
@@ -16,7 +18,8 @@ import { NPC_SLOTS } from '../modelskin/defaults.js';
 //     conversando, no ar...) — o mesmo bloco da aba Criaturas do jogo (editor/model-look.js);
 //   • Movimento: anda pelo vilarejo (caminhos, casas, dorme) · anda por aí perto de um ponto ·
 //     sempre parado no ponto (ponto = onde o jogador está agora, ou digitado);
-//   • Falas (uma por linha);
+//   • Conversa: saudações, assuntos com as respostas e as opções que elas abrem (talk-form.js);
+//   • Falas soltas (uma por linha), que ele conta quando o jogador puxa papo;
 //   • Quests: marca quais quests ele dá e recebe. As quests em si são feitas no editor de quests
 //     do jogo (botão "Abrir editor de quests").
 // "Salvar NPCs" grava em assets/creatures/npcs.json no servidor e todos os NPCs são refeitos.
@@ -104,8 +107,9 @@ export function createNpcTab(E) {
   let renderer = null, pscene = null, pcam = null, pivot = null, raf = 0, shown = false, pskin = null, last = 0;
   const pslot = { v: 'idle' };   // estado mostrado na pré-visualização (modelo importado)
   const slotRow = select(pslot, 'v', 'Animação', Object.entries(NPC_SLOTS));
+  let gl = null;
   function initPreview() {
-    renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true, alpha: true });
+    renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true, alpha: true }); gl = smoothGL(renderer);
     renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
     renderer.setSize(240, 320, false);
     pscene = new THREE.Scene();
@@ -120,7 +124,7 @@ export function createNpcTab(E) {
     const n = list[sel];
     if (!renderer) { try { initPreview(); } catch { return; } }
     pskin?.dispose(); pskin = null;
-    for (const c of [...pivot.children]) { pivot.remove(c); c.traverse((o) => { o.geometry?.dispose(); }); }
+    for (const c of [...pivot.children]) pivot.remove(c); // (as formas são as mesmas dos bonecos do jogo: descartar aqui fazia o jogo reenviar tudo para a placa)
     if (!n) return;
     const root = buildNpcModel(n, sel).model.root;
     pivot.add(root);
@@ -134,7 +138,7 @@ export function createNpcTab(E) {
     const now = performance.now(), dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
     last = now;
     pskin?.update(dt, pslot.v);
-    renderer.render(pscene, pcam);
+    if (gl.ready(pscene, pcam)) renderer.render(pscene, pcam);
     raf = requestAnimationFrame(loop);
   }
 
@@ -157,6 +161,7 @@ export function createNpcTab(E) {
       select(n, 'build', 'Corpo', BUILDS, { onChange: look }),
       num(n, 'scale', 'Tamanho (×)', { min: 0.5, max: 2, step: 0.05, onChange: look }),
       check(n, 'skirt', 'Saia', { onChange: look }), check(n, 'apron', 'Avental', { onChange: look }),
+      color(n, 'manto', 'Manto (sentado e coberto)', { allowEmpty: true, onChange: look }),
       check(n, 'firm', 'Firme (não voa nem morre)', { onChange: touch, hint: 'O vento, os golpes e os poderes não tiram ele do lugar, e a vida nunca acaba. Bom para instrutores.' }),
       (n.shop ??= '', select)(n, 'shop', 'Loja (vendedor)', [['', 'Não vende nada'], ...Object.entries(SHOPS).map(([k, v]) => [k, v.name])], { onChange: touch, hint: 'Vendedor: a conversa começa oferecendo as mercadorias dessa loja (preços em Painel → Personagem → Comércio).' }));
 
@@ -165,10 +170,11 @@ export function createNpcTab(E) {
     const drawSpot = () => {
       spotRows.innerHTML = '';
       const village = n.mode === 'village';
-      if (village) { spotRows.append(el('div', { class: 'ed-note' }, 'Anda pelos caminhos do vilarejo, entra em casa, dorme à noite e foge do lobisomem. O ponto não é usado.')); return; }
+      if (village) { spotRows.append(el('div', { class: 'ed-note' }, 'Anda pelos caminhos do vilarejo, entra em casa, dorme à noite e corre para casa com vento forte. O ponto não é usado.')); return; }
       spotRows.append(
         el('div', { class: 'ed-note' }, n.mode === 'fixed' ? 'Fica sempre neste ponto, olhando na direção escolhida (se o vento o levar, ele volta).' : 'Anda por aí, sempre perto deste ponto. Não entra em casa.'),
         num(n, 'x', 'Posição X', { step: 0.5, onChange: touch }), num(n, 'z', 'Posição Z', { step: 0.5, onChange: touch }));
+      if (n.y != null) spotRows.append(num(n, 'y', 'Altura do piso (m)', { step: 0.1, onChange: touch }), button('Voltar para o chão', () => { delete n.y; mark(); renderForm(); }));
       const deg = { v: Math.round(THREE.MathUtils.radToDeg(n.facing)) };
       if (n.mode === 'fixed') spotRows.append(num(deg, 'v', 'Olhando para (°)', { min: -180, max: 180, step: 5, onChange: (v) => { n.facing = THREE.MathUtils.degToRad(v); touch(); } }));
       else spotRows.append(num(n, 'radius', 'Raio de passeio (m)', { min: 1, max: 80, step: 1, onChange: touch }));
@@ -178,18 +184,19 @@ export function createNpcTab(E) {
             label: n.name, radius: n.mode === 'roam' ? n.radius : 0.8, facing: n.facing,
             onPlace: (p) => { n.x = p.x; n.z = p.z; if (n.mode === 'fixed') n.facing = p.facing; mark(); },
             back: () => { E.open(); E.select('npcs'); renderForm(); } }), 'go'),
-          button('Usar a posição do jogador', () => { n.x = +player.position.x.toFixed(2); n.z = +player.position.z.toFixed(2); n.facing = +(player.facing ?? 0).toFixed(3); mark(); renderForm(); }),
+          button('Usar a posição do jogador', () => { n.x = +player.position.x.toFixed(2); n.z = +player.position.z.toFixed(2); if (Math.abs(player.position.y - terrainHeight(n.x, n.z)) > 1.5) n.y = +player.position.y.toFixed(2); else delete n.y; n.facing = +(player.facing ?? 0).toFixed(3); mark(); renderForm(); }),
           E.MP ? null : button('Ir até lá', () => { player.position.set(n.x + 2, terrainHeight(n.x + 2, n.z + 2) + 0.5, n.z + 2); player.velocity?.set(0, 0, 0); E.close(); }))));
     };
     sMove.body.append(select(n, 'mode', 'Como se move', MODES, { onChange: () => { mark(); drawSpot(); renderList(); } }), spotRows,
       num(n, 'speed', 'Velocidade (m/s)', { min: 0.3, max: 6, step: 0.05, onChange: touch, hint: 'Andando. Criança ≈ 1.9, adulto ≈ 1.45, idoso ≈ 1.05' }));
     drawSpot();
 
-    const sLines = section('Falas', true);
+    const sTalk = talkSection(n, { touch, quests: allQuests() });
+    const sLines = section('Falas soltas', true);
     const ta = el('textarea', { rows: 6, style: 'width:100%;box-sizing:border-box;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.13);border-radius:6px;padding:6px;font:13px system-ui,sans-serif' });
     ta.value = n.lines.join('\n');
     ta.addEventListener('input', () => { n.lines = ta.value.split('\n').map((s) => s.trim()).filter(Boolean); if (!n.lines.length) n.lines = ['...']; touch(); });
-    sLines.body.append(el('div', { class: 'ed-note' }, 'Uma fala por linha. Ele escolhe algumas a cada conversa (quando tem quest, ela vem primeiro).'), ta);
+    sLines.body.append(el('div', { class: 'ed-note' }, 'Uma fala por linha. Ele conta uma por vez, em ordem, quando o jogador pergunta as novidades.'), ta);
 
     const sQ = section('Quests que ele dá', true);
     const drawQuests = () => {
@@ -217,7 +224,7 @@ export function createNpcTab(E) {
     };
     drawQuests();
 
-    left.append(sId, ...ml.sections(n, 'look', NPC_SLOTS, 1.75 * n.scale, redraw), sMove, sLines, sQ);
+    left.append(sId, ...ml.sections(n, 'look', NPC_SLOTS, 1.75 * n.scale, redraw), sMove, sTalk, sLines, sQ);
     formEl.append(
       el('div', { style: 'display:flex;gap:18px;align-items:flex-start' },
         el('div', { style: 'flex-shrink:0;width:240px' }, view, el('div', { class: 'ed-sub', style: 'text-align:center;margin-top:4px' }, 'pré-visualização'), n.look?.useModel ? slotRow : null),

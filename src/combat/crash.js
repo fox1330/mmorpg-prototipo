@@ -63,13 +63,17 @@ export function createCrashFx({ scene, fx }) {
     mesh.quaternion.setFromUnitVectors(UP, normal);
     mesh.rotateZ(roll);
     mesh.renderOrder = 5;
+    if (normal.y > 0.9) { // no chão: cada ponta acompanha o terreno (reta, ficava espetada no ar nas ladeiras)
+      mesh.updateMatrix(); geo.applyMatrix4(mesh.matrix); mesh.position.set(0, 0, 0); mesh.quaternion.identity();
+      const a = geo.attributes.position; for (let i = 0; i < a.count; i++) { const g = terrainHeight(a.getX(i), a.getZ(i)); if (Math.abs(pos.y - g) < 2) a.setY(i, g + 0.07); } geo.computeBoundingSphere();
+    }
     group.add(mesh);
     items.push({ mesh, mat, t: 0, life, fadeAt, a0: mat.opacity });
   }
 
-  function spawn({ pos, normal, speed = 14, kind = 'ground', through = false }) {
-    const k = THREE.MathUtils.clamp(speed / 18, 0.7, 3.2);
-    const n = normal.clone().normalize();
+  function spawn({ pos, normal, speed = 14, kind = 'ground', through = false, span = 3 }) { // span: até onde as rachaduras cabem na parede (m; 0 = tronco/poste: só lascas)
+    const n = normal.clone().normalize(), flat = n.y > 0.9;
+    const k = THREE.MathUtils.clamp(speed / 18, 0.7, flat ? 1.1 : 3.2), cap = flat ? 2 : Math.max(0, Math.min(3, span)), fit = Math.min(1, cap / (3 * k)); if (cap < 0.5) through = true;
     const at = pos.clone();
     // clarão + anel de choque
     fx.flash(at.clone().addScaledVector(n, 0.4), 0.55 * k, new THREE.Color(4, 3.8, 3.5), 0.1);
@@ -77,14 +81,16 @@ export function createCrashFx({ scene, fx }) {
 
     // raios brancos (rápidos) em estilhaços — o "estouro" da referência
     const rayMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    addPlane(shardGeometry(Math.round(16 + 5 * k), 0.9 * k, 3.4 * k, 0.05 * k, 0.16 * k, 0.05), rayMat, at, n, 0.38, 0.0, rnd(0, 6.28));
+    rayMat.opacity = flat ? 0.45 : 0.7;
+    if (cap >= 0.5) addPlane(shardGeometry(Math.round(16 + 5 * k), 0.9 * k * fit, (flat ? 2.2 : 3.4) * k * fit, 0.05 * k, (flat ? 0.09 : 0.16) * k, 0.05), rayMat, at, n, flat ? 0.2 : 0.38, 0.0, rnd(0, 6.28));
     // rachaduras pretas que ficam um tempo (atravessou a parede: o buraco de verdade já está lá, sem mancha por cima)
     if (!through) {
-      const crackMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      addPlane(shardGeometry(Math.round(12 + 6 * k), 0.8 * k, 3 * k, 0.025 * k, 0.1 * k, 0.04), crackMat, at, n, 7, 4.5, rnd(0, 6.28));
+      const crackMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      if (flat) crackMat.opacity = 0.5;
+      addPlane(shardGeometry(Math.round((flat ? 8 : 12) + (flat ? 3 : 6) * k), 0.6 * k * fit, (flat ? 1.9 : 3) * k * fit, 0.02 * k, (flat ? 0.055 : 0.1) * k, 0.04), crackMat, at, n, 4, 2, rnd(0, 6.28));
       // cratera escura no centro
-      const holeMat = new THREE.MeshBasicMaterial({ color: 0x14110e, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-      addPlane(new THREE.CircleGeometry(0.55 * k, 14), holeMat, at, n, 7, 4.5, 0);
+      const holeMat = new THREE.MeshBasicMaterial({ color: 0x14110e, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      addPlane(new THREE.CircleGeometry(Math.min(0.6, 0.5 * k * fit), 14), holeMat, at, n, 4, 2, 0);
     }
 
     // poeira
@@ -108,8 +114,8 @@ export function createCrashFx({ scene, fx }) {
       r.p.copy(at).addScaledVector(n, 0.2).addScaledVector(tan1, rnd(-0.4, 0.4)).addScaledVector(tan2, rnd(-0.4, 0.4));
       r.v.copy(dir).multiplyScalar(rnd(5, 15) * Math.min(k, 2.2));
       r.spin.set(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)); r.rot.set(rnd(0, 6), rnd(0, 6), rnd(0, 6));
-      r.s = rnd(0.12, 0.5) * (Math.random() < 0.15 ? 2.2 : 1) * Math.min(k, 1.6);
-      const g = rnd(0.12, 0.45); col.setRGB(g, g * 0.97, g * 0.92);
+      r.s = rnd(0.08, 0.32) * (Math.random() < 0.12 ? 1.9 : 1) * Math.min(k, 1.6);
+      const g = rnd(0.05, 0.2); col.setRGB(g, g * 0.8, g * 0.6);
       rocks.setColorAt(rockHead === 0 ? ROCKS - 1 : rockHead - 1, col);
     }
     if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;

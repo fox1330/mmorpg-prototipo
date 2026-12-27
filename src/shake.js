@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { options } from './settings/options.js';
 
 // Tremor de tela causado pelo vento.
 // A FREQUÊNCIA cresce com a força do vento (vento 1 → hzPerWind Hz; vento 3 → 3x mais rápido).
@@ -19,9 +20,10 @@ export class ScreenShake {
   impulse(amount = 1) { this.kick = Math.min(3, this.kick + amount); }
 
   update(dt, windStrength) {
-    if (this.kick > 0.001 && this.enabled) {
+    const user = options.camera.shake; // preferência do jogador (0 = sem tremor)
+    if (this.kick > 0.001 && this.enabled && user > 0) {
       this.kickPhase += dt * 38;
-      const a = THREE.MathUtils.degToRad(this.kick * 1.2);
+      const a = THREE.MathUtils.degToRad(this.kick * 1.2 * user);
       this.camera.rotateX(Math.sin(this.kickPhase) * a);
       this.camera.rotateY(Math.sin(this.kickPhase * 1.37 + 1.3) * a * 0.8);
       this.camera.rotateZ(Math.sin(this.kickPhase * 0.71 + 2.1) * a * 0.5);
@@ -33,7 +35,7 @@ export class ScreenShake {
     if (!this.enabled || windStrength <= 0) return;
 
     // some com vento quase zero; cresce levemente com ventos fortes
-    const amp = THREE.MathUtils.degToRad(this.amplitude) *
+    const amp = user * THREE.MathUtils.degToRad(this.amplitude) *
       THREE.MathUtils.smoothstep(windStrength, 0, 0.4) * (0.7 + 0.3 * Math.min(windStrength, 3) / 3);
     const p = this.phase;
     // senos com razões irracionais = movimento irregular, sem padrão óbvio

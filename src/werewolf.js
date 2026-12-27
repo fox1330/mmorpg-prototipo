@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { loadModel } from './models.js';
-import { terrainHeight, WORLD_HALF } from './terrain.js';
+import { terrainHeight, WORLD_HALF, WORLD_ZMAX } from './terrain.js';
 import { wind } from './wind.js';
 import { pushOut, nearby } from './collision.js';
+import { WEREWOLF_ENABLED } from './werewolf-switch.js';
 
 // Lobisomem: anda em direção ao jogador e gera vento (rajada local + redemoinho de folhas).
 // O modelo FBX não tem esqueleto/animação, então o andar é procedural (balanço do corpo).
@@ -42,6 +43,10 @@ export function createWerewolf(scene, colliders, { headless = false } = {}) {
   };
   let onAttack = null;
   state.position.y = terrainHeight(state.position.x, state.position.z);
+
+  // desligado (werewolf-switch.js): existe só como dado, sem modelo, sem colisor e sem simulação.
+  // Assim quem guarda referência a ele (painel, rede, configurações salvas) continua funcionando.
+  if (!WEREWOLF_ENABLED) return inert(settings, state);
 
   // Colisor dinâmico: o jogador não atravessa o lobisomem (objeto atualizado a cada frame)
   const selfCollider = { x: state.position.x, z: state.position.z, r: 0.7, h: 2.6, dyn: true };
@@ -138,7 +143,7 @@ export function createWerewolf(scene, colliders, { headless = false } = {}) {
       if (d < min && d > 1e-4) { state.position.x = playerPos.x + (ox / d) * min; state.position.z = playerPos.z + (oz / d) * min; }
     }
     state.position.x = THREE.MathUtils.clamp(state.position.x, -WORLD_HALF, WORLD_HALF);
-    state.position.z = THREE.MathUtils.clamp(state.position.z, -WORLD_HALF, WORLD_HALF);
+    state.position.z = THREE.MathUtils.clamp(state.position.z, -WORLD_HALF, WORLD_ZMAX);
     state.position.y = terrainHeight(state.position.x, state.position.z);
 
     // Ataque: golpe com o corpo todo quando está perto do jogador
@@ -216,4 +221,12 @@ export function createWerewolf(scene, colliders, { headless = false } = {}) {
 
   return { settings, state, update, simulate, render, netState, applyNet, bringNear, ready, knockback, collider: selfCollider,
     set onAttack(f) { onAttack = f; } };
+}
+
+// o lobisomem desligado: mesma forma do de verdade, sem fazer nada
+function inert(settings, state) {
+  const no = () => {};
+  state.dead = true; state.position.set(0, -500, 0); // longe de tudo (loaded continua false: não conta como vivo)
+  return { settings, state, update: no, simulate: no, render: no, applyNet: no, bringNear: no, knockback: no, onAttack: null, disabled: true,
+    netState: () => [0, -500, 0, 0, 0, 0, 0, 0, 1], ready: Promise.resolve(), collider: { x: 1e6, z: 0, r: 0, h: 0 } };
 }

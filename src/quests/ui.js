@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { keyParts } from '../ui/keytext.js';
 import { npcQuestIds, activeObjectives, offers, turnIns, isComplete, objectiveText, rewardText, packQuests, normalizeQuests, baseName } from './core.js';
 import { terrainHeight } from '../terrain.js';
+import { QUEST_ASK } from '../dialogue/common.js';
+import { pagesOf } from '../dialogue/data.js';
 
 // ---------------------------------------------------------------------------
 // Tela das quests (só navegador): conversa com o aldeão (oferecer / entregar), sinais ! e ?
 // sobre as cabeças, lista no canto, avisos e marcadores no mundo (itens para coletar, destinos).
 // Lê o estado (solo: o local; multiplayer: o que o servidor manda) e chama as ações:
-//   actions.accept(id, npc) · actions.turnIn(id, npc) · actions.abandon(id)
+//   actions.accept(id, npc) · actions.turnIn(id, npc) · actions.abandon(id) · actions.heard(id, npc)
 // ---------------------------------------------------------------------------
 const css = document.createElement('style');
 css.textContent = `
@@ -50,9 +52,8 @@ css.textContent = `
 `;
 document.head.appendChild(css);
 
-// sayFor(npc) → [{ title, text }]: respostas dos objetivos "falar com" desta conversa (game.js)
-// "done" com linhas em branco vira várias falas
-const pagesOf = (t) => String(t || '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+// sayFor(npc) → [{ id, title, text }]: respostas dos objetivos "falar com" desta conversa (game.js)
+// "say" e "done" com linhas em branco viram várias falas
 const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 
 export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLevel, actions, sayFor = () => [] }) {
@@ -70,29 +71,32 @@ export function createQuestUI({ npcs, scene, settings, getDefs, getState, getLev
   const objLines = (q, st) => q.objectives.map((o, i) => `${(st.active[q.id]?.c[i] | 0) >= o.count ? '✔' : '•'} ${objectiveText(o, st.active[q.id]?.c[i] | 0)}`).join('\n');
 
   // ---------- conversa ----------
+  // cada quest vira uma opção em destaque: o jogador puxa o assunto quando quiser (src/dialogue/engine.js)
+  const vary = (list, id) => list[[...id].reduce((s, c) => s + c.charCodeAt(0), 0) % list.length];
   npcs.hooks.dialog = (npc) => {
     if (!settings.enabled) return [];
-    const defs = getDefs(), st = getState(), pages = [];
-    // objetivo "falar com" cumprido agora: a resposta do aldeão vem primeiro
-    for (const s of sayFor(npc)) for (const t of pagesOf(s.text)) pages.push({ title: s.title, text: t });
+    const defs = getDefs(), st = getState(), out = [];
+    // objetivo "falar com": a resposta que o aldeão tem para essa quest
+    for (const s of sayFor(npc)) out.push({ kind: 'quest', tag: '💬 ' + s.title, label: QUEST_ASK.talk[0], run: () => { actions.heard(s.id, npc); return pagesOf(s.text).map((text) => ({ title: s.title, text })); } });
     for (const q of turnIns(defs, st, npc.name, npcQuestIds(npc))) {
+      const reward = rewardText(q.rewards, settings.xpMul);
       if (isComplete(st, q)) {
-        pages.push({ title: '✔ ' + q.title, text: q.ask || 'Fez tudo o que eu pedi?', sub: `Recompensa: ${rewardText(q.rewards, settings.xpMul)}`,
+        out.push({ kind: 'quest', tag: '✔ ' + q.title, label: vary(QUEST_ASK.ready, q.id), run: () => [{ title: '✔ ' + q.title, text: q.ask || 'Fez tudo o que eu pedi?', sub: `Recompensa: ${reward}`,
           choices: [
-            { label: q.askLabel || 'Entregar', act: () => { actions.turnIn(q.id, npc); return pagesOf(q.done).map((text, i) => (i ? { text } : { text, sub: `Recebeu: ${rewardText(q.rewards, settings.xpMul)}` })); } },
-            { label: 'Depois', act: () => {} },
-          ] });
-      } else pages.push({ title: q.title, text: q.progress, sub: objLines(q, st),
-        ...(q.skippable ? { choices: [{ label: 'Continuar', act: () => {} }, { label: 'Pular (sem recompensa)', act: () => { actions.skip(q.id); return [{ text: 'Tudo bem. Se quiser treinar, estou sempre aqui.' }]; } }] } : {}) });
+            { label: q.askLabel || 'Entregar', act: () => { actions.turnIn(q.id, npc); return pagesOf(q.done || 'Obrigado!').map((text, i) => (i ? { text } : { text, sub: `Recebeu: ${reward}` })); } },
+            { label: 'Depois eu entrego', act: () => [{ text: 'Sem pressa. Estou por aqui.' }] },
+          ] }] });
+      } else out.push({ kind: 'quest', tag: '… ' + q.title, label: vary(QUEST_ASK.progress, q.id), run: () => [{ title: q.title, text: q.progress || 'Ainda falta um pouco.', sub: objLines(q, st),
+        ...(q.skippable ? { choices: [{ label: 'Vou continuar', act: () => [{ text: 'Assim que eu gosto.' }] }, { label: 'Pular (sem recompensa)', act: () => { actions.skip(q.id); return [{ text: 'Tudo bem. Se quiser treinar, estou sempre aqui.' }]; } }] } : {}) }] });
     }
     for (const q of offers(defs, st, npc.name, getLevel(), npcQuestIds(npc))) {
-      pages.push({ title: '❗ ' + q.title, text: q.offer, sub: `${objLines(q, st)}\nRecompensa: ${rewardText(q.rewards, settings.xpMul)}`,
+      out.push({ kind: 'quest', tag: '❗ ' + q.title, label: vary(QUEST_ASK.offer, q.id), run: () => [{ title: '❗ ' + q.title, text: q.offer, sub: `${objLines(q, st)}\nRecompensa: ${rewardText(q.rewards, settings.xpMul)}`,
         choices: [
           { label: 'Aceitar', act: () => { actions.accept(q.id, npc); return [{ text: 'Conto com você!' }]; } },
-          { label: 'Agora não', act: () => {} },
-        ] });
+          { label: 'Agora não', act: () => [{ text: 'Tudo bem. Se mudar de ideia, é só falar comigo.' }] },
+        ] }] });
     }
-    return pages;
+    return out;
   };
   npcs.hooks.mark = (npc) => {
     if (!settings.enabled || !settings.markers) return null;

@@ -10,12 +10,12 @@ import { env } from './env.js';
 
 const C = (hex) => new THREE.Color(hex);
 const PAL = {
-  dayZenith: C(0x2f6fd0), dayHorizon: C(0xa8cdf0),
-  sunsetZenith: C(0x3d5290), sunsetHorizon: C(0xf0a070),
+  dayZenith: C(0x1f5fc4), dayHorizon: C(0x9cc4ea),
+  sunsetZenith: C(0x4a5aa8), sunsetHorizon: C(0xf0a184),
   nightZenith: C(0x050c22), nightHorizon: C(0x1a2a4a),
-  sunDay: C(0xfff1d6), sunLow: C(0xff9a50),
+  sunDay: C(0xfff1d6), sunLow: C(0xff9048),
   moon: C(0xb4c6ff),
-  hemiDay: C(0xbfd9ff), hemiNight: C(0x5066a0),
+  hemiDay: C(0xdbe6f2), hemiNight: C(0x5066a0),
   groundDay: C(0x4a6b2a), groundNight: C(0x1e2a24),
 };
 
@@ -27,11 +27,12 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
     dayMinutes: 12,    // duração de um dia inteiro em minutos reais
     paused: false,
     sunHeight: 62,     // altura máxima do sol ao meio-dia (graus)
-    direction: 25,     // direção do nascente/poente (graus)
-    sunIntensity: 2.6,
+    direction: 95,     // direção do nascente/poente (graus)
+    sunIntensity: 4.2,
     moonIntensity: 0.9,
     nightLight: 1.0,   // claridade da noite (luz ambiente azulada; 0 = breu)
     stars: 1.0,
+    hemi: 0.6,         // luz ambiente extra (o resto vem do céu: src/look/env-light.js)
   };
 
   const state = {
@@ -89,7 +90,7 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
 
     // Nuvens
     state.cloudLit.copy(PAL.moon).multiplyScalar(0.22).lerp(state.sunColor, day).multiplyScalar(0.25 + 0.95 * day);
-    state.cloudLit.lerp(tmp.copy(PAL.sunLow).multiplyScalar(1.2), sunset * 0.6);
+    state.cloudLit.lerp(tmp.setRGB(0.95, 0.42, 0.34), sunset * 0.75);
     state.cloudAmbient.copy(state.zenith).multiplyScalar(0.7).add(tmp.copy(state.horizon).multiplyScalar(0.35));
 
     // tempestade (ex.: Tornado): céu cinza-chumbo, luz fraca, nuvens escuras
@@ -112,7 +113,7 @@ export function createDayNight({ sunLight, hemiLight, scene, sky }) {
     hemiLight.groundColor.copy(PAL.groundNight).lerp(PAL.groundDay, state.day);
     // noite: luz ambiente azul clara o bastante para enxergar o caminho (nightLight)
     const nightAmb = 0.55 * settings.nightLight;
-    hemiLight.intensity = (nightAmb + (1 - nightAmb) * state.day) * (1 - 0.35 * state.storm);
+    hemiLight.intensity = settings.hemi * (nightAmb + (1 - nightAmb) * state.day) * (1 - 0.35 * state.storm);
 
     if (scene.fog) scene.fog.color.copy(state.horizon).multiplyScalar(0.95);
 

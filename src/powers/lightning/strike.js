@@ -67,8 +67,12 @@ export function lightningStrike() {
         if (s.screenFlash > 0) fx.screenFlash(s.screenFlash * (main ? 1 : 0.5), main ? 0.25 : 0.12);
       }
 
+      let off = false;
       return {
+        // ficou sem poderes enquanto preparava (powers/index.js sealLife): some sem disparar
+        abort() { if (!struck) off = true; },
         update(dt) {
+          if (off) return false;
           t += dt;
           if (!struck) {
             const k = Math.min(1, t / D);

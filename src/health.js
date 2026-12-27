@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { terrainHeight } from './terrain.js';
+import { inShield } from './world/shield.js';
 
 // ---------------------------------------------------------------------------
 // Sistema de vida modular.
@@ -24,11 +25,11 @@ export function createHealth() {
     enabled: true,
     npcHp: 100,
     animalHp: 100,       // multiplicado pelo tipo (vaca, boi, ovelha)
-    werewolfHp: 500,
+    werewolfHp: 500, werewolfStr: 10, werewolfRes: 8, werewolfTech: 0, // atributos (barra de resistência: combat/poise.js)
     playerHp: 100,
     playerEssence: 100,
-    essenceRegen: 9,     // por segundo
-    healthRegen: 1.5,    // por segundo (só o jogador, fora de combate)
+    essenceRegenPct: 5,  // % da essência máxima por segundo
+    healthRegenPct: 5,   // % da vida máxima por segundo (só o jogador, regenDelay s sem apanhar)
     regenDelay: 5,       // segundos sem levar dano para começar a regenerar
     godMode: false,      // jogador não morre
     // como morrem
@@ -59,6 +60,9 @@ export function createHealth() {
       hp: def.maxHp, alive: true, deadT: 0, deathMode: null, lastHit: -1e9, dots: [],
       essence: def.maxEssence || 0,
     };
+    // dentro da Torre Áurea (src/world/shield.js): não leva dano nem empurrão de golpe
+    Object.defineProperty(e, 'safe', { get() { return inShield(e.pos); }, configurable: true });
+    for (const k of ['knock', 'fling']) if (e[k]) { const f = e[k]; e[k] = (...a) => { if (!e.safe) return f.apply(e, a); }; }
     entities.push(e);
     return e;
   }
@@ -68,11 +72,30 @@ export function createHealth() {
   }
 
   let clock = 0;
+  // Campo protetor (powers/custom/field.js): e.ward = { k, until, outside(ponto), block(dano, ponto) → fração que passa }
+  //   block(vida, deQuem, dano, ponto) → null: não é defendido (sem campo, ou veio de dentro) · 0..1: quanto do dano passa
+  //   guarded(vida, deQuem, dano, opts) → true: o campo cuidou do golpe (já tirou o que passou)
+  function block(e, by, amount, at = null) {
+    const w = e.ward;
+    if (!w?.block || w.until <= clock || !e.alive || by === e) return null;
+    const p = by?.pos || at;
+    return p && w.outside(p, by) ? w.block(amount, p) : null;
+  }
+  function guarded(e, by, amount, opts = {}) {
+    const k = block(e, by, amount);
+    if (k == null) return false;
+    if (amount * k > 0) damage(e, amount * k, opts);
+    return true;
+  }
+  // enfraquecido: tudo que ele causa sai x k por um instante (weaken renova)
+  function weaken(e, k, time) { if (e?.alive && !e.safe) e.weak = { k, until: clock + time }; }
+  const might = (e) => (e?.weak && e.weak.until > clock ? e.weak.k : 1);
   // Aplica dano. Devolve { killed, mode }.
   // remote: no multiplayer o servidor decide. O dano daqui vira um pedido (remote(e, amount, opts))
   // e a vida só muda quando o servidor manda (setHp, kill, revive).
   let remote = null;
   function damage(e, amount, opts = {}) {
+    if (e.safe) return { killed: false }; // zona protegida
     if (remote) { if (settings.enabled && e.alive && amount > 0) remote.damage(e, amount, opts); return { killed: false }; }
     const { dk = 1, status = null, knock = null, element = null } = opts;
     if (!settings.enabled || !e.alive || amount <= 0) return { killed: false };
@@ -80,6 +103,7 @@ export function createHealth() {
     if (e.resist > 0) amount *= 1 - Math.min(0.95, e.resist); // atributo Resistência (progress.js)
     const er = e.elementResist?.[element || status]; // resistência a um elemento (ex.: Kheigar e o fogo)
     if (er > 0) amount *= 1 - Math.min(0.95, er);
+    if (e.ward && e.ward.until > clock) amount *= 1 - Math.min(0.95, e.ward.k); // campo protetor (powers/custom/field.js)
     // imortal (boneco de treino): mostra o dano inteiro, mas a vida não passa de 1
     if (e.immortal && e.immortal() && e.hp - amount < 1) {
       e.lastHit = clock;
@@ -132,7 +156,7 @@ export function createHealth() {
 
   // dano contínuo (fogo, choque)
   function addDot(e, dps, duration, type = 'fire') {
-    if (!e.alive || dps <= 0) return;
+    if (!e.alive || dps <= 0 || e.safe) return;
     if (remote) { remote.dot?.(e, dps, duration, type); return; }
     const d = e.dots.find((x) => x.type === type);
     if (d) { d.left = Math.max(d.left, duration); d.dps = Math.max(d.dps, dps); }
@@ -158,7 +182,7 @@ export function createHealth() {
       // espelho: só a essência local (poderes) continua aqui
       for (const e of entities) {
         if (e.alive) alive++; else { dead++; e.deadT += dt; }
-        if (e.alive && e.localEssence) if (!channeling(e, dt)) e.essence = Math.min(e.maxEssence, e.essence + settings.essenceRegen * dt);
+        if (e.alive && e.localEssence) if (!channeling(e, dt)) e.essence = Math.min(e.maxEssence, e.essence + e.maxEssence * settings.essenceRegenPct / 100 * dt);
       }
       settings.alive = alive; settings.dead = dead;
       deathfx?.update(dt);
@@ -176,8 +200,8 @@ export function createHealth() {
         }
         if (!e.alive) continue;
         if (e.kind === 'player') {
-          if (clock - e.lastHit > settings.regenDelay) heal(e, settings.healthRegen * dt);
-          if (!channeling(e, dt)) e.essence = Math.min(e.maxEssence, e.essence + settings.essenceRegen * dt);
+          if (clock - e.lastHit > settings.regenDelay) heal(e, e.maxHp * settings.healthRegenPct / 100 * dt);
+          if (!channeling(e, dt)) e.essence = Math.min(e.maxEssence, e.essence + e.maxEssence * settings.essenceRegenPct / 100 * dt);
         }
       } else {
         dead++;
@@ -215,7 +239,7 @@ export function createHealth() {
   }
 
   return {
-    settings, entities, register, unregister, damage, drain, kill, revive, addDot, heal, update, applyMax, baseHp,
+    settings, entities, register, unregister, damage, block, guarded, weaken, might, drain, kill, revive, addDot, heal, update, applyMax, baseHp,
     on(ev, f) { listeners[ev].push(f); },
     setDeathFX(d) { deathfx = d; },
     get deathfx() { return deathfx; },

@@ -11,6 +11,11 @@
 //     → { ok, essence, hp, blood, reason }   reason: 'essence' | 'full' | 'life'
 //   payCost(life, c)   desconta (a vida pela função drain, se passada)
 // ---------------------------------------------------------------------------
+import { techEff } from '../combat/duel.js';
+
+// custo de lançar já com a eficiência da Técnica (settings.techSave por ponto)
+export const powerCost = (life, settings) => (settings.cost || 0) * (settings.techSave > 0 ? techEff(life, settings) : 1);
+
 export const COST_DEFAULTS = {
   bloodCast: true, // sem essência, o poder gasta vida
   bloodRate: 1,    // vida por ponto de essência que faltou

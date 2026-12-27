@@ -20,9 +20,10 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
   let send = null, admin = null; // multiplayer: manda comandos / pedidos de admin ao servidor
 
   const self = { id: 'me', pos: player.position, life: me, get progress() { return progress.state; }, get progressSettings() { return progress.settings; }, quests: state };
+  function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(packQuests(state))); } catch { /* sem espaço */ } }
   const system = createQuestSystem({
     health, players: () => (MP ? [] : [self]),
-    onChange: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(packQuests(state))); } catch { /* sem espaço */ } },
+    onChange: () => save(),
     onReward: () => saveProgress(),
     onSpawn: onSpawn && ((p, s) => onSpawn(s)), // solo: criaturas que o objetivo invoca
   });
@@ -37,22 +38,21 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
     skip: (id) => { skipped.add(id); ui.skipping(id); return send ? send({ t: 'qk', id }) : system.skip(self, id); },
     sceneEnded: (id) => (send ? defs().some((d) => d.startScene === id) && send({ t: 'qs', id }) : system.sceneEnded(self, id)),
     abandon: (id) => (send ? send({ t: 'qx', id }) : system.abandon(self, id)),
+    heard: (id, n) => (send ? send({ t: 'qh', id, i: npcs.list.indexOf(n) }) : system.talk(self, n.name, id)), // ouviu a resposta de um "falar com"
   };
   // respostas ("say") dos objetivos "falar com" que valem agora com esse aldeão
   const talkSay = (name) => {
     const out = [], nm = baseName(name).toLowerCase();
     for (const d of defs()) if (state.active[d.id]) for (const i of activeObjectives(state, d)) {
       const o = d.objectives[i];
-      if (o.type === 'talk' && o.say && o.npc.trim().toLowerCase() === nm) out.push({ title: d.title, text: o.say });
+      if (o.type === 'talk' && o.say && o.npc.trim().toLowerCase() === nm) out.push({ id: d.id, title: d.title, text: o.say });
     }
     return out;
   };
   // solo: falar com o aldeão conta para os objetivos "falar com" (multiplayer: o servidor vê a conversa)
-  // a resposta é guardada antes de contar (depois de contar o objetivo já não é o da vez)
-  let said = null;
-  if (!MP) npcs.hooks.onTalk = (n, on) => { if (on) { said = { npc: n, list: talkSay(n.name) }; system.talk(self, n.name); } };
-  // solo: o que foi guardado agora · multiplayer: o servidor ainda não contou, vale o que está pendente
-  const sayFor = (n) => { if (MP) return talkSay(n.name); const r = said?.npc === n ? said.list : []; said = null; return r; };
+  // os que têm resposta ("say") só contam quando o jogador puxa o assunto na conversa: actions.heard
+  if (!MP) npcs.hooks.onTalk = (n, on) => { if (on) system.talk(self, n.name, false); };
+  const sayFor = (n) => talkSay(n.name);
 
   const ui = createQuestUI({ npcs, scene, settings, getDefs: defs, getState: () => state, getLevel: () => progress.state.level || 1, actions, sayFor });
 
@@ -92,6 +92,7 @@ export function createQuestGame({ MP, health, me, player, progress, saveProgress
   };
 
   return {
+    save, // também guarda o que foi descoberto (src/explore/)
     settings, state, ui, system, actions: panelActions,
     sceneEnded: actions.sceneEnded, skip: actions.skip, skipped, // puladas nesta sessão: não disparam cena de quest feita
     action: (kind, life) => { if (!MP) system.action(self, kind, life); }, // multiplayer: o servidor conta

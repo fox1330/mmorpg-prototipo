@@ -174,6 +174,6 @@ export function finishAllRigs() {
   for (const ref of RIGS) {
     const m = ref.deref();
     if (!m) { RIGS.delete(ref); continue; }
-    if (m.root.parent) finishRig(m);
+    if (m.root.parent && m.root.visible) finishRig(m);
   }
 }

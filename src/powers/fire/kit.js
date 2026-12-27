@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../../terrain.js';
-import { pushOut, nearby, topOf, solidAt } from '../../collision.js';
+import { pushOut, topOf, solidAt } from '../../collision.js';
+import { shotColliders } from '../../world/shield.js';
 import { RAMPS } from '../particles.js';
 
 // ---------------------------------------------------------------------------
@@ -83,7 +84,7 @@ export function foes(ctx, center, r) {
   const out = [], h = ctx.world.health;
   if (!h) return out;
   for (const e of h.entities) {
-    if (e === ctx.self || !e.alive || !e.active() || ctx.spare?.(e)) continue;
+    if (e === ctx.self || !e.alive || !e.active() || e.safe || ctx.spare?.(e)) continue;
     if (!ctx.self && e.kind === 'player') continue;
     const d = Math.hypot(e.pos.x - center.x, e.pos.y + e.height * 0.5 - center.y, e.pos.z - center.z) - e.radius;
     if (d <= r) out.push(e);
@@ -138,7 +139,7 @@ export function orb(ctx, s, { from, aim, size = 0.4, speed = 40, gravity = 2.5, 
     const g = terrainHeight(p.x, p.z);
     if (p.y < g + size * 0.5) { p.y = Math.max(p.y, g + 0.3); return true; }
     if (traveled < 1.5) return false;
-    for (const c of nearby(ctx.world.colliders, p.x, p.z, 1.5 + size)) {
+    for (const c of shotColliders(ctx.world.colliders, p.x, p.z, 1.5 + size)) {
       if (c === ctx.player.selfCollider || !solidAt(c, p.y)) continue;
       tmp.copy(p);
       if (pushOut(tmp, size * 0.6, c)) return true;

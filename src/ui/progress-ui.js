@@ -1,4 +1,4 @@
-import { ATTRS, xpToNext, effects } from '../progress.js';
+import { SPEND_ATTRS as ATTRS, xpToNext, effects } from '../progress.js';
 import { ECONOMY, formatMoney } from '../economy/index.js';
 
 // ---------------------------------------------------------------------------
@@ -8,7 +8,7 @@ import { ECONOMY, formatMoney } from '../economy/index.js';
 //   ui.update()   redesenha a barra (barato: só muda se o estado mudar)
 //   ui.toggle() / ui.open / ui.levelUp(n)  (efeito de subir de level)
 // ---------------------------------------------------------------------------
-export function createProgressUI({ getState, settings, actions, keybinds = null }) {
+export function createProgressUI({ getState, settings, actions, keybinds = null, getCombat = null }) {
   const css = document.createElement('style');
   css.textContent = `
     #lvbar { position: fixed; left: 18px; top: 72px; z-index: 6; width: 234px; margin-top: 6px; pointer-events: auto; font-family: system-ui, sans-serif; color: #eef3ea; cursor: pointer; }
@@ -75,11 +75,12 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
     rows.set(a.id, { v: el.querySelector('.v'), ef: el.querySelector('.ef'), btn: el.querySelector('.b1'), btn5: el.querySelector('.b5') });
   }
   const pct = (x) => `${x >= 0 ? '+' : ''}${Math.round(x * 1000) / 10}%`;
+  const C = () => getCombat?.(), pts = (id) => getState()?.attrs?.[id] || 0;
   function effectText(id, e) {
     switch (id) {
-      case 'str': return `socos ${pct(e.punch - 1)}`;
+      case 'str': return `socos ${pct(e.punch - 1)}` + (C()?.poise ? `, quebra resistência ${pct(pts('str') * C().poisePerStr)}` : '');
       case 'ess': return `essência máxima +${Math.round(e.essence)}`;
-      case 'res': return `dano sofrido ${pct(-e.resist)}`;
+      case 'res': return `dano sofrido ${pct(-e.resist)}` + (C()?.poise ? `, barra ${Math.round(C().poiseBase + pts('res') * C().poisePerRes)}, atordoado ${pct(-Math.min(C().stunResMax, pts('res') * C().stunPerRes))}` : '');
       case 'tech': return `poderes: força ${pct(e.power - 1)}, tamanho ${pct(e.size - 1)}`;
       case 'spd': return `corrida ${pct(e.run - 1)}`;
       case 'agi': return `super pulo ${pct(e.jump - 1)}`;
@@ -113,7 +114,8 @@ export function createProgressUI({ getState, settings, actions, keybinds = null 
     lastKey = key;
     if (prevLevel !== null && st.level > prevLevel) levelUp();
     prevLevel = st.level;
-    lvEl.textContent = `Nv ${st.level}`;
+    lvEl.textContent = `Nv ${st.level}`; bar.title = `Atributos (P) · ${max ? 'level máximo' : `${st.xp} / ${need} xp`}`;
+    const l2 = vitals?.querySelector('.lv2'); if (l2) l2.textContent = `Lv. ${st.level}`;
     xpEl.style.width = `${max ? 100 : Math.min(100, (st.xp / need) * 100)}%`;
     txtEl.textContent = max ? 'level máximo' : `${st.xp} / ${need} xp`;
     moneyEl.style.display = ECONOMY.enabled && ECONOMY.showHud ? '' : 'none';

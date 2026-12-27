@@ -21,7 +21,7 @@ export function createPlayerLooks({ base = () => '' } = {}) {
     const b = bodies.get(ch);
     if (!b) return;
     b.skin?.dispose();
-    b.skin = null;
+    b.skin = null; ch.model.owner = ch; // o pano da capa pergunta se o dono está no chão
     const L = def.look, mats = ch.model.mats;
     if (mats) {
       mats.skin.color.set(L.skin);
@@ -34,6 +34,7 @@ export function createPlayerLooks({ base = () => '' } = {}) {
   }
   return {
     get def() { return def; },
+    refreshAll() { for (const ch of bodies.keys()) apply(ch); },
     set(d) {
       def = normalizePlayerDef(d);
       applyPlayerDef(def);
@@ -51,7 +52,7 @@ export function createPlayerLooks({ base = () => '' } = {}) {
         // uniforme do personagem mudou (painel dev ou sala): repinta camisa e calça
         const S = b.opts.character?.() && b.opts.characterSettings?.(), mats = ch.model.mats;
         const key = S ? S.shirt + S.pants : '';
-        if (key !== (b.uni ?? key)) { if (S && mats) { mats.cloth.color.set(S.shirt); mats.pants.color.set(S.pants); } }
+        if (key !== (b.uni ?? key)) { if (S && mats) apply(ch); } // (a roupa comprada tem a cor dela: src/character/look.js)
         b.uni = key;
       }
     },

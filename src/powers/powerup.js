@@ -1,3 +1,4 @@
+import { powerIcon } from '../ui/icons.js';
 import * as THREE from 'three';
 import { terrainHeight } from '../terrain.js';
 import { RAMPS } from './particles.js';
@@ -191,6 +192,7 @@ export function createPowerUp({ powers, scene = null }) {
     burst(body, c, lv, ex);
     const b = {
       level: lv, element: c.element,
+      pu: true, // avisa os tetos de tamanho e dano (scale.js)
       dmg: 1 + (settings.maxDamage - 1) * lv,
       size: 1 + (settings.maxSize - 1) * lv,
       total: settings.buffMin + (settings.buffMax - settings.buffMin) * lv,
@@ -309,7 +311,7 @@ export function createPowerUp({ powers, scene = null }) {
     }
 
     // feixe vertical + clarão
-    const v = c.vis;
+    const v = c.vis, soft = body?.auraGlow ?? 1; // brilho menor em quem precisa continuar visível (Kheigar)
     if (!v) return;
     const time = c.t;
     const H = settings.beamHeight * (0.25 + 0.75 * smooth(beam, 0, 1));
@@ -323,7 +325,7 @@ export function createPowerUp({ powers, scene = null }) {
       m.position.set(p.x, g - 0.5, p.z);
       m.scale.set(W * wk, H, W * wk);
       m.material.uniforms.uColor.value.copy(ck);
-      m.material.uniforms.uOpacity.value = beam * op * inside * rnd(0.8, 1.1);
+      m.material.uniforms.uOpacity.value = beam * op * inside * soft * rnd(0.8, 1.1);
       m.material.uniforms.uTime.value = time;
     }
     // clarão: no peito; fica do mesmo tamanho na tela de longe (todo mundo vê)
@@ -334,7 +336,7 @@ export function createPowerUp({ powers, scene = null }) {
     f.material.uniforms.uColor.value.copy(col.flare);
     f.material.uniforms.uSize.value = settings.flare * ((0.6 + 1.2 * k + 2.5 * beam) + dist * (0.004 + 0.02 * beam)) * rnd(0.92, 1.08);
     // o clarão é para quem vê de longe: de perto fica discreto
-    f.material.uniforms.uOpacity.value = (0.25 + 0.5 * k + 0.9 * beam) * (0.25 + 0.75 * smooth(dist, 6, 40));
+    f.material.uniforms.uOpacity.value = (0.25 + 0.5 * k + 0.9 * beam) * (0.25 + 0.75 * smooth(dist, 6, 40)) * soft;
     f.material.uniforms.uSpin.value = time * 0.6;
   }
 
@@ -414,7 +416,7 @@ export function createPowerUp({ powers, scene = null }) {
 export function createPowerUpHud({ powerUp, body, keyLabel = '4', visible = () => true }) {
   const css = document.createElement('style');
   css.textContent = `
-    #powerbar .slot.pu { border-color: rgba(255,230,140,.6); background: rgba(26,20,6,.62); }
+    #powerbar .slot.pu { order: 20; border-color: rgba(255,230,140,.6); background: rgba(26,20,6,.62); }
     #powerbar .slot.pu .chg { position: absolute; left: 0; right: 0; bottom: 0; height: var(--c); background: linear-gradient(0deg, rgba(255,210,90,.75), rgba(255,240,180,.25)); }
     #powerbar .slot.pu.on { border-color: #fff3c0; box-shadow: 0 0 14px rgba(255,220,120,.8); }
     #powerbar .slot.pu.buff { border-color: #ffd36a; }
@@ -422,16 +424,16 @@ export function createPowerUpHud({ powerUp, body, keyLabel = '4', visible = () =
   document.head.appendChild(css);
   const el = document.createElement('div');
   el.className = 'slot pu';
-  el.innerHTML = `<div class="chg"></div><div class="ic">✨</div><div class="key">${keyLabel}</div><div class="t"></div><div class="nm">Power Up</div>`;
+  el.innerHTML = `<div class="chg"></div><div class="ic"></div><div class="key">${keyLabel}</div><div class="t"></div><div class="nm">Power Up</div>`;
   const chg = el.querySelector('.chg'), txt = el.querySelector('.t'), ic = el.querySelector('.ic'), nm = el.querySelector('.nm');
-  let shown = '';
+  let shown = null;
   let attached = false;
   function update() {
     if (!attached) { const bar = document.getElementById('powerbar'); if (!bar) return; bar.appendChild(el); attached = true; }
     el.style.display = visible() ? '' : 'none';
     // transformado (forms/): ícone da forma e lembrete de como voltar
     const f = body.form, key = f ? f.id : '';
-    if (key !== shown) { shown = key; ic.textContent = f ? f.icon : '✨'; nm.textContent = f ? `${f.name} · 2x volta` : 'Power Up'; }
+    if (key !== shown) { shown = key; ic.innerHTML = f ? f.icon : powerIcon('✨', 'gold'); nm.textContent = f ? `${f.name} · 2x volta` : 'Power Up'; }
     const c = powerUp.chargeOf(body), b = powerUp.buffOf(body), cd = powerUp.cooldownOf(body);
     el.classList.toggle('on', !!c);
     el.classList.toggle('buff', !c && !!b);

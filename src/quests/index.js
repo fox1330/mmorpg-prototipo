@@ -8,7 +8,7 @@ import { addXp } from '../progress.js';
 //   const quests = createQuestSystem({ health, players, onChange, onReward })
 //   players() → [{ id, pos (Vector3 vivo), life, progress (progress.js), quests (estado) }]
 //   quests.setDefs(json) · quests.defs · quests.settings
-//   quests.accept(p, id, npc) · quests.turnIn(p, id, npc) · quests.abandon(p, id) · quests.talk(p, npc)
+//   quests.accept(p, id, npc) · quests.turnIn(p, id, npc) · quests.abandon(p, id) · quests.talk(p, npc, said)
 //   quests.update(dt)
 // npc = { name, pos } (o aldeão da conversa; serve para conferir a distância)
 // onChange(p): o estado do jogador mudou (salvar / mandar pela rede)
@@ -83,7 +83,7 @@ export function createQuestSystem({ health, players, onChange: changed = () => {
       const d = byId(id);
       if (!settings.enabled || !d || !p.quests || !matchNpc(d, 'giver', npc) || !near(p, npc)) return false;
       if (!canTake(p.quests, d, p.progress?.level || 1) || !accept(p.quests, d)) return false;
-      if (npc) onTalk(p.quests, defs, npc.name); // já está falando com ele
+      if (npc) onTalk(p.quests, defs, npc.name, false); // já está falando com ele
       onPos(p.quests, defs, p.pos);
       onChange(p);
       return true;
@@ -111,7 +111,8 @@ export function createQuestSystem({ health, players, onChange: changed = () => {
     },
     skip(p, id) { if (p.quests && skipQuest(p.quests, byId(id))) { onChange(p); return true; } return false; },
     abandon(p, id) { if (p.quests && abandon(p.quests, id)) { onChange(p); return true; } return false; },
-    talk(p, npcName) { if (settings.enabled && p.quests && onTalk(p.quests, defs, npcName)) onChange(p); },
+    // said: ver onTalk em core.js
+    talk(p, npcName, said) { if (settings.enabled && p.quests && onTalk(p.quests, defs, npcName, said)) onChange(p); },
     // painel (teste): completa os objetivos das quests ativas
     completeAll(p) {
       if (!p.quests) return;

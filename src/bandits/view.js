@@ -1,6 +1,8 @@
+import { sight } from '../look/sight.js';
 import * as THREE from 'three';
 import { HEAD_Y, HEAD_R } from '../player.js';
 import { BANDIT_TYPES } from './defaults.js';
+import { wearOutfit } from './outfits.js';
 import { formatMoney } from '../economy/index.js';
 
 // ---------------------------------------------------------------------------
@@ -28,6 +30,7 @@ export function createBanditView({ camera, getPos, bossHud = null, toast = null,
     const head = character?.model?.head;
     if (!T || !head || character.banditDressed) return;
     character.banditDressed = true;
+    if (T.traje && wearOutfit(character.model, T.traje, T)) return; // traje completo (outfits.js) no lugar de lenço, capuz e faixa
     const add = (g, c, y, z = 0) => { const m = new THREE.Mesh(g, mat(c)); m.position.set(0, y, z); m.castShadow = true; head.add(m); return m; };
     if (T.mask) add(G.mask, T.mask, HEAD_Y - HEAD_R * 0.42, 0.004);
     if (T.band) {
@@ -58,8 +61,8 @@ export function createBanditView({ camera, getPos, bossHud = null, toast = null,
       if (!el) { el = document.createElement('div'); el.className = 'bd-label' + (T.boss ? ' boss' : ''); el.textContent = T.boss ? `☠ ${T.name}` : T.name; document.body.appendChild(el); labels.set(ch, el); }
       seen.add(ch);
       v.copy(ch.position); v.y += 2.15 * (ch.model.root.scale.y || 1);
-      v.project(camera);
-      if (v.z > 1) { el.style.display = 'none'; continue; }
+      const seesIt = sight.sees(ch, camera.position, v); v.project(camera);
+      if (v.z > 1 || !seesIt) { el.style.display = 'none'; continue; }
       el.style.display = 'block';
       el.style.left = `${(v.x * 0.5 + 0.5) * innerWidth}px`;
       el.style.top = `${(-v.y * 0.5 + 0.5) * innerHeight}px`;

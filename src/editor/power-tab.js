@@ -5,6 +5,7 @@ import {
   POWER_KINDS, POWER_POSES, POWER_STATUS, IMPACT_SHAPES, EXPLOSION_TYPES, CAST_AIMS, ELEMENT_DEFAULTS, POWER_LIMITS, POWER_DEFAULTS, SHADER_DEFAULTS,
 } from '../powers/custom/defaults.js';
 import { applyCustomPowers } from '../powers/custom/index.js';
+import { canGrow } from '../powers/scale.js';
 import { baseOf, baseList } from '../powers/custom/game.js';
 import { createPowerPreview } from './power-preview.js';
 import { createPowerParts } from './power-parts.js';
@@ -237,7 +238,7 @@ export function createPowerTab(E) {
     if (!p) return;
     const game = p.kind === 'game';
     if (tab === 'geral') form.append(...generalPart(p));
-    else if (tab === 'atributos') form.append(...(game ? [...parts.gamePart(p), upkeepPart(p)] : attributePart(p)));
+    else if (tab === 'atributos') form.append(...(game ? [...parts.gamePart(p), capPart(p), upkeepPart(p)] : attributePart(p)));
     else if (tab === 'visual') form.append(...(game ? parts.gameLook(p) : lookPart(p)));
     else if (tab === 'camadas') form.append(...parts.layersPart(p));
     else if (tab === 'particulas') form.append(...parts.emittersPart(p));
@@ -289,9 +290,23 @@ export function createPowerTab(E) {
   }
 
   function upkeepPart(p) {
-    const s = section('Gasto contínuo', p.upkeep > 0 || p.kind === 'orb');
+    const s = section('Gasto contínuo', p.upkeep > 0 || p.kind === 'orb' || p.kind === 'gravity');
     s.body.append(note('Essência gasta por segundo enquanto o poder está ativo. Quando acaba, o poder termina (evento "Acabou a essência").'), N(p, 'upkeep', 'Essência por segundo', 0.5),
       ...(p.kind === 'game' ? [] : [N(p, 'upkeepGrow', 'Encarece ao crescer (x)', 0.1, '1 = com o dobro do tamanho gasta o dobro. 0 = gasto fixo.')]));
+    return s;
+  }
+
+  function capPart(p) {
+    const s = section('Tamanho e dano máximos', true);
+    s.body.append(note('Tudo em vezes o tamanho e o dano normais do poder. 1) Ao lançar: até onde a Técnica e as transformações aumentam.'),
+      N(p, 'maxSizeK', 'Tamanho máximo (x)', 0.1, '0 = sem limite.'), N(p, 'maxDmgK', 'Dano máximo (x)', 0.1, '0 = sem limite.'),
+      note('2) Ao lançar com o Power Up ativo. 0 = usa o limite de cima.'),
+      N(p, 'maxSizePuK', 'Tamanho máximo com Power Up (x)', 0.1), N(p, 'maxDmgPuK', 'Dano máximo com Power Up (x)', 0.1));
+    if (canGrow(p)) {
+      const hold = p.kind === 'orb' ? 'crescendo com o tempo' : 'ao segurar';
+      s.body.append(note(`3) ${p.kind === 'orb' ? 'Crescendo enquanto está ativo' : 'Segurando a tecla'}: o poder parte do tamanho lançado e cresce até aqui. Use um valor MAIOR que os de cima, senão quem é muito forte já lança no limite e não vê crescer. 0 = cresce livre.`),
+        N(p, 'maxSizeHoldK', `Tamanho máximo ${hold} (x)`, 0.1), N(p, 'maxDmgHoldK', `Dano máximo ${hold} (x)`, 0.1));
+    }
     return s;
   }
 
@@ -300,16 +315,16 @@ export function createPowerTab(E) {
     const at = section('Atributos', true);
     at.body.append(
       N(p, 'cost', 'Custo ao lançar (essência)', 1), N(p, 'cooldown', 'Recarga (s)', 0.1),
-      N(p, 'power', p.kind === 'orb' || p.kind === 'vortex' || p.kind === 'grab' ? 'Dano por segundo' : 'Dano na vida', 1, 'Dano no centro. Feixe: dano total, dividido pelos acertos.'),
-      N(p, 'radius', p.kind === 'orb' || p.kind === 'vortex' ? 'Raio da sucção (m)' : 'Raio do acerto (m)', 0.1), N(p, 'force', 'Empurrão', 0.5), N(p, 'damage', 'Dano nas casas', 0.05),
+      N(p, 'power', ['orb', 'vortex', 'grab', 'gravity', 'orbit', 'field'].includes(p.kind) ? 'Dano por segundo' : 'Dano na vida', 1, 'Dano no centro. Feixe: dano total, dividido pelos acertos.'),
+      N(p, 'radius', p.kind === 'gravity' ? 'Raio da coluna (m)' : p.kind === 'orbit' ? 'Raio da órbita (m)' : p.kind === 'field' ? 'Raio da cúpula (m)' : p.kind === 'orb' || p.kind === 'vortex' ? 'Raio da sucção (m)' : 'Raio do acerto (m)', 0.1), N(p, 'force', 'Empurrão', 0.5), N(p, 'damage', 'Dano nas casas', 0.05),
       select(p, 'status', 'Efeito no alvo', POWER_STATUS, { onChange: changed }), N(p, 'burnTime', 'Duração do efeito (s)', 0.5),
       N(p, 'wind', p.kind === 'orb' ? 'Vento (suga)' : 'Onda de vento', 0.5, 'Dobra grama e árvores e levanta poeira. 0 = nada.'), N(p, 'shake', 'Tremer a tela', 0.05),
       N(p, 'launch', 'Joga para o alto (m/s)', 0.5, 'Quem é acertado sobe mais. 0 = só o empurrão normal.'));
     const kd = section(POWER_KINDS.find(([k]) => k === p.kind)[1], true), K = KIND_FIELDS[p.kind]?.(p) || [];
     kd.body.append(...K);
-    return [at, kd, ...(HOLDING.includes(p.kind) ? [] : [chargePart(p)]), zonePart(p), upkeepPart(p), explosionPart(p), groundPart(p)];
+    return [at, capPart(p), kd, ...(HOLDING.includes(p.kind) ? [] : [chargePart(p)]), zonePart(p), upkeepPart(p), explosionPart(p), groundPart(p)];
   }
-  const HOLDING = ['beam', 'vortex', 'orb', 'grab', 'spray'];
+  const HOLDING = ['beam', 'vortex', 'orb', 'grab', 'spray', 'gravity', 'orbit', 'field'];
   function chargePart(p) {
     const s = section('Segurar para carregar', p.chargeHold);
     s.body.append(note('Enquanto a tecla fica apertada o poder cresce; soltar lança. Chegando ao máximo, sai sozinho.'), C(p, 'chargeHold', 'Segurar a tecla carrega', '', reAll));
@@ -321,7 +336,29 @@ export function createPowerTab(E) {
     s.body.append(note('O chão continua pegando fogo onde o poder explodiu e machuca quem pisa. 0 = desligado.'), N(p, 'zoneTime', 'Dura (s)', 0.5), N(p, 'zoneSize', 'Tamanho (x raio)', 0.05, 'Na chuva: x área da chuva.'), N(p, 'zonePower', 'Dano por segundo', 1));
     return s;
   }
+  const techFields = (p) => [note('Técnica de quem lança:'), N(p, 'techSave', 'Economiza essência por ponto (x)', 0.005, 'Gasto dividido por 1 + pontos × isto. 0,02 = com 50 pontos gasta a metade.'), N(p, 'techDmg', 'Dano a mais por ponto (x)', 0.005, 'Além do que a Técnica já dá a todos os poderes.')];
+  const duelFields = (p) => [note('Técnica × Resistência: vantagem = (Técnica + base) ÷ (Resistência do alvo + base). 1 = empate.'),
+    N(p, 'duelBase', 'Base da disputa (pontos)', 1, 'Maior = cada ponto pesa menos.'), N(p, 'duelK', 'Peso da disputa', 0.1, '0 = os atributos não importam.'), N(p, 'duelFree', 'Alvo anda normal com vantagem até', 0.05, '0,4 = quando a força de quem lança é 40% da do alvo ou menos.'),
+    N(p, 'duelDmg', 'Efeito no dano', 0.1), N(p, 'duelHard', 'Efeito na dificuldade de se livrar', 0.1)];
   const KIND_FIELDS = {
+    gravity: (p) => [note('Ergue o inimigo mirado, derruba e esmaga contra o chão enquanto a tecla estiver apertada, gastando essência (veja "Gasto contínuo"). Ele se livra resistindo: o jogador clica várias vezes na tela, o NPC resiste sozinho. As cores vêm do shader do núcleo.'),
+      C(p, 'hold', 'Segurar a tecla', 'Ligado: dura enquanto a tecla estiver apertada e houver essência. Desligado: dura o tempo de Duração.', reAll), ...(p.hold ? [N(p, 'holdMax', 'Tempo máximo segurando (s)', 0.5, '0 = sem limite: só a essência manda.')] : []),
+      N(p, 'range', 'Distância máxima (m)', 1), N(p, 'grabWidth', 'Folga da mira (m)', 0.1), N(p, 'duration', p.hold ? 'NPCs seguram por (s)' : 'Duração (s)', 0.5), N(p, 'maxHeld', 'Prende no máximo (qtd)', 1),
+      N(p, 'lift', 'Ergue até (m)', 0.1, '0 = esmaga direto.'), N(p, 'liftTime', 'Tempo erguido (s)', 0.1), N(p, 'burst', 'Dano da queda', 1), N(p, 'slowK', 'Velocidade do alvo (0-1)', 0.05, 'Com Técnica e Resistência empatadas. 0,3 = anda a 30%.'), N(p, 'slowMin', 'Velocidade mínima do alvo (0-1)', 0.01, 'Com muita Técnica contra pouca Resistência.'),
+      N(p, 'coverK', 'Cresce para cobrir o alvo (x o tamanho dele)', 0.05, '0 = não cresce. Quanto encarece ao crescer: "Gasto contínuo".'), N(p, 'growK', 'Técnica/Power Up aumentam a coluna (0-1)', 0.05, '0 = a Técnica só melhora dano e gasto, não o tamanho.'),
+      N(p, 'resistHard', 'Dificuldade para resistir (x)', 0.1, '2 = precisa do dobro de cliques.'), N(p, 'height', 'Altura da coluna (m)', 0.5), C(p, 'bosses', 'Ergue bosses', 'Desligado: bosses só ficam lentos e levam dano.'), N(p, 'camPull', 'Câmera se afasta (m)', 0.5),
+      note('Alvo resistindo: cada clique (ou esforço do NPC) gasta a essência de quem segura.'), N(p, 'resistCost', 'Essência gasta por clique do alvo', 0.1), N(p, 'resistPerRes', 'Encarece por ponto de Resistência dele (x)', 0.01, '0,04 = +4% por ponto.'),
+      N(p, 'resistForce', 'Força do inimigo pesa em cada tentativa', 0.05, 'Conta a vida, a Força e a Técnica dele. 0 = não pesa. 1 = um inimigo 10 vezes mais forte cobra 10 vezes mais por tentativa.'), N(p, 'resistMax', 'Peso máximo da força dele (x)', 1), N(p, 'resistGrow', 'Fica mais caro por segundo preso (x)', 0.01, '0,15 = +15% a cada segundo que o mesmo inimigo continua preso.'),
+      note('Alvo mais forte que quem lança (mais vida e atributos): o gasto por segundo aumenta.'), N(p, 'gapK', 'Encarece contra alvos mais fortes (peso)', 0.05, '0 = não encarece. 0,5 = um alvo 9 vezes mais forte gasta o triplo. 1 = gasta 9 vezes mais.'), N(p, 'gapMax', 'Encarece no máximo (x)', 1),
+      C(p, 'seal', 'Alvo não usa poderes', 'Vale para jogadores, chefes e qualquer inimigo enquanto estiver na coluna.', reAll), ...(p.seal ? [C(p, 'sealLoose', 'Nem o alvo que resiste e anda normal', 'Desligado: quem tem Resistência para andar normalmente também pode usar poderes.')] : []), ...duelFields(p), ...techFields(p)],
+    orbit: (p) => [note('Esferas e anéis giram em volta de quem lançou, que continua livre. Quem chega perto leva dano; a esfera que encosta bate mais forte. Cada esfera para um projétil e demora para voltar.'),
+      N(p, 'count', 'Esferas (até 8)', 1), N(p, 'size', 'Tamanho da maior esfera: raio (m)', 0.05), N(p, 'speed', 'Velocidade das esferas (°/s)', 5), N(p, 'orbitY', 'Altura da órbita (m)', 0.1), N(p, 'duration', 'Duração (s)', 0.5),
+      N(p, 'burst', 'Dano ao encostar numa esfera', 1), N(p, 'edgeDamage', 'Dano na borda (fração)', 0.05), N(p, 'blockTime', 'Esfera volta depois de parar um projétil (s)', 0.1), N(p, 'camPull', 'Câmera se afasta (m)', 0.5)],
+    field: (p) => [note('Cúpula em volta de quem lançou. Golpes de fora são defendidos e cada um custa essência; um golpe forte demais, ou a essência acabando, quebra o campo. O dono fica lento; os inimigos dentro ficam lentos e fracos. Apertar a tecla de novo fecha o campo.'),
+      N(p, 'duration', 'Duração (s)', 0.5), N(p, 'guard', 'Dano a menos no dono (0-1)', 0.05, '0,6 = leva 60% menos do que ainda o acerta.'), N(p, 'selfSlow', 'Velocidade do dono (0-1)', 0.05, 'Sobre a caminhada; dentro do campo ele não corre, não voa e não dá dash. 1 = livre.'),
+      N(p, 'slowK', 'Velocidade dos inimigos dentro (0-1)', 0.05), N(p, 'weakK', 'Dano que os inimigos dentro causam (x)', 0.05, '0,6 = batem 40% mais fraco.'),
+      N(p, 'blockCost', 'Golpe defendido: essência fixa', 0.5), N(p, 'blockPerDmg', 'Golpe defendido: essência por ponto de dano', 0.05), N(p, 'blockMax', 'Quebra com golpe mais forte que (dano)', 5), N(p, 'blockPerTech', 'Aguenta mais por ponto de Técnica (dano)', 0.5),
+      N(p, 'leak', 'Passa do golpe defendido (0-1)', 0.05), N(p, 'breakLeak', 'Passa do golpe que quebrou (0-1)', 0.05), ...techFields(p), C(p, 'domeFollow', 'Anda com quem lançou'), N(p, 'camPull', 'Câmera se afasta (m)', 0.5)],
     projectile: (p) => [N(p, 'speed', 'Velocidade (m/s)', 1), N(p, 'accel', 'Aceleração (m/s²)', 1, 'Positivo: fica mais rápido. Negativo: vai freando.'), N(p, 'gravity', 'Queda (m/s²)', 0.5), N(p, 'size', 'Tamanho do núcleo (m)', 0.05), N(p, 'maxTime', 'Explode sozinho depois de (s)', 0.1),
       N(p, 'count', 'Quantos de uma vez', 1), N(p, 'spread', 'Abertura do leque (°)', 1), N(p, 'shotDelay', 'Intervalo entre eles (s)', 0.01, 'Rajada: sai um depois do outro.'),
       N(p, 'steer', 'Segue a mira (°/s)', 10, 'Vira na direção da mira durante o voo. 0 = vai reto.'), N(p, 'homing', 'Procura alvos (°/s)', 10, 'Vira sozinho para o alvo mais perto. 0 = não.'), N(p, 'homingRange', 'Procura até (m)', 1),

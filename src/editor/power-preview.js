@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { smoothGL } from '../look/smooth-gl.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -59,8 +60,9 @@ export function createPowerPreview({ E, getDef, getShader, say }) {
   let castT = 0, hitFlash = 0, clock = 0, dmgTotal = 0, manual = false, heldNow = false;
   const tVel = new THREE.Vector3(), aimPt = new THREE.Vector3(), rayO = new THREE.Vector3(), rayD = new THREE.Vector3(0, 0, 1), camOff = new THREE.Vector3();
 
+  let gl = null;
   function init() {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false }); gl = smoothGL(renderer, { check: true }); // (os avisos de erro do GLSL próprio continuam)
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -116,13 +118,15 @@ export function createPowerPreview({ E, getDef, getShader, say }) {
     rt.depthTexture.type = THREE.UnsignedIntType;
     composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new LensPass(camera));
+    const lens = new LensPass(camera); composer.addPass(lens);
     const fxPass = new Pass();
     fxPass.needsSwap = false;
     fxPass.render = (r, w, read) => { const ac = r.autoClear; r.autoClear = false; r.setRenderTarget(read); r.render(fxScene, camera); r.autoClear = ac; };
     composer.addPass(fxPass);
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.35, 0.6, 0.85));
-    composer.addPass(new OutputPass());
+    const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.35, 0.6, 0.85), out = new OutputPass(); composer.addPass(bloom); composer.addPass(out);
+    gl.passes([lens.copy.material, lens.warp.material, bloom.materialHighPassFilter, ...bloom.separableBlurMaterials, bloom.compositeMaterial, bloom.blendMaterial], rt);
+    out.material.defines = { SRGB_TRANSFER: '', ACES_FILMIC_TONE_MAPPING: '' }; gl.passes([out.material], null); // (o mesmo que o OutputPass escolheria no 1º desenho)
+    out._outputColorSpace = renderer.outputColorSpace; out._toneMapping = renderer.toneMapping;
 
     orbit = new OrbitControls(camera, canvas);
     orbit.enableDamping = true;
@@ -288,7 +292,8 @@ export function createPowerPreview({ E, getDef, getShader, say }) {
     orbit.update();
     if (shakeK > 0.01) { camOff.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shakeK * 0.18); camera.position.add(camOff); }
     camera.updateMatrixWorld();
-    composer.render(dt);
+    const a = gl.ready(scene, camera, composer.readBuffer), b = gl.ready(fxScene, camera, composer.readBuffer);
+    if (a && b) composer.render(dt);
   }
   function loop() {
     raf = 0;

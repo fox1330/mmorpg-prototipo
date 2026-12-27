@@ -10,6 +10,296 @@
       "count": 1,
       "radius": 4,
       "respawn": -1
+    },
+    {
+      "id": "veados-1",
+      "creature": "veado",
+      "x": -262,
+      "z": 92,
+      "facing": 0,
+      "count": 3,
+      "radius": 10,
+      "respawn": -1
+    },
+    {
+      "id": "veados-2",
+      "creature": "veado",
+      "x": -340,
+      "z": 118,
+      "facing": 0,
+      "count": 2,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "coelhos-1",
+      "creature": "coelho",
+      "x": -250,
+      "z": 40,
+      "facing": 0,
+      "count": 3,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "coelhos-2",
+      "creature": "coelho",
+      "x": -300,
+      "z": 130,
+      "facing": 0,
+      "count": 3,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "coelhos-3",
+      "creature": "coelho",
+      "x": -110,
+      "z": 96,
+      "facing": 0,
+      "count": 2,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "raposas-1",
+      "creature": "raposa",
+      "x": -288,
+      "z": 82,
+      "facing": 0,
+      "count": 1,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "raposas-2",
+      "creature": "raposa",
+      "x": -330,
+      "z": -52,
+      "facing": 0,
+      "count": 1,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "javalis-1",
+      "creature": "javali",
+      "x": -276,
+      "z": 14,
+      "facing": 0,
+      "count": 3,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "javalis-2",
+      "creature": "javali",
+      "x": -326,
+      "z": 40,
+      "facing": 0,
+      "count": 3,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "ursos",
+      "creature": "urso",
+      "x": -392,
+      "z": 20,
+      "facing": 0,
+      "count": 1,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "urso-2",
+      "creature": "urso",
+      "x": -356,
+      "z": 134,
+      "facing": 0,
+      "count": 1,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "linces-1",
+      "creature": "lince",
+      "x": -384,
+      "z": -6,
+      "facing": 0,
+      "count": 2,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "linces-2",
+      "creature": "lince",
+      "x": -346,
+      "z": 52,
+      "facing": 0,
+      "count": 2,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "aranhas-mata",
+      "creature": "aranha",
+      "x": -356,
+      "z": -30,
+      "facing": 0,
+      "count": 4,
+      "radius": 7,
+      "respawn": -1
+    },
+    {
+      "id": "aranhas-gruta",
+      "creature": "aranha",
+      "x": -284,
+      "z": -275,
+      "facing": 0,
+      "count": 3,
+      "radius": 6,
+      "respawn": -1
+    },
+    {
+      "id": "morcegos-gruta",
+      "creature": "morcego",
+      "x": -322,
+      "z": -258,
+      "facing": 0,
+      "count": 3,
+      "radius": 3,
+      "respawn": -1
+    },
+    {
+      "id": "morcegos-mina",
+      "creature": "morcego",
+      "x": 343,
+      "z": -231,
+      "facing": 0,
+      "count": 3,
+      "radius": 3,
+      "respawn": -1
+    },
+    {
+      "id": "cogumelos",
+      "creature": "cogumelo",
+      "x": -300,
+      "z": 6,
+      "facing": 0,
+      "count": 4,
+      "radius": 4.5,
+      "respawn": -1
+    },
+    {
+      "id": "guardiao",
+      "creature": "golem-de-musgo",
+      "x": -374,
+      "z": 82,
+      "facing": 0,
+      "count": 1,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "aranhas-lago",
+      "creature": "aranha",
+      "x": -369,
+      "z": -322,
+      "facing": 0,
+      "count": 4,
+      "radius": 6,
+      "respawn": -1
+    },
+    {
+      "id": "veados-3",
+      "creature": "veado",
+      "x": -290,
+      "z": 214,
+      "facing": 0,
+      "count": 3,
+      "radius": 10,
+      "respawn": -1
+    },
+    {
+      "id": "veados-4",
+      "creature": "veado",
+      "x": -372,
+      "z": 264,
+      "facing": 0,
+      "count": 2,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "coelhos-4",
+      "creature": "coelho",
+      "x": -322,
+      "z": 236,
+      "facing": 0,
+      "count": 4,
+      "radius": 11,
+      "respawn": -1
+    },
+    {
+      "id": "raposas-3",
+      "creature": "raposa",
+      "x": -262,
+      "z": 296,
+      "facing": 0,
+      "count": 1,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "javalis-3",
+      "creature": "javali",
+      "x": -352,
+      "z": 172,
+      "facing": 0,
+      "count": 3,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "javalis-4",
+      "creature": "javali",
+      "x": -276,
+      "z": 286,
+      "facing": 0,
+      "count": 3,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "urso-3",
+      "creature": "urso",
+      "x": -402,
+      "z": 238,
+      "facing": 0,
+      "count": 1,
+      "radius": 8,
+      "respawn": -1
+    },
+    {
+      "id": "linces-3",
+      "creature": "lince",
+      "x": -424,
+      "z": 288,
+      "facing": 0,
+      "count": 2,
+      "radius": 9,
+      "respawn": -1
+    },
+    {
+      "id": "linces-4",
+      "creature": "lince",
+      "x": -270,
+      "z": -96,
+      "facing": 0,
+      "count": 2,
+      "radius": 9,
+      "respawn": -1
     }
   ]
 }

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { assignSlots, placeAt } from './carry.js';
 
 // ---------------------------------------------------------------------------
 // Armas = conjunto de golpes (moveset) + modelo 3D + onde fica no corpo.
@@ -22,6 +24,7 @@ import * as THREE from 'three';
 //   trail       rastro da lâmina durante [u0,u1]
 //   slam        impacto no chão { at: u, radius }
 //   finisher    fim do combo (mostra no guia)
+// Guardada: def.carry diz onde a arma fica no corpo (combat/carry.js mede a roupa e encosta).
 //   counter     contra-ataque (sai sozinho depois de aparar; dano x counterDamage). Nome do golpe: 'counter'
 // ---------------------------------------------------------------------------
 
@@ -84,6 +87,11 @@ const FISTS = {
   },
 };
 
+// materiais das armas: os mesmos para todas (menos shaders e desenhos)
+const MAT = {};
+const metal = (k, color, metalness, roughness, flatShading = false) => (MAT[k] ||= new THREE.MeshStandardMaterial({ color, metalness, roughness, flatShading }));
+let swordGeos = null;
+
 const SWORD = {
   id: 'sword', name: 'Espada longa', stance: 'stance.sword', icon: '🗡',
   start: { light: 'slash1', heavy: 'heavySlam', dashLight: 'thrust', dashHeavy: 'dashStrike', airLight: 'airSlash1', airHeavy: 'airDive' },
@@ -137,25 +145,37 @@ const SWORD = {
   // modelo: lâmina ao longo de +Z da mão (cabo na origem)
   build() {
     const g = new THREE.Group();
-    const steel = new THREE.MeshStandardMaterial({ color: 0xd8dde4, metalness: 0.9, roughness: 0.25 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.8 });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xc49a3a, metalness: 0.8, roughness: 0.35 });
+    const steel = metal('steel', 0xb9c2cc, 0.92, 0.22, true), dark = metal('dark', 0x2a1d14, 0, 0.8), gold = metal('gold', 0xc49a3a, 0.8, 0.35);
     const add = (geo, mat, z, y = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(0, y, z); m.castShadow = true; g.add(m); return m; };
-    const blade = new THREE.BoxGeometry(0.075, 0.018, 1.05); blade.translate(0, 0, 0.66);
+    const blade = new THREE.CylinderGeometry(0.027, 0.03, 1.05, 4).rotateX(Math.PI / 2).scale(1, 0.2, 1); blade.translate(0, 0, 0.66);
     add(blade, steel, 0);
-    const tip = new THREE.ConeGeometry(0.053, 0.14, 4); tip.rotateX(Math.PI / 2); tip.rotateZ(Math.PI / 4); tip.scale(1, 0.24, 1);
+    const tip = new THREE.ConeGeometry(0.03, 0.14, 4); tip.rotateX(Math.PI / 2); tip.scale(0.9, 0.18, 1);
     add(tip, steel, 1.25);
-    add(new THREE.BoxGeometry(0.3, 0.045, 0.05), gold, 0.12);
-    const grip = new THREE.CylinderGeometry(0.025, 0.028, 0.22, 8); grip.rotateX(Math.PI / 2);
+    add(new THREE.BoxGeometry(0.2, 0.024, 0.032), gold, 0.12); add(new THREE.BoxGeometry(0.05, 0.036, 0.06), dark, 0.12);
+    const grip = new THREE.CylinderGeometry(0.0155, 0.0175, 0.22, 8); grip.rotateX(Math.PI / 2);
     add(grip, dark, 0);
-    add(new THREE.SphereGeometry(0.04, 10, 8), gold, -0.13);
+    add(new THREE.SphereGeometry(0.026, 10, 8), gold, -0.13);
     return g;
   },
   // pontos da lâmina para o rastro (no espaço da arma)
   edge: { base: new THREE.Vector3(0, 0, 0.2), tip: new THREE.Vector3(0, 0, 1.3) },
-  // nas costas quando guardada: cabo acima do ombro direito, lâmina descendo em diagonal
-  // (rot na ordem ZXY: primeiro aponta a lâmina para baixo, depois inclina)
-  back: { pos: [0.2, 0.86, -0.31], rot: [Math.PI / 2, 0, 0.34], order: 'ZXY' },
+  // guardada: nas costas em diagonal; com capa, na cintura. A bainha fica no corpo quando a espada sai
+  carry: {
+    slots: ['back', 'hip', 'back2', 'hip2'], mouth: 0.135, thick: 0.021,
+    sheath() {
+      const g = new THREE.Group(), dark = metal('couro', 0x1d1714, 0.05, 0.62), gold = metal('gold', 0xc49a3a, 0.8, 0.35);
+      swordGeos ||= {
+        body: new THREE.CylinderGeometry(0.034, 0.041, 1.14, 10).rotateX(-Math.PI / 2).scale(1, 0.46, 1).translate(0, 0, 0.145 + 0.57),
+        trim: mergeGeometries([
+          new THREE.CylinderGeometry(0.0455, 0.0455, 0.06, 10).rotateX(Math.PI / 2).scale(1, 0.52, 1).translate(0, 0, 0.172),
+          new THREE.CylinderGeometry(0.0435, 0.0435, 0.028, 10).rotateX(Math.PI / 2).scale(1, 0.52, 1).translate(0, 0, 0.46),
+          new THREE.CylinderGeometry(0.036, 0.0385, 0.11, 10).rotateX(-Math.PI / 2).scale(1, 0.52, 1).translate(0, 0, 1.24),
+          new THREE.SphereGeometry(0.036, 10, 6).scale(1, 0.5, 0.6).translate(0, 0, 1.295)]),
+      };
+      for (const [geo, mat] of [[swordGeos.body, dark], [swordGeos.trim, gold]]) { const m = new THREE.Mesh(geo, mat); m.castShadow = true; g.add(m); }
+      return g;
+    },
+  },
 };
 
 export const WEAPONS = { fists: FISTS, sword: SWORD };
@@ -169,7 +189,8 @@ export function createWeaponHolder(model, { start = 'fists', owned = ['fists', '
   // sockets: mão direita (arma em uso) e costas (arma guardada)
   if (!model.handR) { model.handR = new THREE.Group(); model.handR.position.set(0, model.handY ?? -0.66, 0.02); (model.elbowR || model.armR).add(model.handR); }
   if (!model.back) { model.back = new THREE.Group(); model.torso.add(model.back); }
-  const meshes = {};
+  const meshes = {}, sheaths = {};
+  let slots = {};
   let current = start;
   let stowed = false; // arma da mão guardada nas costas por um tempo (ex.: usando um poder)
   const holder = {
@@ -186,9 +207,11 @@ export function createWeaponHolder(model, { start = 'fists', owned = ['fists', '
       for (const [wid, m] of Object.entries(meshes)) place(wid, m, wid === current && !stowed);
       if (id !== 'fists' && !meshes[id] && WEAPONS[id].build) {
         meshes[id] = WEAPONS[id].build();
-        place(id, meshes[id], !stowed);
+        refit();
       }
     },
+    // a roupa ou o corpo mudou: mede de novo e encosta as armas guardadas (dress.js, forms/)
+    refit,
     // guarda a arma da mão nas costas (on) ou volta para a mão (off) sem trocar de arma
     get stowed() { return stowed; },
     stow(on) {
@@ -209,14 +232,24 @@ export function createWeaponHolder(model, { start = 'fists', owned = ['fists', '
   function place(id, m, inHand) {
     const def = WEAPONS[id];
     if (inHand) { model.handR.add(m); m.position.set(0, 0, 0); m.rotation.set(0, 0, 0, 'XYZ'); }
+    else if (def.carry) { model.back.add(m); placeAt(m, model, slots[id], def.carry); }
     else {
       model.back.add(m);
       const b = def.back || { pos: [0, 0.5, -0.3], rot: [0, 0, 0] };
       m.position.set(...b.pos); m.rotation.set(...b.rot, b.order || 'XYZ');
     }
   }
+  function refit() {
+    const list = Object.keys(meshes).filter((id) => WEAPONS[id].carry).map((id) => ({ id, carry: WEAPONS[id].carry }));
+    slots = assignSlots(list, { cape: !!model.dressed?.wear?.c });
+    for (const { id, carry } of list) {
+      if (carry.sheath) { const s = (sheaths[id] ||= carry.sheath()); model.back.add(s); placeAt(s, model, slots[id], carry); }
+    }
+    for (const [id, m] of Object.entries(meshes)) place(id, m, id === current && !stowed);
+  }
   // a espada começa guardada nas costas
-  for (const id of owned) if (id !== 'fists' && WEAPONS[id]?.build) { meshes[id] = WEAPONS[id].build(); place(id, meshes[id], false); }
+  for (const id of owned) if (id !== 'fists' && WEAPONS[id]?.build) meshes[id] = WEAPONS[id].build();
+  refit();
   holder.set(start);
   model.weaponHolder = holder; // outros sistemas (poderes) acham o porta-armas pelo modelo
   return holder;

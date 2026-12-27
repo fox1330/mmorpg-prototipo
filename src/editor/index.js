@@ -1,4 +1,5 @@
 import { el, isolateKeys } from './form.js';
+import { soon } from '../look/smooth-gl.js';
 import { createCreatureTab } from './creature-tab.js';
 import { createMapTab } from './map-tab.js';
 import { createPlayerTab } from './player-tab.js';
@@ -27,7 +28,7 @@ import { createGameModelsTab } from './gamemodels-tab.js';
 // ---------------------------------------------------------------------------
 const css = `
   #editor { position: fixed; inset: 0; z-index: 70; display: none; flex-direction: column; font: 13px system-ui, sans-serif; color: #e6ebf2;
-    background: rgba(9,12,17,.97); }
+    background: rgb(9,12,17); contain: strict; }
   #editor.on { display: flex; }
   #editor .ed-top { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid rgba(255,255,255,.08); background: #10151c; }
   #editor .ed-top h1 { font-size: 15px; margin: 0; letter-spacing: .5px; }
@@ -132,7 +133,7 @@ export function createEditor(ctx) {
   }
 
   const shell = { ...ctx, api, say, root, open: () => open(), close: () => close(), hide: () => { root.classList.remove('on'); }, show: () => { root.classList.add('on'); },
-    get isOpen() { return state.open; }, select: (id) => select(id) };
+    get isOpen() { return state.open; }, get covers() { return state.open && root.classList.contains('on'); }, select: (id) => select(id) };
   shell.mapBuilder = createMapBuilder(shell); // Mapa → "Editar no mundo" (objetos do mapa)
   const pages = [
     ['creatures', '🐉 Criaturas', createCreatureTab(shell)],
@@ -141,7 +142,7 @@ export function createEditor(ctx) {
     ['powers', '✨ Criador de poder', createPowerTab(shell)],
     ['npcs', '🧑 NPCs', createNpcTab(shell)],
     ['bandits', '🗡️ Bandidos', createBanditTab(shell)],
-    ['gamemodels', '🐺 Criaturas do jogo', createGameModelsTab(shell)],
+    ['gamemodels', '🐄 Criaturas do jogo', createGameModelsTab(shell)],
     ['quests', '📜 Quests', createQuestTab(shell)],
     ['cutscenes', '🎬 Cutscenes', createCutsceneTab(shell)],
     ['skilltree', '🌳 Árvore', createSkillTreeTab(shell)],
@@ -155,12 +156,15 @@ export function createEditor(ctx) {
     tab.page.classList.add('ed-page');
     root.append(tab.page);
   }
+  // a tela aparece na hora; o conteúdo pesado da aba (prévia 3D, formulário) entra logo depois
+  let shown = null;
+  function show(tab) { shown = null; soon(() => { if (state.open && cur === tab && shown !== tab) { shown = tab; tab.onShow?.(); } }); }
   function select(id) {
     for (const [pid, , tab] of pages) {
       const on = pid === id;
       tab.button.classList.toggle('on', on);
       tab.page.classList.toggle('on', on);
-      if (on && cur !== tab) { cur?.onHide?.(); cur = tab; if (state.open) tab.onShow?.(); }
+      if (on && cur !== tab) { cur?.onHide?.(); cur = tab; if (state.open) show(tab); }
     }
   }
   select('creatures');
@@ -171,7 +175,7 @@ export function createEditor(ctx) {
     dispatchEvent(new Event('blur')); // solta as teclas que estavam apertadas no jogo
     document.exitPointerLock?.();
     root.classList.add('on');
-    cur?.onShow?.();
+    if (cur) show(cur);
     for (const [, , t] of pages) t.onEditorOpen?.();
   }
   function close() {
@@ -198,5 +202,5 @@ export function createEditor(ctx) {
     fetch(url('access'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j?.allowed) allow(); }).catch(() => {});
   }
 
-  return { get allowed() { return state.allowed; }, get isOpen() { return state.open; }, open, close, toggle, api, tabs: shell.tabs, mapBuilder: shell.mapBuilder };
+  return { get allowed() { return state.allowed; }, get isOpen() { return state.open; }, get covers() { return state.open && root.classList.contains('on'); }, open, close, toggle, api, tabs: shell.tabs, mapBuilder: shell.mapBuilder };
 }

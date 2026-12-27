@@ -19,6 +19,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const A = new THREE.Vector3(), B = new THREE.Vector3();
 
 export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPlayer, hitstopEnabled = () => true }) {
+  let surfaceSpan = null; // (x, y, z) → espaço livre na parede em volta do ponto (main.js)
   const settings = core.settings;
   const hud = createCombatHUD(camera);
   const trails = new Map();
@@ -34,7 +35,8 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
     if (res === 'parry') {
       // aparou: clarão azulado entre os dois e o contra-ataque sai em seguida
       const m = p.clone().lerp(att.character.position.clone().setY(p.y), 0.35);
-      fx.flash(m, 1.3, new THREE.Color(3, 5, 8), 0.14);
+      fx.flash(m, 0.45, new THREE.Color(0.9, 1.5, 2.2), 0.1);
+      fx.ring(V(m.x, m.y, m.z), 2, 0.25, new THREE.Color(0.7, 1.3, 2));
       for (let i = 0; i < 30; i++) {
         const d = V(rnd(-1, 1), rnd(-0.3, 1), rnd(-1, 1)).normalize();
         fx.sparks.emit({ pos: m.clone(), vel: d.multiplyScalar(rnd(4, 12)), life: rnd(0.15, 0.4), size: [0.08, 0.02], ramp: RAMPS.spark, drag: 2, buoyancy: -5 });
@@ -46,7 +48,8 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
     }
     if (res === 'clash') {
       const m = p.clone().lerp(att.character.position.clone().setY(p.y), 0.5);
-      fx.flash(m, 1.1, new THREE.Color(6, 6, 7), 0.12);
+      fx.flash(m, 0.4, new THREE.Color(1.7, 1.6, 1.5), 0.08);
+      fx.ring(V(m.x, m.y, m.z), 1.8, 0.22, new THREE.Color(1.6, 1.3, 0.9));
       for (let i = 0; i < 26; i++) {
         const d = V(rnd(-1, 1), rnd(-0.4, 1), rnd(-1, 1)).normalize();
         fx.sparks.emit({ pos: m.clone(), vel: d.multiplyScalar(rnd(4, 11)), life: rnd(0.15, 0.45), size: [0.09, 0.02], ramp: RAMPS.spark, drag: 2, buoyancy: -6 });
@@ -59,8 +62,8 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
     const heavy = !!h.heavy || res === 'chit';
     if (res === 'chit') hud.pop(p.clone().setY(p.y + 0.35), 'Na brecha!', '#ff9a5a');
     const slashy = h.fx === 'slash' || h.fx === 'slam';
-    fx.flash(p, heavy ? 0.75 : 0.45, slashy ? new THREE.Color(5, 5.5, 7) : new THREE.Color(6, 4.5, 3), heavy ? 0.12 : 0.08);
-    const n = heavy ? 18 : 9;
+    fx.flash(p, heavy ? 0.35 : 0.24, slashy ? new THREE.Color(1.6, 1.2, 0.7) : new THREE.Color(1.7, 1.2, 0.7), 0.06);
+    const n = heavy ? 26 : 13;
     for (let i = 0; i < n; i++) {
       const d = V(nx + rnd(-0.7, 0.7), rnd(-0.2, 0.9), nz + rnd(-0.7, 0.7)).normalize();
       fx.sparks.emit({ pos: p.clone(), vel: d.multiplyScalar(rnd(3, heavy ? 10 : 7)), life: rnd(0.1, 0.3),
@@ -112,12 +115,12 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
     else if (e === 'slamHit') {
       const at = V(L.pos.x, terrainHeight(L.pos.x, L.pos.z) + 0.05, L.pos.z);
       if (air) { // mergulho: cratera, rachaduras e pedras
-        crashFx.spawn({ pos: at, normal: V(0, 1, 0), speed: 50, kind: 'ground' });
+        crashFx.spawn({ pos: at, normal: V(0, 1, 0), speed: 20, kind: 'ground' });
         hud.pop(p.setY(p.y + 0.5), 'Esmagou!', '#ff8a6a');
         shake.impulse(1.1 * settings.shake); hitstop(0.09);
       }
       fx.ring(at, lifted ? 3 : 2.2, 0.35, new THREE.Color(1.6, 1.5, 1.4));
-      fx.flash(at.clone().setY(at.y + 0.4), 1, new THREE.Color(5, 4.5, 4), 0.1);
+      fx.flash(at.clone().setY(at.y + 0.4), 0.4, new THREE.Color(1.7, 1.6, 1.5), 0.08);
       for (let i = 0; i < 28; i++) {
         const a = rnd(0, Math.PI * 2), r = rnd(0.2, 0.9);
         fx.smoke.emit({ pos: at.clone().add(V(Math.cos(a) * r, 0.1, Math.sin(a) * r)), vel: V(Math.cos(a) * rnd(2, 6), rnd(0.5, 2), Math.sin(a) * rnd(2, 6)),
@@ -146,7 +149,7 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
   core.on('slam', slam);
   // arremessado bateu forte numa parede / no chão
   function crash({ attacker: att, target: L, kind, speed, x, y, z, nx, ny, nz, plow }) {
-    crashFx.spawn({ pos: V(x, y, z), normal: V(nx, ny, nz), speed, kind, through: !!plow });
+    crashFx.spawn({ pos: V(x, y, z), normal: V(nx, ny, nz), speed, kind, through: !!plow, span: kind === 'wall' ? surfaceSpan?.(x, y, z) ?? 1.5 : 3 });
     const big = Math.min(2, speed / 25);
     hud.pop(V(x, y + 0.8, z), 'Impacto!', '#ffd27a');
     wind?.addBlast?.({ x, z, radius: 4 + big * 2, strength: 4, speed: 35, width: 3 });
@@ -173,7 +176,7 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
   function updateTrails(dt) {
     for (const f of core.fighters) {
       const m = f.move;
-      if (!m || !m.trail || !f.weapons.armed) continue;
+      if (!m || !m.trail || !f.weapons.armed || f.weapons.def.ownTrail) continue; // ownTrail: a arma desenha o próprio rastro (Kheigar)
       const u = f.u;
       if (u < m.trail[0] || u > m.trail[1]) continue;
       let t = trails.get(f);
@@ -185,6 +188,7 @@ export function createCombatView({ core, fxScene, camera, fx, shake, wind, getPl
   }
 
   return {
+    set surfaceSpan(fn) { surfaceSpan = fn; },
     hud, hit, slam, grab, escape, crash,
     // escala de tempo do jogo (parada de impacto); chame com o dt real antes de tudo
     step(dtReal) {

@@ -12,15 +12,20 @@ import { makeCustomPower } from './power.js';
 const added = new WeakMap(); // sistema de poderes → ids registrados por aqui
 const replaced = new WeakMap(); // sistema de poderes → Map(id → poder original do código tirado do lugar)
 
-export function applyCustomPowers(powers, raw) {
-  const data = normalizePowerData(raw);
-  // elementos: valem para o jogo todo (barra, troca com Q, Power Up)
-  for (const id of Object.keys(ELEMENTS)) if (!BASE_ELEMENTS.includes(id) && !data.elements.some((e) => e.id === id)) { delete ELEMENTS[id]; delete COLORS[id]; }
-  for (const e of data.elements) {
+// elementos do editor: nome, cores da barra e do Power Up
+export function registerElements(list) {
+  for (const e of list) {
     ELEMENTS[e.id] = { name: e.name, icon: e.icon, border: rgbOf(e.color), bg: rgbOf(e.color2, 0.35), custom: true };
     const c = new THREE.Color(e.color);
     COLORS[e.id] = { beam: c.clone().multiplyScalar(2.6), core: c.clone().lerp(new THREE.Color(1, 1, 1), 0.5).multiplyScalar(3), flare: c.clone().multiplyScalar(3), light: c.getHex() };
   }
+}
+
+export function applyCustomPowers(powers, raw) {
+  const data = normalizePowerData(raw);
+  // elementos: valem para o jogo todo (barra, troca com Q, Power Up)
+  for (const id of Object.keys(ELEMENTS)) if (!BASE_ELEMENTS.includes(id) && !data.elements.some((e) => e.id === id)) { delete ELEMENTS[id]; delete COLORS[id]; }
+  registerElements(data.elements);
   // poderes: tira os de antes (devolvendo os originais que eles substituíam) e registra os de agora
   for (const id of added.get(powers) || []) powers.unregister(id);
   const orig = replaced.get(powers) || new Map();

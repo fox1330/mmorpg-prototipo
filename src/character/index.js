@@ -11,7 +11,7 @@ import { openCharacterCreator } from './creator.js';
 const KEY = 'mmorpg.character';
 const SETTINGS_KEY = 'mmorpg.character.settings';
 // o que um personagem novo apaga (save do personagem anterior)
-const FRESH_KEYS = ['mmorpg.progress', 'mmorpg.quests', 'mmorpg.cutscenes'];
+const FRESH_KEYS = ['mmorpg.progress', 'mmorpg.quests', 'mmorpg.cutscenes', 'mmorpg.loadout'];
 
 function loadSettings() {
   const s = { ...CHARACTER_DEFAULTS, pool: [...CHARACTER_DEFAULTS.pool] };

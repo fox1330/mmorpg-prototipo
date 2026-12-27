@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { terrainHeight } from './terrain.js';
+import { groundAt } from './terrain.js';
+import { options } from './settings/options.js';
 
 // Teclado: usa e.code para funcionar em qualquer layout (ABNT, US...).
 export class Keyboard {
@@ -52,8 +53,8 @@ export class ThirdPersonCamera {
     this.camera = camera;
     this.yaw = Math.PI;      // começa atrás do jogador (que olha para +Z)
     this.pitch = 0.35;
-    this.distance = 7;
-    this.targetDistance = 7;
+    this.distance = 5.2;
+    this.targetDistance = 5.2;
     this.target = new THREE.Vector3();
     this.initialized = false;
     this.dragging = false;
@@ -82,6 +83,9 @@ export class ThirdPersonCamera {
     //   x = para a direita da câmera, y = para cima, z = para a frente da câmera.
     this.pivot = { mode: 'body', offX: 0, offY: 1.55, offZ: 0, bone: '', boneX: 0, boneY: 0, boneZ: 0, worldX: 0, worldY: 3, worldZ: 0 };
     this.boneResolver = null;   // (nome) => objeto 3D do osso (main.js liga no corpo do jogador)
+    // luta contra gigante: { pos, height, w } liga aos poucos; levanta o olhar e abre o campo de visão para o corpo caber na tela
+    this.giant = null; this._giantW = 0; this._giantP = new THREE.Vector3(); this._giantH = 12;
+    this.giantSettings = { on: true, look: 0.5, dist: 6, fov: 8, death: 5 };
     this.pivotState = 'corpo';  // texto para o painel: o que está sendo seguido
     this._boneObj = null; this._boneName = ''; this._boneRetry = 0;
     this._focusPt = null; // ponto olhado no alvo (segue o alvo suavemente, inclusive ao trocar de alvo)
@@ -106,16 +110,16 @@ export class ThirdPersonCamera {
     });
     this._sens = sens;
     dom.addEventListener('wheel', (e) => {
-      this.zoom(Math.sign(e.deltaY) * this.settings.zoomStep);
+      this.zoom(Math.sign(e.deltaY) * this.settings.zoomStep * options.camera.zoom);
       e.preventDefault();
     }, { passive: false });
   }
 
   // girar (pixels de mouse / dedo). Travado no alvo: só ajusta um pouco (a câmera segue o alvo)
   rotate(dx, dy) {
-    const k = (this.lock ? this.lockSettings.mouse : 1) * this._sens, S = this.settings;
-    this.yaw -= dx * k * S.sensX * (S.invertX ? -1 : 1);
-    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * k * S.sensY * (S.invertY ? -1 : 1), S.pitchMin, S.pitchMax);
+    const k = (this.lock ? this.lockSettings.mouse : 1) * this._sens, S = this.settings, U = options.camera; // U: preferência do jogador
+    this.yaw -= dx * k * S.sensX * U.sensX * (S.invertX !== U.invertX ? -1 : 1);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dy * k * S.sensY * U.sensY * (S.invertY !== U.invertY ? -1 : 1), S.pitchMin, S.pitchMax);
   }
   // centro do alvo travado (para a câmera e para a mira dos poderes)
   lockCenter(out = new THREE.Vector3()) {
@@ -167,7 +171,9 @@ export class ThirdPersonCamera {
 
     const L = this.lockSettings;
     // extraDistance: afasta a câmera (ex.: luta contra boss gigante)
-    let wantDist = this.targetDistance + (this.extraDistance || 0);
+    const GS = this.giantSettings, gg = GS.on ? this.giant : null; if (gg) { this._giantP.copy(gg.pos); this._giantH = gg.height; }
+    this._giantW += ((gg ? gg.w : 0) - this._giantW) * (1 - Math.exp(-2.6 * dt));
+    let wantDist = this.targetDistance + (this.extraDistance || 0) + GS.dist * Math.min(1.5, this._giantW);
     if (this.lock) {
       // gira para ficar atrás do jogador, de frente para o alvo
       const dx = this.lock.pos.x - playerPos.x, dz = this.lock.pos.z - playerPos.z;
@@ -183,6 +189,7 @@ export class ThirdPersonCamera {
       // um no alto e o outro no chão: afasta para caberem os dois na tela
       if (L.frame > 0) wantDist += Math.min(8, Math.max(0, Math.abs(this.lock.pos.y - playerPos.y) - 3) * 0.5);
     }
+    if (this.indoor) wantDist = Math.min(wantDist, this.indoor.maxDist); // dentro de um prédio: mais perto
     this.distance += (wantDist - this.distance) * (1 - Math.exp(-S.zoomSmooth * dt));
     this._shoulder += ((this.lock ? L.shoulder : 0) - this._shoulder) * (1 - Math.exp(-6 * dt));
     const ks = 1 - Math.exp(-Math.max(0.5, L.smooth) * dt);
@@ -204,12 +211,22 @@ export class ThirdPersonCamera {
       this.target.y + Math.sin(this.pitch) * this.distance,
       this.target.z + Math.cos(this.yaw) * cp * this.distance + sz,
     );
+    // dentro de um prédio: a câmera não atravessa parede nem teto (src/world/interiors.js liga)
+    if (this.indoor) {
+      const k = this.indoor.clear(this.target, pos);
+      this._indoorK = k < (this._indoorK ?? 1) ? k : (this._indoorK ?? 1) + (k - (this._indoorK ?? 1)) * (1 - Math.exp(-7 * dt));
+      pos.lerpVectors(this.target, pos, Math.max(0.12, this._indoorK));
+    } else this._indoorK = 1;
     // Não deixa a câmera entrar no chão
-    const minY = terrainHeight(pos.x, pos.z) + S.groundMin;
+    const minY = groundAt(pos.x, pos.z, this.target.y) + S.groundMin * (this.indoor ? 0.3 : 1);
     if (pos.y < minY) pos.y = minY;
     // olha um pouco na direção do alvo (o alvo fica bem enquadrado)
     const look = this._lookAt.set(this.target.x + sx + rx * S.lookX, this.target.y + S.lookY, this.target.z + sz + rz * S.lookX);
     // travado: olha para o alvo (focus 1 = alvo bem no centro da tela)
+    if (this._giantW > 0.01) { // o ponto olhado sobe até a linha da câmera passar pelo meio do gigante (só quando a câmera está virada para ele)
+      const gx = this._giantP.x - pos.x, gz = this._giantP.z - pos.z, gd = Math.hypot(gx, gz) || 1, face = Math.max(0, (-Math.sin(this.yaw) * gx - Math.cos(this.yaw) * gz) / gd), dT = Math.hypot(look.x - pos.x, look.z - pos.z);
+      const yy = pos.y + (this._giantP.y + this._giantH * GS.look - pos.y) * Math.min(1, dT / gd); look.y += Math.max(0, yy - look.y) * Math.min(1, this._giantW) * Math.min(1, face * face * 1.3);
+    }
     if (this._focusPt) look.lerp(this._focusPt, L.focus * this._lockBlend);
     this._lookSm = this._lookSm || look.clone();
     this._lookSm.lerp(look, 1 - Math.exp(-S.lookSmooth * dt));
@@ -218,10 +235,10 @@ export class ThirdPersonCamera {
       if (d > ml) this._lookSm.lerp(look, 1 - ml / d);
     }
     // campo de visão maior durante o dash (entra rápido, sai devagar)
-    const wantF = FS.fovBoost * THREE.MathUtils.clamp(this.fovBoost, 0, 1);
+    const wantF = (options.camera.dashFov ? FS.fovBoost : 0) * THREE.MathUtils.clamp(this.fovBoost, 0, 1);
     this._fovExtra += (wantF - this._fovExtra) * (1 - Math.exp(-(wantF > this._fovExtra ? FS.fovIn : FS.fovOut) * dt));
-    this.baseFov = S.fov;
-    const fov = S.fov + this._fovExtra;
+    this.baseFov = options.camera.fov ?? S.fov;
+    const fov = this.baseFov + this._fovExtra + GS.fov * Math.min(1, this._giantW);
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     // travado: o giro tem velocidade máxima (passar por cima do alvo não vira a tela de uma vez)
     const q = this._prevQ || (this._prevQ = this.camera.quaternion.clone());

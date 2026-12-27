@@ -231,7 +231,7 @@ export function windPrison() {
         startAlong = Math.max(0, tmp.subVectors(player.position, r.origin).dot(r.dir));
         let best = null, bestAlong = Infinity;
         for (const e of H.entities) {
-          if (e === ctx.self || !e.alive || !e.active() || e.held || e.fixed || e.body?.heldBy) continue;
+          if (e === ctx.self || !e.alive || !e.active() || e.safe || e.held || e.fixed || e.body?.heldBy) continue;
           if (e.boss && !s.bosses) continue;
           const hh = e.height || 1.8;
           v.set(e.pos.x, e.pos.y + hh * 0.5, e.pos.z).sub(r.origin);
@@ -353,6 +353,7 @@ export function windPrison() {
 
       const inst = {
         recast() { if (!ended && !missed && held && !mirror) burst(); },
+        abort() { if (ended || missed) return; if (held) { if (!mirror) burst(); } else miss(); }, // ficou sem poderes: solta quem prendeu
         // mensagens do servidor (navegadores): { t: alvo } prendeu · { m: 1 } errou · { e: 1 } estourou
         onNet(d) {
           if (!mirror || ended || missed) return;

@@ -5,6 +5,11 @@ import { terrainHeight } from '../terrain.js';
 import { MAP_TYPES, MAP_LOOKS, newMapObject, normalizeMapObject, cleanFolder } from '../map/defaults.js';
 import { loadCreatureAssets } from '../creatures/view.js';
 import { SUPPORTED } from '../models.js';
+import { isGlass, glassFaces, GLASS_THIN } from '../look/facade-grid.js';
+import { LIFTS, lifts, LIFT_MAX } from '../world/lifts.js';
+import { terrainData } from '../world/terrain-edits.js';
+import { createHistory } from './history.js';
+import { createTerrainTool } from './terrain-tool.js';
 
 // ---------------------------------------------------------------------------
 // Construtor do mapa (editor → Mapa → "Editar no mundo"): monta o cenário dentro do próprio jogo.
@@ -16,6 +21,11 @@ import { SUPPORTED } from '../models.js';
 //   • Shift/Ctrl + clique: seleciona vários (as setas mexem todos juntos; Ctrl+D duplica todos no mesmo lugar);
 //   • pastas (lista "Pastas e objetos"): organizam os objetos; clique numa pasta seleciona tudo dela
 //     e os novos objetos vão para ela; arraste objetos para uma pasta; o olho esconde só no editor;
+//   • vidro azul espelhado: parede fina tem lado de fora (espelho) e de dentro (transparente); a seta azul mostra o de fora;
+//   • elevador: andares (altura, nome) e onde o jogador sai em cada um, clicando no mundo (src/world/lifts.js);
+//   • ⛰ Terreno: elevar, abaixar, planificar, suavizar, pôr e tirar grama (terrain-tool.js);
+//   • Shift segurado: move, gira e muda o tamanho sem a grade (vale também no meio do arrasto);
+//   • Ctrl+Z desfaz · Ctrl+Shift+Z ou Ctrl+Y refaz (history.js);
 //   • atalhos: V mover · S tamanho · R girar · C face · F focar · Del apaga · Ctrl+D duplica · Esc sai;
 //   • câmera livre: botão direito segurado olha em volta e WASD/Q/E voa (Shift rápido) ·
 //     botão do meio arrasta · rodinha anda para frente/trás. O jogador fica parado.
@@ -29,20 +39,40 @@ export function createMapBuilder(E) {
   const { api, say, camera, scene, tpc, player } = E;
   const map = E.mapObjects;
   const st = { on: false, sel: null, multi: new Set(), placing: null, mode: 'translate', snap: true, files: [], model: '',
-    folder: '', open: new Set(), hiddenF: new Set(), adding: false, renaming: null };
+    folder: '', open: new Set(), hiddenF: new Set(), adding: false, renaming: null, free: false, terra: false, marking: null };
   let saveTimer = 0, drag0 = null;
 
   // ---------- salvar ----------
   async function saveNow() {
-    clearTimeout(saveTimer);
+    clearTimeout(saveTimer); saveTimer = 0; commit();
     try {
-      const saved = await api.saveMap({ version: 1, folders: map.data.folders, objects: map.data.objects });
+      const send = { version: 1, folders: map.data.folders, objects: map.data.objects, terrain: terrainData() };
+      map.markSaved(send); // o servidor devolve isto para todos: aqui já está assim
+      const saved = await api.saveMap(send);
       map.markSaved(saved);
       say(`Mapa salvo ✓ (${saved.objects.length} objeto${saved.objects.length === 1 ? '' : 's'})`, 'ok');
       setStatus('salvo ✓');
     } catch (e) { say('Erro ao salvar o mapa: ' + e.message, 'err'); setStatus('erro ao salvar: ' + e.message); }
   }
-  function saveSoon() { clearTimeout(saveTimer); setStatus('alterado...'); saveTimer = setTimeout(saveNow, 700); }
+  function queueSave() { clearTimeout(saveTimer); setStatus('alterado...'); saveTimer = setTimeout(() => { if (terra.painting || gizmo.dragging) queueSave(); else saveNow(); }, 700); }
+  // toda edição passa por aqui: salva daqui a pouco e vira um passo do desfazer
+  let stepTimer = 0;
+  function saveSoon() { queueSave(); clearTimeout(stepTimer); stepTimer = setTimeout(commit, 350); }
+  function commit() { clearTimeout(stepTimer); if (!st.on || gizmo.dragging) return; history.commit(); showSteps(); }
+  const history = createHistory({ map, terrain: (s, k) => terra.apply(s, k) });
+  function step(back) {
+    if (gizmo.dragging || terra.painting) return;
+    clearTimeout(stepTimer);
+    const r = back ? history.undo() : history.redo(); showSteps();
+    if (!r) { setStatus(back ? 'nada para desfazer' : 'nada para refazer'); return; }
+    const keep = selectedIds(), ids = r.ids.length && r.ids.length <= 400 ? r.ids : keep; // mostra o que mudou
+    st.multi = new Set(ids); st.sel = ids.includes(st.sel) ? st.sel : ids[ids.length - 1] || null; st.face = null;
+    if (st.folder && !folders().includes(st.folder)) st.folder = '';
+    applyHidden(); attach(); if (!st.terra) renderProps(); queueSave();
+    setStatus(back ? 'desfeito' : 'refeito');
+  }
+  let undoBtn = null, redoBtn = null;
+  function showSteps() { if (undoBtn) { undoBtn.style.opacity = history.canUndo ? 1 : 0.4; redoBtn.style.opacity = history.canRedo ? 1 : 0.4; } }
 
   // ---------- tela do modo mundo ----------
   const layer = el('div', { style: 'position:fixed;inset:0;z-index:65;display:none' });
@@ -68,7 +98,7 @@ export function createMapBuilder(E) {
   const setStatus = (t) => { statusEl.textContent = t; };
   const tools = el('div', { style: 'padding:10px;border-bottom:1px solid rgba(255,255,255,.08)' });
   const props = el('div', { style: 'flex:1;overflow:auto;padding:6px 10px' });
-  const outline = el('div', { style: 'max-height:36vh;min-height:90px;overflow:auto;padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.08)' });
+  const outline = el('div', { style: 'max-height:26vh;min-height:90px;overflow:auto;padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.08)' });
   panel.append(tools, outline, props, statusEl);
   document.body.append(layer, panel);
   isolateKeys(panel);
@@ -94,18 +124,32 @@ export function createMapBuilder(E) {
     const snapIn = el('input', { type: 'checkbox' });
     snapIn.checked = st.snap;
     snapIn.addEventListener('change', () => { st.snap = snapIn.checked; applySnap(); });
+    undoBtn = button('↶', () => step(true)); undoBtn.title = 'Desfazer (Ctrl+Z)'; redoBtn = button('↷', () => step(false)); redoBtn.title = 'Refazer (Ctrl+Shift+Z)';
     tools.append(
-      el('div', { style: 'display:flex;align-items:center;gap:8px;margin-bottom:6px' }, el('b', {}, '🧱 Construir mapa'), el('span', { style: 'flex:1' }),
-        button('Sair (Esc)', () => stop(true), 'go')),
+      el('div', { style: 'display:flex;align-items:center;gap:5px;margin-bottom:6px' }, el('b', {}, '🧱 Mapa'), el('span', { style: 'flex:1' }),
+        undoBtn, redoBtn, button('Sair (Esc)', () => stop(true), 'go')),
+      el('div', { style: 'display:flex;gap:4px;margin-bottom:4px' }, button('▦ Objetos', () => setTerra(false), st.terra ? '' : 'on'), button('⛰ Terreno', () => setTerra(true), st.terra ? 'on' : '')));
+    showSteps();
+    if (st.terra) return;
+    tools.append(
       el('h4', {}, 'Greybox (clique e coloque)'), pal,
       el('h4', {}, 'Modelo importado'), el('div', { style: 'display:flex;gap:4px' }, fileSel, imp),
       modes,
-      el('label', { class: 'ed-sub', style: 'display:flex;gap:5px;align-items:center;margin-top:6px' }, snapIn, 'Encaixar (0,5 m · 15° · 0,25 m)'),
-      el('div', { class: 'ed-sub', style: 'margin-top:6px;line-height:1.45' }, 'Clique: selecionar · Shift/Ctrl+clique: vários (Face: clique na face) · F: focar · Del: apagar · Ctrl+D: duplicar', el('br'),
+      el('label', { class: 'ed-sub', style: 'display:flex;gap:5px;align-items:center;margin-top:6px' }, snapIn, 'Encaixar na grade (0,5 m · 15°) · Shift: livre'),
+      el('details', { class: 'ed-sub', style: 'margin-top:6px;line-height:1.45' }, el('summary', { style: 'cursor:pointer' }, 'Atalhos e câmera'), 'Clique: selecionar · Shift/Ctrl+clique: vários (Face: clique na face) · F: focar · Del: apagar · Ctrl+D: duplicar · Ctrl+Z / Ctrl+Shift+Z: desfazer / refazer', el('br'),
         'Câmera livre: segure o botão direito + WASD (Q/E desce/sobe, Shift rápido) · meio: arrastar · rodinha: frente/trás'));
   }
 
   // ---------- pastas ----------
+  // ⛰ Terreno: o painel troca pelo pincel e os objetos ficam travados
+  function setTerra(on) {
+    if (st.terra === on) return;
+    if (st.placing) stopPlacing(); st.marking = null;
+    st.terra = on; if (on) { st.multi = new Set(); st.sel = null; } terra.set(on);
+    layer.style.cursor = on ? 'crosshair' : ''; outline.style.display = on ? 'none' : '';
+    attach(); renderTools(); renderProps(); setStatus(on ? 'terreno: segure o botão esquerdo e passe no chão' : '');
+  }
+
   const folders = () => map.data.folders || (map.data.folders = []);
   const parentOf = (p) => p.split('/').slice(0, -1).join('/');
   const baseName = (p) => p.split('/').pop();
@@ -250,6 +294,7 @@ export function createMapBuilder(E) {
 
   // ---------- propriedades do selecionado ----------
   function renderProps() {
+    if (st.terra) { props.replaceChildren(...terra.panel()); return; }
     renderOutline();
     props.innerHTML = '';
     const o = st.sel ? map.byId(st.sel) : null;
@@ -277,7 +322,7 @@ export function createMapBuilder(E) {
       el('div', { class: 'ed-row' }, button('Assentar no chão', () => { o.y = 0; ch(); renderProps(); }), button('Ir até ele', () => goTo(o))),
       select({ v: o.folder }, 'v', 'Pasta', [['', '— sem pasta —'], ...map.data.folders.map((f) => [f, f.replace(/\//g, ' › ')])],
         { hint: 'Vale para todos os selecionados.', onChange: (v) => moveTo(selectedIds(), v) }),
-      el('h4', {}, o.type === 'model' ? 'Modelo' : 'Tamanho'));
+      el('h4', {}, o.type === 'model' ? 'Modelo' : o.type === 'lift' ? 'Elevador' : 'Tamanho'));
     if (o.type === 'model') {
       props.append(
         el('div', { class: 'ed-row' }, el('label', { class: 'ed-lbl' }, 'Arquivo'), el('span', { class: 'ed-sub', style: 'flex:1;overflow:hidden;text-overflow:ellipsis' }, o.model || '—')),
@@ -286,17 +331,108 @@ export function createMapBuilder(E) {
         el('h4', {}, 'Colisão'),
         el('div', { class: 'ed-row' }, button('Ajustar ao modelo', () => fitModel(o, true))),
         N('w', 'Largura (m)', { min: 0.05, max: 100, step: 0.05 }), N('d', 'Profundidade (m)', { min: 0.05, max: 100, step: 0.05 }), N('h', 'Altura (m)', { min: 0.05, max: 100, step: 0.05 }));
+    } else if (o.type === 'lift') {
+      liftProps(o, ch);
     } else {
       props.append(
         N('w', 'Largura (m)', { min: 0.05, max: 100, step: 0.05 }), N('h', 'Altura (m)', { min: 0.02, max: 60, step: 0.05 }), N('d', 'Profundidade (m)', { min: 0.05, max: 100, step: 0.05 }),
         color(o, 'color', 'Cor', { onChange: ch }),
-        select(o, 'look', 'Acabamento', Object.entries(MAP_LOOKS), { hint: 'Desenho na superfície (sem textura): janelas de prédio, asfalto, lajotas...', onChange: ch }),
+        select(o, 'look', 'Acabamento', Object.entries(MAP_LOOKS), { hint: 'Desenho na superfície (sem textura): janelas de prédio, asfalto, lajotas...', onChange: (v) => { if (isGlass(v)) blueGlass(o); if (v === 'vidro-azul') pickOutside(o); ch(); renderProps(); } }),
+        ...glassTools(o, ch),
         check(o, 'grid', 'Quadriculado', { hint: 'Linhas a cada 1 m (e 5 m), para medir o espaço.', onChange: ch }));
     }
     props.append(
-      check(o, 'solid', 'Sólido', { hint: 'Bloqueia a passagem e dá para subir em cima.', onChange: ch }),
-      select(o, 'shape', 'Forma da colisão', [['auto', 'Automática'], ['box', 'Caixa'], ['circle', 'Círculo'], ['none', 'Nenhuma']], { onChange: ch }),
+      ...(o.type === 'lift' ? [] : [check(o, 'solid', 'Sólido', { hint: 'Bloqueia a passagem e dá para subir em cima.', onChange: ch }),
+        select(o, 'shape', 'Forma da colisão', [['auto', 'Automática'], ['box', 'Caixa'], ['circle', 'Círculo'], ['none', 'Nenhuma']], { onChange: ch })]),
       el('div', { class: 'ed-row', style: 'margin-top:8px' }, button('Duplicar (Ctrl+D)', () => duplicate()), button('Apagar (Del)', () => removeSel(), 'bad')));
+  }
+
+  // ---------- elevador: andares e saída de cada um ----------
+  const liftBase = (o) => terrainHeight(o.x, o.z) + o.y;
+  function liftProps(o, ch) {
+    const redo = () => { ch(); renderProps(); };
+    props.append(
+      check(o, 'cabin', 'Com cabine', { hint: 'Ligado: o elevador já vem com paredes, piso e teto em cada andar. Desligado: só as portas, para usar dentro de uma cabine que você construiu.', onChange: redo }),
+      color(o, 'color', 'Cor da cabine', { onChange: ch }),
+      el('div', { class: 'ed-sub', style: 'margin:4px 0;line-height:1.45' }, 'A porta fica na frente do elevador (gire para virar). As setas verdes mostram onde o jogador sai. Alturas contadas da base do elevador.'),
+      el('h4', {}, `Andares (${o.stops.length})`));
+    o.stops.forEach((f, i) => {
+      const box = el('div', { style: 'border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:5px 7px;margin-bottom:6px' });
+      const mark = (kind, label) => button(label, () => { st.marking = { id: o.id, i, kind }; layer.style.cursor = 'crosshair'; setStatus(kind === 'y' ? `clique no piso do andar ${f.n}` : `clique onde o jogador sai no andar ${f.n} · Esc cancela`); }, st.marking?.id === o.id && st.marking.i === i && st.marking.kind === kind ? 'on' : '');
+      box.append(
+        el('div', { class: 'ed-row' }, el('b', { style: 'flex:1' }, `${f.n} · ${f.name}`),
+          o.stops.length > 1 ? el('button', { class: 'ed-mini', title: 'Tirar este andar', onclick: () => { o.stops.splice(i, 1); st.marking = null; redo(); } }, '✕') : null),
+        text(f, 'n', 'Botão', { maxlength: 4, hint: 'Letra ou número que aparece no painel: T, 1, 15, S...', onChange: ch }),
+        text(f, 'name', 'Nome', { maxlength: 40, onChange: ch }), text(f, 'sub', 'Descrição', { maxlength: 60, onChange: ch }),
+        num(f, 'y', 'Altura (m)', { step: 0.1, hint: 'Altura do piso deste andar, a partir da base do elevador.', onChange: ch }),
+        el('div', { class: 'ed-row' }, mark('y', 'Pegar altura no mundo')),
+        check(f, 'door', 'Tem porta', { hint: 'Desligado: não há cabine neste andar. O jogador sai no ponto escolhido e chama o elevador dali.', onChange: (v) => { if (!v && !f.ex) f.ex = { x: 0, z: 2.25, y: f.y, ry: 0 }; redo(); } }),
+        select({ v: f.ex ? 'p' : 'd' }, 'v', 'Jogador sai', f.door ? [['d', 'Na porta deste andar'], ['p', 'Num ponto escolhido']] : [['p', 'Num ponto escolhido']], { onChange: (v) => { f.ex = v === 'p' ? { x: 0, z: 2.25, y: f.y, ry: 0 } : null; redo(); } }));
+      if (f.ex) box.append(
+        el('div', { class: 'ed-row' }, mark('ex', '📍 Marcar clicando no mundo')),
+        num(f.ex, 'x', 'Para o lado', { step: 0.1, onChange: ch }), num(f.ex, 'z', 'Para a frente', { step: 0.1, onChange: ch }), num(f.ex, 'y', 'Altura', { step: 0.1, onChange: ch }),
+        num(f.ex, 'ry', 'Olha para (°)', { min: -180, max: 180, step: 5, hint: '0 = de costas para o elevador.', onChange: ch }));
+      props.append(box);
+    });
+    if (o.stops.length < LIFT_MAX) props.append(button('+ Andar', () => {
+      const top = o.stops.reduce((a, b) => (b.y > a.y ? b : a)), nums = o.stops.map((f) => parseInt(f.n, 10)).filter(Number.isFinite), n = String(nums.length ? Math.max(...nums) + 1 : 1);
+      o.stops.push({ n, name: n + 'º andar', sub: '', y: +(top.y + 3.4).toFixed(2), door: true, ex: null }); redo();
+    }, 'go'));
+  }
+  function markAt(e) {
+    const { id, i, kind } = st.marking, o = map.byId(id), f = o?.stops?.[i], s = f && spotAt(e); if (!f) { st.marking = null; return; } if (!s) return;
+    const y = +(terrainHeight(s.x, s.z) + s.y - liftBase(o)).toFixed(2);
+    if (kind === 'y') f.y = y;
+    else {
+      const a = D2R(o.ry), dx = s.x - o.x, dz = s.z - o.z;
+      f.ex = { x: +(dx * Math.cos(a) - dz * Math.sin(a)).toFixed(2), z: +(dx * Math.sin(a) + dz * Math.cos(a)).toFixed(2), y, ry: Math.round(((R2D(fc.yaw) + 180 - o.ry + 900) % 360) - 180) };
+    }
+    st.marking = null; layer.style.cursor = ''; map.refresh(o); attach(); renderProps(); saveSoon(); setStatus(kind === 'y' ? 'altura marcada' : 'saída marcada');
+  }
+  // setas verdes: onde o jogador sai em cada andar do elevador selecionado
+  const exits = []; let exitKey = '';
+  function updateExits() {
+    const key = st.on && st.sel && map.byId(st.sel)?.type === 'lift' ? st.sel + ':' + lifts.version : ''; if (key === exitKey) return; exitKey = key;
+    for (const a of exits.splice(0)) { scene.remove(a); a.dispose(); }
+    for (const f of (key && LIFTS.find((l) => l.id === st.sel)?.floors) || []) {
+      const a = new THREE.ArrowHelper(new THREE.Vector3(Math.sin(f.exit.face), 0, Math.cos(f.exit.face)), new THREE.Vector3(f.exit.x, f.exit.y + 0.15, f.exit.z), 1.3, 0x5dff8a, 0.45, 0.32);
+      for (const m of [a.line, a.cone]) { m.material.depthTest = false; m.renderOrder = 51; } scene.add(a); exits.push(a);
+    }
+  }
+
+  // ---------- vidro azul: qual é o lado de fora ----------
+  // direção (mundo) do lado de fora de uma parede fina; null = bloco grosso (todos os lados são de fora)
+  function outsideOf(o) {
+    const f = isGlass(o.look) ? glassFaces(o).out : null; if (!f) return null;
+    return new THREE.Vector3(f.axis === 'x' ? f.s : 0, f.axis === 'y' ? f.s : 0, f.axis === 'z' ? f.s : 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), D2R(o.ry));
+  }
+  // ao aplicar o acabamento: um lado com piso de interior é o de dentro; sem isso, o lado de fora é o que você está vendo
+  function pickOutside(o) {
+    const n = outsideOf(o); if (!n) return;
+    const c = new THREE.Vector3(o.x, o.y + o.h / 2, o.z), ref = Math.min(o.w, o.h, o.d) / 2 + 1;
+    const piso = (s) => map.data.objects.some((q) => q.name.startsWith('Piso') && q.look.startsWith('int-') && Math.abs(q.x - c.x - n.x * s * ref) < q.w / 2 && Math.abs(q.z - c.z - n.z * s * ref) < q.d / 2 && o.y + o.h > q.y && o.y < q.y + 6);
+    const a = piso(1), b = piso(-1), vendo = camera.position.clone().sub(c).dot(n) > 0;
+    if (a !== b ? a : !vendo) o.look = 'vidro-azul-v';
+  }
+  // bloco cinza ou branco (cor de fábrica): o vidro já começa azul; cor escolhida pela pessoa fica
+  function blueGlass(o) { const c = new THREE.Color(o.color).getHSL({}, THREE.SRGBColorSpace); if (c.s < 0.15) o.color = '#3f86c2'; }
+  function glassTools(o, ch) {
+    if (!isGlass(o.look)) return [];
+    const fino = !!outsideOf(o);
+    return [
+      el('div', { class: 'ed-note', style: 'margin:4px 0 6px' }, fino ? 'Parede de vidro: o lado da seta azul é o de FORA (espelhado); do outro lado dá para ver através. A cor do bloco pinta o vidro.'
+        : `Bloco grosso: espelhado por fora em todos os lados. Para uma parede com lado de dentro, deixe a largura ou a profundidade com até ${String(GLASS_THIN).replace('.', ',')} m.`),
+      ...(fino ? [el('div', { class: 'ed-row' }, button('Virar o lado de fora', () => { for (const q of [o, ...others()]) if (outsideOf(q)) { q.look = q.look === 'vidro-azul' ? 'vidro-azul-v' : 'vidro-azul'; if (q !== o) map.refresh(q); } ch(); renderProps(); }))] : []),
+    ];
+  }
+  const outArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), 1.6, 0x4fc3ff, 0.5, 0.3);
+  outArrow.visible = false; for (const m of [outArrow.line, outArrow.cone]) { m.material.depthTest = false; m.renderOrder = 51; }
+  scene.add(outArrow);
+  function updateArrow() {
+    const o = st.on && st.sel ? map.byId(st.sel) : null, g = o && map.groupOf(o.id), n = o && outsideOf(o);
+    outArrow.visible = !!(g && n); if (!outArrow.visible) return;
+    outArrow.position.copy(g.position); outArrow.position.y += o.h / 2; outArrow.position.addScaledVector(n.set(...(({ axis, s }) => [axis === 'x' ? s : 0, axis === 'y' ? s : 0, axis === 'z' ? s : 0])(glassFaces(o).out)).applyQuaternion(g.quaternion), Math.min(o.w, o.h, o.d) / 2 + 0.05);
+    outArrow.setDirection(n);
   }
 
   // ---------- gizmo (setas na tela) ----------
@@ -306,11 +442,15 @@ export function createMapBuilder(E) {
   helper.visible = false;
   scene.add(helper);
   function applySnap() {
-    gizmo.setTranslationSnap(st.snap ? 0.5 : null);
-    gizmo.setRotationSnap(st.snap ? D2R(15) : null);
-    gizmo.setScaleSnap(st.snap ? 0.05 : null);
+    const on = st.snap && !st.free; // Shift segurado: livre
+    gizmo.setTranslationSnap(on ? 0.5 : null);
+    gizmo.setRotationSnap(on ? D2R(15) : null);
+    gizmo.setScaleSnap(on ? 0.05 : null);
   }
   applySnap();
+  function setFree(v) { if (st.free === v) return; st.free = v; applySnap(); terra.shift(v); if (st.on && gizmo.dragging) setStatus(v ? 'livre (sem grade)' : 'na grade'); }
+  for (const t of ['keydown', 'keyup', 'pointermove', 'pointerdown']) addEventListener(t, (e) => { if (st.on) setFree(!!e.shiftKey); }, true);
+  addEventListener('blur', () => setFree(false));
   function setGizmoMode(m) {
     st.mode = m;
     if (m !== 'face') st.face = null;
@@ -496,10 +636,10 @@ export function createMapBuilder(E) {
   }
   function objectAt(e) {
     ray.setFromCamera(ndc(e), camera);
-    const hit = ray.intersectObject(map.root, true).find((h) => h.object.visible);
+    const owned = (x) => { while (x && !x.userData.mapId) x = x.parent; return x; };
+    const hit = ray.intersectObject(map.root, true).find((h) => h.object.visible && owned(h.object)); // (portas de elevador não são objetos)
     if (!hit) return null;
-    let x = hit.object;
-    while (x && !x.userData.mapId) x = x.parent;
+    const x = owned(hit.object);
     return x ? { id: x.userData.mapId, point: hit.point, hit } : null;
   }
   // onde colocar: em cima de um objeto (se clicou nele) ou no chão
@@ -630,6 +770,9 @@ export function createMapBuilder(E) {
     player.velocity?.set(0, 0, 0);
   }
 
+  // ---------- terreno ----------
+  const terra = createTerrainTool({ scene, groundAt, say, onStroke: (terr) => { history.push({ terr }); showSteps(); queueSave(); } });
+
   // ---------- mouse ----------
   let camDrag = null;
   layer.addEventListener('pointermove', (e) => {
@@ -643,6 +786,7 @@ export function createMapBuilder(E) {
       camDrag.x = e.clientX; camDrag.y = e.clientY;
       return;
     }
+    if (st.terra) { terra.move(e); return; }
     if (st.placing) {
       const s = spotAt(e);
       ghost.visible = !!s;
@@ -654,13 +798,16 @@ export function createMapBuilder(E) {
     if (e.button === 2) { camDrag = { x: e.clientX, y: e.clientY, look: true }; fc.rmb = true; layer.setPointerCapture?.(e.pointerId); return; }
     if (e.button === 1) { e.preventDefault(); camDrag = { x: e.clientX, y: e.clientY, pan: true }; return; }
     if (e.button !== 0) return;
+    if (stepTimer) commit(); // o que estava pendente vira um passo antes da próxima ação
+    if (st.terra) { layer.setPointerCapture?.(e.pointerId); terra.down(e); return; }
+    if (st.marking) { markAt(e); return; }
     if (gizmo.dragging || gizmo.axis) return; // mexendo nas setas
     if (st.placing) { const s = spotAt(e); if (s) placeAt(s); return; }
     const a = objectAt(e);
     if (st.mode === 'face') {
       const o = a && map.byId(a.id);
-      if (o && o.type === 'model') { say('Face: só nas formas (greybox). Para o modelo use Tamanho (S).', 'err'); setStatus('face: só nas formas greybox'); }
-      st.face = o && o.type !== 'model' ? { id: o.id, ...faceFromHit(a.hit) } : null;
+      if (o && (o.type === 'model' || o.type === 'lift')) { say('Face: só nas formas (greybox).', 'err'); setStatus('face: só nas formas greybox'); }
+      st.face = o && o.type !== 'model' && o.type !== 'lift' ? { id: o.id, ...faceFromHit(a.hit) } : null;
     }
     const add = e.shiftKey || e.ctrlKey || e.metaKey;
     if (add && st.mode === 'face') st.face = null;
@@ -668,7 +815,8 @@ export function createMapBuilder(E) {
     select_(a ? a.id : null, add);
   });
   layer.addEventListener('mousedown', (e) => e.stopPropagation()); // não vira soco
-  addEventListener('pointerup', () => { camDrag = null; fc.rmb = false; });
+  addEventListener('pointerup', (e) => { camDrag = null; fc.rmb = false; if (e.button === 0) terra.up(); });
+  addEventListener('pointercancel', () => terra.up());
   layer.addEventListener('contextmenu', (e) => e.preventDefault());
   layer.addEventListener('wheel', (e) => {
     // segurando o botão direito: muda a velocidade; sem: anda para frente/trás
@@ -684,9 +832,13 @@ export function createMapBuilder(E) {
     e.stopPropagation();
     if (!down) { fc.keys.delete(e.code); return; }
     fc.keys.add(e.code);
-    if (e.code === 'KeyD' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); duplicate(); return; }
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && (e.code === 'KeyZ' || e.code === 'KeyY')) { e.preventDefault(); step(e.code === 'KeyZ' && !e.shiftKey); return; }
+    if (st.terra && (e.key === '[' || e.key === ']')) { terra.S.size = THREE.MathUtils.clamp(terra.S.size + (e.key === ']' ? 1 : -1), 3, 60); renderProps(); return; }
+    if (e.code === 'KeyD' && ctrl) { e.preventDefault(); duplicate(); return; }
     if (fc.rmb || e.repeat) return; // voando com a câmera: as letras andam
-    if (e.code === 'Escape') { if (st.placing) stopPlacing(); else stop(true); }
+    if (e.code === 'Escape') { if (st.placing) stopPlacing(); else if (st.marking) { st.marking = null; layer.style.cursor = ''; renderProps(); setStatus(''); } else if (st.terra) setTerra(false); else stop(true); }
+    else if (st.terra) { /* pincel do terreno: os atalhos de objeto não valem */ }
     else if (e.code === 'Delete') removeSel();
     else if (e.code === 'KeyF') focusSel();
     else if (TOOLS[e.code] && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setGizmoMode(TOOLS[e.code]); }
@@ -718,6 +870,7 @@ export function createMapBuilder(E) {
       if (this.pos.y < gy) this.pos.y = gy;
       camera.position.copy(this.pos);
       camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      updateArrow(); updateExits(); terra.update(dt);
     },
   };
   function focusSel() {
@@ -735,7 +888,7 @@ export function createMapBuilder(E) {
   async function start() {
     if (!map) { say('O jogo não passou os objetos do mapa para o editor.', 'err'); return; }
     st.on = true;
-    map.setEditing?.(true);
+    map.setEditing?.(true); history.rebase();
     applyHidden();
     E.hide();
     document.exitPointerLock?.();
@@ -753,15 +906,16 @@ export function createMapBuilder(E) {
   }
   function stop(back = true) {
     if (!st.on) return;
+    if (st.terra) setTerra(false);
     if (saveTimer) saveNow();
-    st.on = false;
+    st.marking = null; st.on = false; updateExits();
     map.setEditing?.(false);
     stopPlacing();
     gizmo.detach(); helper.visible = false;
     layer.style.display = 'none';
     panel.style.display = 'none';
     tpc.freeCam = null; fc.keys.clear();
-    faceMark.visible = false;
+    faceMark.visible = false; outArrow.visible = false;
     updateMarks();
     if (back) { E.open(); E.select('map'); }
   }
@@ -803,5 +957,5 @@ export function createMapBuilder(E) {
     page.append(box);
   }
 
-  return { start, stop, renderInto, get state() { return st; }, select: select_, startPlacing, placeAt, gizmo };
+  return { start, stop, renderInto, get state() { return st; }, select: select_, startPlacing, placeAt, gizmo, terra, setTerra, step, history, commit };
 }

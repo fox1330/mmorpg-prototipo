@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-let port = Number(process.env.PORT) || 5173;
+let port = Number(process.env.PORT) || 5200;
 try { port = Number(process.env.PORT) || JSON.parse(fs.readFileSync(path.join(ROOT, 'server', 'config.json'), 'utf8')).port || port; } catch { /* sem config ainda */ }
 
 const children = [];

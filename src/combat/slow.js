@@ -6,7 +6,7 @@
 //                               elemento e o quanto ignora empurrões (bosses, criaturas pesadas)
 // ---------------------------------------------------------------------------
 export function applySlow(life, k, time) {
-  if (!life?.alive) return;
+  if (!life?.alive || life.safe) return;
   const s = life.body || life;
   if (!s.slow || s.slow.k >= k) s.slow = { k, t: Math.max(time, s.slow?.t || 0) };
 }

@@ -3,8 +3,10 @@ import { fakeScene } from './headless.js';
 import { createPowerSystem } from '../src/powers/index.js';
 import { createNullFX } from '../src/powers/fx-null.js';
 import { registerAllPowers } from '../src/powers/all.js';
-import { castCost, payCost } from '../src/powers/cost.js';
+import { castCost, payCost, powerCost } from '../src/powers/cost.js';
 import { createPowerUp } from '../src/powers/powerup.js';
+import { sealed } from '../src/combat/press.js';
+import { noPowersAt } from '../src/world/shield.js';
 
 // ---------------------------------------------------------------------------
 // Poderes calculados no servidor. O MESMO código dos poderes roda aqui, sem efeitos
@@ -22,6 +24,7 @@ import { createPowerUp } from '../src/powers/powerup.js';
 const MAX_AIM = 450; // mira mais longe que isso é puxada para perto
 
 export function createPowerSim({ health, destruction, mapCarve = null, colliders, emit, onRelease = null, canUse = null }) {
+  const pressAt = new WeakMap();
   const bodyOwner = new Map(); // corpo → jogador (quem lançou)
   const powers = createPowerSystem({
     scene: fakeScene, camera: new THREE.PerspectiveCamera(), player: { position: new THREE.Vector3() },
@@ -32,6 +35,14 @@ export function createPowerSim({ health, destruction, mapCarve = null, colliders
       onPowerNet: (body, id, d) => { const p = bodyOwner.get(body); if (p) emit({ k: 'pwx', a: p.id, id, d }); },
       // jogador lento por um poder (combat/slow.js): o navegador dele anda devagar também
       onSlow: (life, k, time) => { if (life.kind === 'player' && life.netId != null) emit({ k: 'slow', t: life.netId, v: +k.toFixed(2), s: +time.toFixed(2) }); },
+      // jogador esmagado por um poder (combat/press.js): quanto já resistiu; null = livre
+      onPress: (life, p) => {
+        if (life.kind !== 'player' || life.netId == null) return;
+        if (!p) { emit({ k: 'press', t: life.netId, e: 1 }); pressAt.delete(life); return; }
+        if (time - (pressAt.get(life) ?? -9) < 0.12) return;
+        pressAt.set(life, time);
+        emit({ k: 'press', t: life.netId, v: +p.v.toFixed(1), l: +p.left.toFixed(2), m: p.max, h: +p.hard.toFixed(2), w: life.body?.weighT > 0 ? 1 : 0, ...(p.loose ? { f: 1 } : {}), ...(p.seal ? { q: 1 } : {}) });
+      },
       // jogador preso/solto por um poder (combat/hold.js): o navegador dele segue o servidor
       onHold: (life, on, vel) => {
         if (life.kind !== 'player' || life.netId == null) return;
@@ -48,7 +59,7 @@ export function createPowerSim({ health, destruction, mapCarve = null, colliders
     if (o.distanceTo(p.character.position) > 40) return; // câmera longe demais do corpo: ignora
     aims.set(p.id, { origin: o, dir: d.normalize() });
   }
-  function recast(p, id) { powers.recastRemote(p.character, id); }
+  function recast(p, id) { if (!noPowersAt(p.character.position) && !sealed(p.life)) powers.recastRemote(p.character, id); }
   function release(p, id) { powers.releaseRemote(p.character, id); }
   registerAllPowers(powers);
 
@@ -61,7 +72,7 @@ export function createPowerSim({ health, destruction, mapCarve = null, colliders
   pu.hooks.onBuff = (body, b) => { const p = owner.get(body); if (p) p.fighter.dmgMul = b ? b.dmg : 1; };
   function powerUp(p, on, element = 'fire') {
     owner.set(p.character, p);
-    if (on) { if (p.life.alive) pu.start(p.character, { element }); }
+    if (on) { if (p.life.alive && !sealed(p.life)) pu.start(p.character, { element }); }
     else if (pu.chargeOf(p.character)) pu.release(p.character);
   }
 
@@ -71,12 +82,14 @@ export function createPowerSim({ health, destruction, mapCarve = null, colliders
   function cast(p, c) {
     const def = powers.list.find((x) => x.id === c.id);
     if (!def || !powers.settings.enabled || !p.life.alive || p.character.heldBy) return false; // agarrado não lança
+    if (sealed(p.life)) return deny(p, def, 'sealed'); // esmagado pela gravidade (combat/press.js)
+    if (noPowersAt(p.character.position)) return deny(p, def, 'shield'); // Torre Áurea: ninguém usa poderes lá dentro
     if (canUse && p.progress && !canUse(p, def)) return deny(p, def, 'locked'); // ainda bloqueado (src/unlocks.js)
     // tempo de recarga (com folga para o atraso da rede)
     const mine = last.get(p.id) || {};
     if (!powers.settings.noCooldown && time - (mine[def.id] ?? -1e9) < (def.settings.cooldown || 0) - 0.25) return deny(p, def);
     // essência (faltando: vida). O servidor cobra; o navegador só prevê (folga de 0,5)
-    const pay = castCost(p.life, def.settings.cost || 0, powers.settings, { tol: 0.5 });
+    const pay = castCost(p.life, powerCost(p.life, def.settings), powers.settings, { tol: 0.5 });
     if (!pay.ok) return deny(p, def, pay.reason);
     payCost(p.life, pay, health.drain);
     mine[def.id] = time;
@@ -95,7 +108,7 @@ export function createPowerSim({ health, destruction, mapCarve = null, colliders
     powers.castRemote(def.id, { caster: p.character, casterLife: p.life, aim: aim.toArray(), dir: dir.toArray(), scale: buff,
       aimRay: () => { const r = aims.get(id); return r && { origin: r.origin.clone(), dir: r.dir.clone() }; } });
     emit({ k: 'cast', a: p.id, id: def.id, aim: aim.toArray().map((x) => +x.toFixed(2)), dir: dir.toArray().map((x) => +x.toFixed(3)),
-      ...(buff ? { b: [+buff.dmg.toFixed(3), +buff.size.toFixed(3)] } : {}) });
+      ...(buff ? { b: [+buff.dmg.toFixed(3), +buff.size.toFixed(3), ...(buff.pu ? [1] : [])] } : {}) });
     return true;
   }
 
@@ -115,7 +128,7 @@ export function createPowerSim({ health, destruction, mapCarve = null, colliders
   function forget(id) {
     last.delete(id);
     aims.delete(id);
-    for (const [body, p] of bodyOwner) if (p.id === id) bodyOwner.delete(body);
+    for (const [body, p] of bodyOwner) if (p.id === id) { for (const a of [...powers.active]) if (a.body === body) a.inst.release?.(); bodyOwner.delete(body); } // saiu segurando um poder: ele acaba
     for (const [body, p] of owner) if (p.id === id) { pu.clear(body); owner.delete(body); }
   }
 

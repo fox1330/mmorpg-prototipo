@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { terrainHeight, WORLD_HALF } from '../terrain.js';
+import { terrainHeight, WORLD_HALF, WORLD_ZMAX } from '../terrain.js';
 import { pushOut, nearby } from '../collision.js';
 import { flyMove } from '../combat/fly.js';
+import { stopShot } from '../powers/barrier.js';
+import { pinned, sealed } from '../combat/press.js';
 
 // ---------------------------------------------------------------------------
 // Uma criatura do catálogo: IA, movimento, ataques (hitboxes e projéteis), vida.
@@ -67,6 +69,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     onRevive() { st.mode = 'idle'; st.deadT = 0; st.gone = false; },
   });
   life.netId = 'C' + id;
+  life.attrs = () => S;
   Object.defineProperty(life, 'knockResist', { configurable: true, get: () => S.knockResist }); // quem tem muito não é engolido (combat/slow.js)
 
   // "corpo" para os poderes elementais (powers/index.js castRemote): o mesmo formato do jogador
@@ -82,13 +85,15 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
   };
 
   const enrageMul = () => (st.enraged ? B.enrageSpeed : 1);
-  const dmgMul = () => S.damage * (st.enraged ? B.enrageDamage : 1);
+  const dmgMul = () => S.damage * (st.enraged ? B.enrageDamage : 1) * (health.might?.(life) ?? 1); // might: enfraquecida
 
   // ---------- dano nos alvos ----------
   function hurt(t, damage, kx, kz, up, stun) {
+    if (t.life.ward?.block && health.guarded(t.life, life, damage * dmgMul())) return; // campo protetor (powers/custom/field.js)
     health.damage(t.life, damage * dmgMul(), { dk: 1 });
-    if (t.life.alive) t.fighter?.hurt({ stun, heavy: stun > 0.5, up }, kx, kz, null);
-    emit({ k: 'cr', c: id, e: 'hurt', t: t.id, kx: +kx.toFixed(2), kz: +kz.toFixed(2), up: +up.toFixed(2), st: +stun.toFixed(2) });
+    const held = t.fighter?.staggers ? !t.fighter.staggers(damage, life, stun > 0.5) : false; // a barra de resistência dele aguentou
+    if (t.life.alive && !held) t.fighter?.hurt({ stun, heavy: stun > 0.5, up }, kx, kz, null);
+    emit({ k: 'cr', c: id, e: 'hurt', t: t.id, ...(held ? { hd: 1 } : {}), kx: +kx.toFixed(2), kz: +kz.toFixed(2), up: +up.toFixed(2), st: +stun.toFixed(2) });
   }
   // acerta quem estiver encostando na esfera (centro p, raio r); devolve quantos
   function hitSphere(p, r, A, from, already = null) {
@@ -127,7 +132,9 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
   function chooseAttack(dist) {
     let sum = 0;
     const opts = [];
+    const seal = sealed(life); // esmagada pela gravidade: só golpes de perto
     ATT.forEach((a, i) => {
+      if (seal && a.kind !== 'melee') return;
       if (!a.enabled || (st.cds[a.id] || 0) > 0 || dist < a.minRange || dist > a.maxRange) return;
       let w = Math.max(0, a.weight);
       if (S.smartPick) {
@@ -165,7 +172,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     const tp = st.target?.character.position;
     if (tp && k < A.trackUntil) turnTo(tp.x, tp.z, dt, S.turnRate * 1.5);
     // avanço
-    const lunging = A.lunge > 0 && k >= A.lungeFrom && k <= A.lungeTo;
+    const lunging = !pinned(life) && A.lunge > 0 && k >= A.lungeFrom && k <= A.lungeTo;
     if (lunging) { st.vel.x = Math.sin(st.facing) * A.lunge; st.vel.z = Math.cos(st.facing) * A.lunge; }
     else st.vel.multiplyScalar(Math.exp(-10 * dt));
     if (A.kind === 'melee') {
@@ -203,7 +210,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     const from = localToWorld(st.pos, st.facing, A.from.x, A.from.y, A.from.z, new THREE.Vector3());
     const to = t ? aimPoint(t, POWER_SPEED, new THREE.Vector3()) : localToWorld(st.pos, st.facing, 0, A.from.y, 20, new THREE.Vector3());
     const dir = to.clone().sub(from).normalize();
-    const scale = { dmg: dmgMul(), size: 1 };
+    const scale = { dmg: dmgMul() / (health.might?.(life) || 1), size: 1 }; // o enfraquecimento entra na hora do dano (powers/index.js)
     // mira viva (poderes que seguem a mira enquanto duram, ex.: Tornado): continua no alvo
     const aimRay = () => {
       const tg = st.target;
@@ -249,6 +256,11 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
           if (distToBody(s.pos, t.character.position, t.life.height || 1.8, t.life.radius || 0.4) <= A.projRadius) { boom = true; break; }
         }
       }
+      if (!boom && stopShot(colliders, s.pos, A.projRadius, st.pos, (A.damage || 0) * dmgMul())) { // barreira de um poder (powers/barrier.js)
+        st.shots.splice(i, 1);
+        emit({ k: 'cr', c: id, e: 'boom', n: s.n, at: s.pos.toArray().map((v) => +v.toFixed(2)), r: A.projRadius, col: A.color });
+        continue;
+      }
       if (!boom) continue;
       st.shots.splice(i, 1);
       hitSphere(s.pos, Math.max(A.projRadius, A.blast), A, s.pos);
@@ -267,6 +279,8 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       st.enraged = true;
       emit({ k: 'cr', c: id, e: 'enrage' });
     }
+    if (st.attack && st.attack.def.kind !== 'melee' && sealed(life)) endAttack();
+    if (pinned(life)) st.dodgeT = 0;
     st.provoked = Math.max(0, st.provoked - dt);
     st.fleeT = Math.max(0, st.fleeT - dt);
     const homeD = Math.hypot(st.pos.x - st.home.x, st.pos.z - st.home.z);
@@ -322,7 +336,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
         const fm = tg.fighter?.move || null;
         if (fm !== st.seenMove) {
           st.seenMove = fm;
-          if (fm && S.dodge > 0 && dist < 4.5 && Math.random() < S.dodge) {
+          if (fm && S.dodge > 0 && !pinned(life) && dist < 4.5 && Math.random() < S.dodge) {
             st.dodgeT = 0.32; st.dodgeDir = toT + (Math.random() < 0.5 ? 1 : -1) * (Math.PI / 2 + (Math.random() - 0.5) * 0.8);
             emit({ k: 'cr', c: id, e: 'dodge' });
             st.mode = 'run';
@@ -389,7 +403,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       st.vy = fb.vel.y;
       st.knock.multiplyScalar(Math.exp(-4 * dt));
       st.pos.x = THREE.MathUtils.clamp(st.pos.x, -WORLD_HALF, WORLD_HALF);
-      st.pos.z = THREE.MathUtils.clamp(st.pos.z, -WORLD_HALF, WORLD_HALF);
+      st.pos.z = THREE.MathUtils.clamp(st.pos.z, -WORLD_HALF, WORLD_ZMAX);
       if (fr.landed) { st.vy = 0; st.flingV = null; }
       if (st.flingV) st.flingT = (st.flingT || 0) + dt;
       st.speed = Math.hypot(st.pos.x - ox, st.pos.z - oz) / Math.max(dt, 1e-4);
@@ -412,7 +426,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
       pushOut(st.pos, BD.radius, c);
     }
     st.pos.x = THREE.MathUtils.clamp(st.pos.x, -WORLD_HALF, WORLD_HALF);
-    st.pos.z = THREE.MathUtils.clamp(st.pos.z, -WORLD_HALF, WORLD_HALF);
+    st.pos.z = THREE.MathUtils.clamp(st.pos.z, -WORLD_HALF, WORLD_ZMAX);
     // no chão; solta no ar (ex.: presa e arremessada): cai
     const gy = terrainHeight(st.pos.x, st.pos.z);
     if (st.pos.y > gy + 0.02) { st.vy = (st.vy || 0) - 25 * dt; st.pos.y = Math.max(gy, st.pos.y + st.vy * dt); }
@@ -436,7 +450,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     if (S.behavior === 'passive') st.fleeT = 6;
     if (st.mode === 'return') st.mode = 'idle';
     // boss e quem está atacando não param (só os pequenos levam "susto")
-    if (S.hurtStun > 0 && !B.enabled && !st.attack && amount > 0) st.hurtT = S.hurtStun;
+    if (S.hurtStun > 0 && !B.enabled && !st.attack && amount > 0 && !(health.poise?.frac(life) > 0)) st.hurtT = S.hurtStun * (health.poise?.stun(life) ?? 1); // barra de resistência em pé: não para
   }
   // outra criatura perto foi atacada e chamou ajuda
   function alert() {
@@ -459,7 +473,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
   function netState() {
     const a = st.attack;
     return [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.facing), MODES.indexOf(st.mode), a ? a.i : -1, a ? r2(a.t) : 0,
-      r2(st.speed), st.enraged ? 1 : 0, r2(st.deadT), Math.round(life.hp), Math.round(life.maxHp)];
+      r2(st.speed), st.enraged ? 1 : 0, r2(st.deadT), Math.round(life.hp), Math.round(life.maxHp), health.poise?.frac(life) ?? null];
   }
   function applyNet(A, Bs, k) {
     const L = (i) => A[i] + (Bs[i] - A[i]) * k;
@@ -473,6 +487,7 @@ export function createCreature(def, { id, colliders, health, emit = () => {}, ta
     } else st.attack = null;
     st.speed = L(7);
     st.enraged = !!Bs[8];
+    life.pf = Bs[12] ?? null; // barra de resistência (servidor)
     st.deadT = L(9);
     syncCollider();
   }

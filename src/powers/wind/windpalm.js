@@ -190,8 +190,12 @@ export function windPalm() {
         }
       }
 
+      let off = false;
       return {
+        // ficou sem poderes enquanto preparava (powers/index.js sealLife): some sem disparar
+        abort() { if (!clapped) off = true; },
         update(dt) {
+          if (off) return false;
           t += dt;
           if (!clapped) {
             // ar girando nas mãos durante a abertura (fraco, sem brilho)

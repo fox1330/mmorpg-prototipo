@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OK_GLSL } from './look/safe.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { LAKES } from './terrain.js';
 import { wind } from './wind.js';
@@ -57,6 +58,7 @@ const WaterShader = {
   `,
   fragmentShader: /* glsl */ `
     #include <common>
+    ${OK_GLSL}
     #include <fog_pars_fragment>
     uniform sampler2D tDiffuse;
     uniform float uTime, uReflOn, uBoost, uWind, uWaveScale, uDistort, uReflectivity, uSpecular, uShininess, uRadius;
@@ -95,10 +97,10 @@ const WaterShader = {
       vec3 R = reflect(-V, n);
       vec3 skyRefl = mix(uHorizon, uZenith, clamp(R.y * 1.6, 0.0, 1.0)) * uBoost;
       vec3 refl = skyRefl;
-      if (uReflOn > 0.5) {
+      if (uReflOn > 0.003) {
         vec4 uv = vUv;
         uv.xy += n.xz * uDistort * uv.w;
-        refl = texture2DProj(tDiffuse, uv).rgb;
+        refl = mix(skyRefl, min(ok3(texture2DProj(tDiffuse, uv).rgb), vec3(8.0)), uReflOn); // entra aos poucos ao chegar perto
       }
 
       // corpo da água: mais claro/esverdeado na margem, escuro no meio
@@ -116,7 +118,7 @@ const WaterShader = {
       float nh = max(dot(n, H), 0.0);
       float up = smoothstep(-0.02, 0.08, L.y);
       float spec = pow(nh, uShininess) * 2.5 + pow(nh, uShininess * 6.0) * 14.0;
-      col += uSunColor * spec * uSpecular * up;
+      col += uSunColor * (spec / (1.0 + spec / 1.6)) * uSpecular * up; // com limite: não estoura a tela
 
       gl_FragColor = vec4(col, 1.0);
       #include <tonemapping_fragment>
@@ -130,7 +132,8 @@ export function createLakes({ scene, renderer, sky, hideInReflection = [], cullI
   const settings = {
     reflections: true,       // reflexo planar (renderiza a cena espelhada)
     resolution: 0.4,         // resolução do reflexo (fração da tela)
-    reflectDistance: 200,    // lagos mais longe que isso refletem só o céu
+    reflectDistance: 45,     // a que distância da beira o lago começa a refletir o mundo (mais longe: só o céu)
+    every: 2,                // refaz o reflexo 1 a cada N quadros
     onlyNearest: true,       // só o lago mais perto reflete o mundo (cada reflexo desenha a cena de novo)
     objectRange: 90,         // bonecos/casas/objetos mais longe que isso da beira do lago não entram no reflexo
     reflectGrass: false,     // grama/folhas no reflexo (bonito, mas pesa)
@@ -180,11 +183,15 @@ export function createLakes({ scene, renderer, sky, hideInReflection = [], cullI
     u.uLightTint = env.uniforms.uLightTint;
 
     const reflect = water.onBeforeRender;
+    let tick = 0;
     water.onBeforeRender = function (rend, scn, cam) {
       cam.getWorldPosition(camPos);
-      const near = camPos.distanceTo(water.position) < settings.reflectDistance + l.r && (!settings.onlyNearest || nearestLake === l);
-      u.uReflOn.value = settings.reflections && near ? 1 : 0;
-      if (!u.uReflOn.value || rendering) return;
+      const away = Math.hypot(camPos.x - l.x, camPos.z - l.z) - l.r, D = settings.reflectDistance;
+      const near = settings.reflections && away < D && (!settings.onlyNearest || nearestLake === l);
+      u.uReflOn.value = near ? Math.min(1, (D - away) / Math.max(1, D * 0.35)) : 0;
+      if (rendering) return;
+      if (!near) { tick = 0; return; }
+      if (tick++ % Math.max(1, settings.every | 0)) return; // usa o reflexo do quadro anterior
       rendering = true;
       const cloudOn = sky.uniforms.uCloudOn.value;
       sky.uniforms.uCloudOn.value = 0; // nuvens volumétricas são compostas para a câmera principal

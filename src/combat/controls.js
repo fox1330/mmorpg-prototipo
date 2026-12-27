@@ -74,9 +74,10 @@ export function createCombatControls({ core, fighter, keybinds, tpc, camera, hea
   let heavyHeld = false; // ataque pesado segurado (soco ascendente)
   const act = (cmd, run) => { if (run()) send?.(cmd); };
 
-  keybinds.on('combat.light', (e) => { if (ready() && mouseOk(e)) act({ t: 'light' }, () => player.command('light') || true); });
+  const pressed = () => !!player.life?.press && !player.life.press.loose; // loose: Resistência alta, continua lutando · esmagado por um poder: os cliques servem para resistir (press-ui.js)
+  keybinds.on('combat.light', (e) => { if (!pressed() && ready() && mouseOk(e)) act({ t: 'light' }, () => player.command('light') || true); });
   keybinds.on('combat.heavy', (e) => {
-    if (!ready() || !mouseOk(e)) return;
+    if (pressed() || !ready() || !mouseOk(e)) return;
     // segurando pela gola ou pelo pescoço: segurar o botão direito carrega a força do arremesso
     const g = player.grab;
     if (player.state === 'grab' && g && (g.phase === 'hold' || g.phase === 'lift')) {

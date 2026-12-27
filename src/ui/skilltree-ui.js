@@ -1,3 +1,4 @@
+import { powerIcon } from './icons.js';
 import { getSkillTree, skillTreeVersion, nodeNeeds, nodeUnlocked, powerNode, ABILITIES } from '../skilltree/core.js';
 import { canUsePower, unlockInfo } from '../unlocks.js';
 import { elementInfo } from '../powers/elements.js';
@@ -93,6 +94,8 @@ export function createSkillTreeUI({ powers, getProgress, getQuests, getQuestDefs
   addEventListener('keydown', (e) => { if (open && e.code === 'Escape') toggle(false); });
 
   // ---------- o que cada nó mostra ----------
+  // tecla do poder: a que o jogador escolheu (powers/loadout.js) ou a do jogo
+  const keyOf = (p) => { for (let n = 1; n <= 9; n++) if (powers.slotPower(p.element, n) === p) return n; return p.slot; };
   const myElement = () => getProgress()?.element || powers.settings.element;
   // poder que o nó libera (tecla do elemento do personagem, ou um poder certo)
   function nodePower(n) {
@@ -106,7 +109,7 @@ export function createSkillTreeUI({ powers, getProgress, getQuests, getQuestDefs
     const name = n.name || p?.name || A?.name || n.id;
     const icon = n.icon || p?.icon || A?.icon || '✦';
     let desc = n.desc || A?.desc || '';
-    if (p) desc = (desc ? desc + ' ' : '') + `Tecla ${p.slot} · custo ${Math.round(p.settings.cost || 0)} de essência · recarga ${(+p.settings.cooldown || 0).toFixed(1)} s.`;
+    if (p) desc = (desc ? desc + ' ' : '') + `Tecla ${keyOf(p)} · custo ${Math.round(p.settings.cost || 0)} de essência · recarga ${(+p.settings.cooldown || 0).toFixed(1)} s.`;
     return { name, icon, desc, power: p };
   }
   const questTitle = (id) => getQuestDefs().find((d) => d.id === id)?.title || id;
@@ -252,7 +255,7 @@ export function createSkillTreeUI({ powers, getProgress, getQuests, getQuestDefs
       d.className = 'nd ' + (s.ok ? 'ok' : s.avail ? 'avail' : s.need.requires || s.need.other ? 'lock' : 'next') + (n.id === selId ? ' sel' : '');
       d.style.left = off + p.x + 'px'; d.style.top = p.y + 'px';
       d.innerHTML = '<div class="ic"></div><div class="nm"></div><div class="rq"></div>';
-      d.querySelector('.ic').textContent = lk.icon;
+      if (lk.power) { d.querySelector('.ic').innerHTML = powerIcon(lk.icon, lk.power.element); } else d.querySelector('.ic').textContent = lk.icon;
       d.querySelector('.nm').textContent = lk.name;
       d.querySelector('.rq').textContent = s.ok ? '✓ Aprendido' : needText(n, s.need);
       d.title = lk.desc;
@@ -266,7 +269,7 @@ export function createSkillTreeUI({ powers, getProgress, getQuests, getQuestDefs
   // ---------- aviso "nova habilidade" ----------
   function showNew(item) {
     banner.innerHTML = '';
-    const big = document.createElement('span'); big.className = 'big'; big.textContent = item.icon;
+    const big = document.createElement('span'); big.className = 'big'; if (item.element) big.innerHTML = powerIcon(item.icon, item.element); else big.textContent = item.icon;
     const s = document.createElement('small'); s.textContent = item.sub;
     banner.append(big, item.title, s);
     banner.classList.add('on');
@@ -282,9 +285,9 @@ export function createSkillTreeUI({ powers, getProgress, getQuests, getQuestDefs
   }
   function itemOf(key, v) {
     if (key.startsWith('a:')) { const L = look(v); return { icon: L.icon, title: 'Pode aprender!', sub: `${L.name} · abra a árvore (K) e clique para aprender` }; }
-    if (key.startsWith('p:')) return { icon: v.icon || '✦', title: 'Novo poder!', sub: `${v.name} · ${elementInfo(v.element).name} · tecla ${v.slot} (K: árvore)`, element: v.element };
+    if (key.startsWith('p:')) return { icon: v.icon || '✦', title: 'Novo poder!', sub: `${v.name} · ${elementInfo(v.element).name} · tecla ${keyOf(v)} (K: árvore)`, element: v.element };
     const L = look(v);
-    if (L.power) return { icon: L.icon, title: 'Novo poder!', sub: `${L.name} · ${elementInfo(L.power.element).name} · tecla ${L.power.slot} (K: árvore)`, element: L.power.element };
+    if (L.power) return { icon: L.icon, title: 'Novo poder!', sub: `${L.name} · ${elementInfo(L.power.element).name} · tecla ${keyOf(L.power)} (K: árvore)`, element: L.power.element };
     return { icon: L.icon, title: 'Nova habilidade!', sub: `${L.name} (K: árvore)` };
   }
 

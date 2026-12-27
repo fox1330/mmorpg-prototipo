@@ -3,6 +3,9 @@
 // Usado pelo painel dev e pelo Criador de poder (editor). "⏱" = tempo da preparação.
 // ---------------------------------------------------------------------------
 export const POWER_LABELS = {
+  maxSizeK: ['Teto de tamanho (x, 0 = sem limite)', 0, 20, 0.1], maxDmgK: ['Teto de dano (x, 0 = sem limite)', 0, 20, 0.1],
+  maxSizePuK: ['Teto de tamanho com Power Up (x, 0 = igual ao normal)', 0, 40, 0.1], maxDmgPuK: ['Teto de dano com Power Up (x, 0 = igual ao normal)', 0, 40, 0.1],
+  maxSizeHoldK: ['Teto de tamanho ao segurar (x, 0 = livre)', 0, 60, 0.1], maxDmgHoldK: ['Teto de dano ao segurar (x, 0 = livre)', 0, 60, 0.1],
   hideWeapon: ['Guardar arma ao usar'], cooldown: ['Recarga (s)', 0, 20, 0.1], speed: ['Velocidade (m/s)', 1, 120, 1], gravity: ['Gravidade', 0, 20, 0.1],
   size: ['Tamanho', 0.1, 2, 0.05], radius: ['Raio (m)', 2, 80, 0.5], force: ['Empurrão', 0, 80, 0.5],
   damage: ['Dano nas casas', 0, 10, 0.05], wind: ['Força do vento', 0, 30, 0.1], burnTime: ['Queimando (s)', 0, 40, 0.5],

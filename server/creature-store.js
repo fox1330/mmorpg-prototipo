@@ -3,6 +3,7 @@ import path from 'path';
 import { normalizeCatalog, normalizeSpawns, safeFile } from '../src/creatures/defaults.js';
 import { normalizePlayerDef } from '../src/playerdef/defaults.js';
 import { normalizeMap } from '../src/map/defaults.js';
+import { setTerrain } from '../src/world/terrain-edits.js';
 import { normalizePowerData } from '../src/powers/custom/defaults.js';
 import { normalizeNpcs } from '../src/npcdata/index.js';
 import { normalizeBandits } from '../src/bandits/defaults.js';
@@ -44,6 +45,8 @@ export function createCreatureStore({ root, allowed, onChange = () => {} }) {
   const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
   const data = { cutscenes: normalizeCutscenes(readJson(CUTS)), catalog: normalizeCatalog(readJson(CAT)), spawns: normalizeSpawns(readJson(SPAWNS)), player: normalizePlayerDef(readJson(PLAYER)), map: normalizeMap(readJson(MAPF)), powers: normalizePowerData(readJson(POWERS)), npcs: normalizeNpcs(readJson(NPCS)), bandits: normalizeBandits(readJson(BANDITS)), models: normalizeGameModels(readJson(GMODELS)) };
 
+  setTerrain(data.map.terrain); // chão mudado no editor: vale para todas as salas
+
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   function readBody(req, max, cb) {
     const chunks = [];
@@ -84,7 +87,7 @@ export function createCreatureStore({ root, allowed, onChange = () => {} }) {
           else if (route === 'bandits') { data.bandits = normalizeBandits(raw); writeJson(BANDITS, { version: 1, types: Object.fromEntries(Object.entries(data.bandits.types).map(([k, { look, ...t }]) => [k, t])), spawns: data.bandits.spawns }); }
           else if (route === 'powers') { data.powers = normalizePowerData(raw); writeJson(POWERS, data.powers); }
           else if (route === 'cutscenes') { data.cutscenes = normalizeCutscenes(raw); writeJson(CUTS, data.cutscenes); }
-          else if (route === 'map') { data.map = normalizeMap(raw); writeJson(MAPF, data.map); }
+          else if (route === 'map') { data.map = normalizeMap(raw); writeJson(MAPF, data.map); setTerrain(data.map.terrain); }
           else if (route === 'player') { data.player = normalizePlayerDef(raw); writeJson(PLAYER, data.player); }
           else { data.spawns = normalizeSpawns(raw); writeJson(SPAWNS, data.spawns); }
           onChange(data, route);

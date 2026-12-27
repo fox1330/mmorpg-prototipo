@@ -12,6 +12,9 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 // - Normaliza: pés no chão (y=0), centralizado e com a altura desejada.
 // ---------------------------------------------------------------------------
 
+// prepare(modelo): o jogo liga aqui o preparo na placa de vídeo (graphics.js): o modelo só é entregue com shader e texturas
+// prontos, em vez de travar o jogo quando aparece
+export const modelHooks = { prepare: null };
 export const SUPPORTED = ['fbx', 'glb', 'gltf', 'obj'];
 const ext = (name) => name.split('?')[0].split('.').pop().toLowerCase();
 const baseName = (p) => decodeURIComponent(p).split(/[\\/]/).pop().toLowerCase();
@@ -135,6 +138,8 @@ async function loadModelNow(source, { height = 2 } = {}) {
       m.needsUpdate = true;
     });
   });
+
+  try { await modelHooks.prepare?.(model); } catch (e) { console.warn('[modelo] preparo', e); }
 
   // Normaliza tamanho e origem
   model.updateMatrixWorld(true);

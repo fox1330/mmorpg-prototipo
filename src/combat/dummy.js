@@ -19,6 +19,7 @@ export function dummySettings() {
     immortal: true,      // a vida não acaba (volta a encher sozinha)
     regenDelay: 3,       // segundos sem apanhar para encher a vida
     damage: 1,           // dano dos golpes dele (x)
+    str: 0, res: 0, tech: 0,      // atributos: Força e Resistência (barra de resistência, poise.js)
     respawnTime: 4,      // se não for imortal: tempo para voltar
   };
 }
@@ -38,6 +39,7 @@ export function createDummy({ scene, colliders, health, combat, position = { x: 
   if (mark) character.model.torso.add(target);
 
   const spawn = new THREE.Vector3(position.x, 0, position.z);
+  if (position.y != null) character.position.y = position.y; // em outro piso (Centro de Treino)
   const life = health.register({
     kind: 'dummy', ...(typeId ? { typeId } : {}), name, maxHp: settings.hp, getMaxHp: () => settings.hp,
     pos: character.position, height: 1.8, radius: 0.45, body: character,
@@ -54,10 +56,11 @@ export function createDummy({ scene, colliders, health, combat, position = { x: 
       character.action = null;
       character.object.rotation.x = 0;
       character.object.visible = true;
-      character.position.set(spawn.x, terrainHeight(spawn.x, spawn.z), spawn.z);
+      character.position.set(spawn.x, position.y ?? terrainHeight(spawn.x, spawn.z), spawn.z);
       character.velocity.set(0, 0, 0);
     },
   });
+  life.attrs = () => settings;
   const fighter = combat.addFighter({ name, character, life, team, weapon: settings.weapon });
   const brain = createFighterBrain(fighter, settings, enemy);
   let deadT = 0;

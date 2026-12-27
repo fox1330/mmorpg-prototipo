@@ -14,6 +14,12 @@ export function buildCameraPanel(gui, { tpc, combat, player }, grow = (c) => c) 
 
   const fz = gui.addFolder('Distância e campo de visão');
   grow(fz.add(tpc, 'targetDistance', 1, 30, 0.1).name('Distância (m) — a roda do mouse muda').listen());
+  const GG = tpc.giantSettings, fg = gui.addFolder('Luta contra gigante');
+  fg.add(GG, 'on').name('Enquadrar o corpo inteiro');
+  grow(fg.add(GG, 'dist', 0, 20, 0.5).name('Afasta mais (m)'));
+  grow(fg.add(GG, 'fov', 0, 30, 0.5).name('Campo de visão a mais (graus)'));
+  grow(fg.add(GG, 'death', 0, 15, 0.5).name('Mostra a queda dele por (s, 0 = não)'));
+  grow(fg.add(GG, 'look', 0, 1, 0.01).name('Altura olhada (0 = pés, 1 = cabeça)'));
   grow(fz.add(S, 'zoomMin', 0.5, 10, 0.1).name('Zoom: mais perto (m)'));
   grow(fz.add(S, 'zoomMax', 4, 60, 0.5).name('Zoom: mais longe (m)'));
   grow(fz.add(S, 'zoomStep', 0.1, 4, 0.1).name('Zoom: passo da roda (m)'));

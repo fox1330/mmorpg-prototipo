@@ -1,13 +1,13 @@
 {
-  "name": "mmorpg-prototipo",
+  "name": "mmorpg-elementos",
   "private": true,
   "version": "0.1.0",
-  "homepage": "https://fox1330.github.io/mmorpg-prototipo/",
   "type": "module",
   "scripts": {
     "start": "node server.js",
     "online": "node server/online.js",
-    "cidade": "node tools/cidade.mjs"
+    "cidade": "node tools/cidade.mjs",
+    "cidade-detalhes": "node tools/cidade-detalhes.mjs"
   },
   "dependencies": {
     "three": "0.170.0",

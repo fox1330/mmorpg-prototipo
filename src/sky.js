@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { NOISE_U, noiseTex } from './look/noise.js';
+import { OK_GLSL } from './look/safe.js';
 
 // Céu procedural: gradiente que muda com a hora, disco/halo do sol, lua, estrelas
 // e (no modo volumétrico) composição das nuvens renderizadas numa textura à parte.
@@ -18,7 +20,10 @@ export function createSky() {
     uCloudTex: { value: null },
     uCloudOn: { value: 0 },
     uResolution: { value: new THREE.Vector2(1, 1) },
+    tNoise: NOISE_U,
+    uCirrus: { value: 1 }, // nuvens altas pintadas (0 = nenhuma)
   };
+  if (typeof HTMLCanvasElement !== 'undefined') noiseTex();
   const mat = new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide,
@@ -33,10 +38,12 @@ export function createSky() {
     `,
     fragmentShader: /* glsl */ `
       #include <common>
+      ${OK_GLSL}
       uniform vec3 uSunDir, uMoonDir, uZenith, uHorizon, uSunColor;
       uniform float uSunVis, uMoonVis, uNight, uSunset, uTime, uBoost, uCloudOn;
       uniform sampler2D uCloudTex;
       uniform vec2 uResolution;
+      uniform sampler2D tNoise; uniform float uCirrus;
       varying vec3 vDir;
 
       float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -49,7 +56,9 @@ export function createSky() {
 
         // brilho do pôr do sol no horizonte, do lado do sol
         float sd = max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0);
-        col += uSunColor * pow(sd, 6.0) * uSunset * 0.45 * (1.0 - smoothstep(0.0, 0.35, h));
+        col = mix(col, vec3(0.98, 0.36, 0.2), pow(sd, 3.0) * uSunset * 0.55 * (1.0 - smoothstep(0.0, 0.42, h)));
+        col = mix(col, vec3(0.62, 0.34, 0.52), uSunset * 0.35 * smoothstep(0.08, 0.3, h) * (1.0 - smoothstep(0.3, 0.75, h)));
+        col += vec3(0.7, 0.36, 0.12) * pow(sd, 14.0) * uSunset * 0.4 * (1.0 - smoothstep(0.0, 0.2, h));
 
         // estrelas: tamanho mínimo de ~1,5 pixel (senão somem/cintilam entre pixels), brilho e piscar suaves
         if (uNight > 0.01) {
@@ -70,7 +79,17 @@ export function createSky() {
 
         // sol
         float s = max(dot(d, uSunDir), 0.0);
-        col += uSunColor * (pow(s, 8.0) * 0.22 + pow(s, 120.0) * 0.6) * uSunVis;
+        col += uSunColor * (pow(s, 8.0) * mix(0.16, 0.05, uSunset) + pow(s, 120.0) * mix(0.6, 0.35, uSunset)) * uSunVis;
+        // nuvens altas pintadas: camada curva com 3 oitavas da textura de ruído; o lado do sol pega fogo no poente
+        if (uCirrus > 0.0 && h > 0.0) {
+          vec2 q = d.xz / (h + 0.16); q += vec2(uTime * 0.0006, 0.0); vec2 w = texture2D(tNoise, q * 0.05).rg - 0.5;
+          float n0 = texture2D(tNoise, q * vec2(0.09, 0.15) + w * 0.12).r, n1 = texture2D(tNoise, q * vec2(0.27, 0.46) + w * 0.2 + 0.37).r, n2 = texture2D(tNoise, q * vec2(0.9, 1.4) + 0.11).g;
+          float n = n0 * 0.56 + n1 * 0.3 + n2 * 0.14, lift = texture2D(tNoise, q * vec2(0.09, 0.15) + w * 0.12 - uSunDir.xz * 0.035).r - n0;
+          float cov = smoothstep(mix(0.5, 0.42, uSunset), mix(0.78, 0.68, uSunset), n) * smoothstep(0.0, 0.1, h) * uCirrus;
+          vec3 lit = mix(vec3(0.98, 1.0, 1.04), mix(vec3(0.85, 0.42, 0.46), vec3(1.25, 0.5, 0.22), pow(s, 2.5)), uSunset), dk = mix(vec3(0.62, 0.7, 0.8), vec3(0.4, 0.24, 0.4), uSunset);
+          vec3 cc = mix(dk, lit, clamp(0.62 - lift * 2.2 - (n - 0.6) * 0.7, 0.0, 1.0)) * mix(1.0, 0.1, uNight);
+          col = mix(col, cc, cov * 0.86);
+        }
         col = mix(col, uSunColor * 2.2, smoothstep(0.9993, 0.9996, s) * uSunVis);
 
         // lua
@@ -86,7 +105,7 @@ export function createSky() {
           col = col * c.a + c.rgb * uBoost;
         }
 
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(ok3(col), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 // Ralos (buraco negro): vortexField.addSink({ x, y, z, radius, pull, eat }) puxam os destroços do mapa
 // para o centro e engolem quem chega a eat metros. Redemoinhos com .debris > 0 também carregam destroços.
+const _p = new Float64Array(3), _v = new Float64Array(3);
 export const vortexField = {
   list: [],
   sinks: [],
@@ -28,8 +29,13 @@ export const vortexField = {
     if (i >= 0) this.list.splice(i, 1);
   },
   // muda a velocidade (vel: array, j: índice x) de uma partícula na posição (px, py, pz)
-  apply(px, py, pz, vel, j, dt, weight = 1) {
-    for (const o of this.list) {
+  apply(px, py, pz, vel, j, dt, weight = 1) { _p[0] = px; _p[1] = py; _p[2] = pz; _v[0] = vel[j]; _v[1] = vel[j + 1]; _v[2] = vel[j + 2]; this._go(_p, _v, 0, 0, dt, weight); vel[j] = _v[0]; vel[j + 1] = _v[1]; vel[j + 2] = _v[2]; },
+  // o mesmo, com a posição no vetor (sem criar números na memória: é chamado milhares de vezes por quadro)
+  applyAt(pos, vel, j, dt) { this._go(pos, vel, j, j, dt, 1); },
+  _go(pos, vel, i, j, dt, weight) {
+    const L = this.list, px = pos[i], py = pos[i + 1], pz = pos[i + 2];
+    for (let q = 0; q < L.length; q++) {
+      const o = L[q];
       const dx = px - o.x, dz = pz - o.z;
       const d2 = dx * dx + dz * dz;
       if (d2 > o.radius * o.radius) continue;

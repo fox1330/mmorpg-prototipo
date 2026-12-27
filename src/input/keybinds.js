@@ -12,14 +12,18 @@
 // Códigos: os de KeyboardEvent.code (KeyW, Space, ShiftLeft, Tab, Digit1...) e Mouse0/1/2
 // (esquerdo, meio, direito). Ações de mouse só disparam com cliques no canvas do jogo.
 // ---------------------------------------------------------------------------
+import { logicalOf, physicalOf, remap, sendKey } from './remap.js';
 
 const NAMES = {
   Mouse0: 'Botão esquerdo', Mouse1: 'Botão do meio', Mouse2: 'Botão direito', Wheel: 'Rodinha', MouseMove: 'Mover o mouse',
   Space: 'Espaço', ShiftLeft: 'Shift', ShiftRight: 'Shift', ControlLeft: 'Ctrl', ControlRight: 'Ctrl',
   AltLeft: 'Alt', AltRight: 'Alt', Tab: 'Tab', Escape: 'Esc', Enter: 'Enter', Backquote: "'",
+  Minus: '-', Equal: '=', BracketLeft: '´', BracketRight: '[', Semicolon: 'Ç', Quote: '~', Backslash: ']', Comma: ',', Period: '.', Slash: ';', IntlRo: '/', IntlBackslash: '\\', CapsLock: 'Caps', Backspace: 'Backspace', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5',
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
 };
-export function keyName(code) {
+// nome da tecla que o jogador aperta (troca de teclas do menu incluída: remap.js)
+export function keyName(code) { return rawKeyName(physicalOf(code)); }
+export function rawKeyName(code) {
   if (NAMES[code]) return NAMES[code];
   let m = /^Key([A-Z])$/.exec(code); if (m) return m[1];
   m = /^(Digit|Numpad)(\d)$/.exec(code); if (m) return m[2];
@@ -82,13 +86,14 @@ export function createKeybinds() {
   function attach(dom) {
     canvas = dom;
     dom.addEventListener('mousedown', (e) => {
-      const code = 'Mouse' + e.button;
-      down.add(code);
-      if (enabled) fire(code, e, press);
+      const code = logicalOf('Mouse' + e.button);
+      if (!code.startsWith('Mouse')) sendKey('keydown', code); // botão trocado por uma tecla
+      else { down.add(code); if (enabled) fire(code, e, press); }
       if (e.button === 1) e.preventDefault(); // botão do meio não abre a rolagem automática
     });
     addEventListener('mouseup', (e) => {
-      const code = 'Mouse' + e.button;
+      const code = logicalOf('Mouse' + e.button);
+      if (!code.startsWith('Mouse')) { sendKey('keyup', code); return; }
       if (!down.has(code)) return;
       down.delete(code);
       if (enabled) fire(code, e, release);
@@ -101,6 +106,8 @@ export function createKeybinds() {
     if (isDown) { if (down.has(code)) return; down.add(code); if (enabled) fire(code, null, press); }
     else { if (!down.has(code)) return; down.delete(code); if (enabled) fire(code, null, release); }
   }
+
+  remap.mouse = virtual; // tecla trocada por um botão do mouse
 
   // lista agrupada para o guia (na ordem em que foram declaradas)
   function list() {

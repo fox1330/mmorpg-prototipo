@@ -3,7 +3,7 @@
 // dano, marca da fúria, e o letreiro no meio da tela (entrada, fúria, derrotado).
 //   const hud = createBossHud({ bosses, getPos })   hud.update(dt)   hud.title(texto, sub, seg)
 // ---------------------------------------------------------------------------
-export function createBossHud({ bosses, getPos }) {
+export function createBossHud({ bosses, getPos, health = null }) {
   const css = document.createElement('style');
   css.textContent = `
     #bossbar { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); width: min(640px, 70vw); z-index: 6; pointer-events: none;
@@ -29,9 +29,9 @@ export function createBossHud({ bosses, getPos }) {
   document.head.appendChild(css);
   const bar = document.createElement('div');
   bar.id = 'bossbar';
-  bar.innerHTML = '<div class="nm"></div><div class="bar"><i class="trail"></i><i class="hp"></i><span class="mark"></span></div><div class="num"></div>';
+  bar.innerHTML = '<div class="nm"></div><div class="bar"><i class="trail"></i><i class="hp"></i><span class="mark"></span></div><div class="vbar rs"><div class="fill"></div></div><div class="num"></div>';
   document.body.appendChild(bar);
-  const nm = bar.querySelector('.nm'), hpEl = bar.querySelector('.hp'), trailEl = bar.querySelector('.trail'), mark = bar.querySelector('.mark'), num = bar.querySelector('.num');
+  const nm = bar.querySelector('.nm'), hpEl = bar.querySelector('.hp'), trailEl = bar.querySelector('.trail'), mark = bar.querySelector('.mark'), num = bar.querySelector('.num'), rs = bar.querySelector('.rs'), rsFill = rs.firstChild;
   const title = document.createElement('div');
   title.id = 'bosstitle';
   document.body.appendChild(title);
@@ -61,6 +61,10 @@ export function createBossHud({ bosses, getPos }) {
     mark.style.left = `${b.settings.enrageAt * 100}%`;
     mark.style.display = b.st.enraged ? 'none' : '';
     bar.classList.toggle('rage', b.st.enraged);
+    const pf = health?.poise?.frac(L) ?? null; // barra de resistência (combat/poise.js)
+    rs.style.display = pf == null ? 'none' : '';
+    rs.classList.toggle('broken', pf != null && pf < 0);
+    rsFill.style.width = `${Math.max(0, pf || 0) * 100}%`;
     num.textContent = `${Math.ceil(L.hp)} / ${Math.round(L.maxHp)}`;
   }
 

@@ -6,10 +6,18 @@
 //   const s = audio.play(src, { volume, pitch, loop, fadeIn, fadeOut, dur, offset, auto })   s.stop()   s.setRate(x)
 // O navegador só libera som depois do primeiro clique/tecla na página (o lobby já conta).
 // ---------------------------------------------------------------------------
+import { options, onOption } from '../settings/options.js';
+
 export const audioUrl = (base, file) => `${base || ''}assets/cutscenes/audio/${encodeURIComponent(file)}`;
 
-export function createCutsceneAudio({ base = () => '' } = {}) {
+// channel: volume do menu que vale aqui ('scenes' | 'powers' | 'ui')
+let sharedAC = null, sharedNoise = null; // um aparelho de som para todos os canais (criar cada um travava uns 50 ms)
+export function createCutsceneAudio({ base = () => '', channel = 'scenes' } = {}) {
   const settings = { volume: 1 };
+  const level = () => { const a = options.audio; return a.muteHidden && document.hidden ? 0 : settings.volume * a.master * (a[channel] ?? 1); };
+  const fade = () => { if (ac) master.gain.setTargetAtTime(level(), ac.currentTime, 0.03); };
+  onOption((g) => { if (g === 'audio') fade(); });
+  document.addEventListener('visibilitychange', fade);
   let ac = null, master = null, noiseBuf = null;
   const files = new Map(); // url → Promise<AudioBuffer>
   const live = new Set();
@@ -18,15 +26,18 @@ export function createCutsceneAudio({ base = () => '' } = {}) {
     if (!ac) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      ac = new AC();
+      ac = sharedAC || (sharedAC = new AC());
       master = ac.createGain();
+      master.gain.value = level();
       master.connect(ac.destination);
-      noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
-      const d = noiseBuf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      if (!sharedNoise) {
+        sharedNoise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+        const d = sharedNoise.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      noiseBuf = sharedNoise;
     }
     if (ac.state === 'suspended') ac.resume().catch(() => {});
-    master.gain.value = settings.volume;
     return ac;
   }
   function load(file) {
@@ -57,6 +68,10 @@ export function createCutsceneAudio({ base = () => '' } = {}) {
   };
   // cada um: (saída, começo, duração do bloco, tom) → fontes a parar no fim
   const SYNTH = {
+    // toques do menu (não aparecem na lista do editor)
+    tick(out, t, D, k) { return [osc('sine', 1250 * k, env(out, 0.16, 0.002, 0.045, t)), osc('triangle', 620 * k, env(out, 0.1, 0.002, 0.03, t))]; },
+    open(out, t, D, k) { return [392, 587].map((f, i) => osc('sine', f * k, env(out, 0.16, 0.01, 0.22, t + i * 0.05))); },
+    shut(out, t, D, k) { return [523, 349].map((f, i) => osc('sine', f * k, env(out, 0.13, 0.01, 0.16, t + i * 0.045))); },
     boom(out, t, D, k) {
       const g = env(out, 1, 0.005, 1.4, t), o = osc('sine', 110 * k, g);
       o.frequency.exponentialRampToValueAtTime(28 * k, t + 0.9);
@@ -159,9 +174,10 @@ export function createCutsceneAudio({ base = () => '' } = {}) {
   }
   return {
     settings, play,
+    warm() { ctx(); }, // no carregamento: criar o áudio leva uns 50 ms, e era no primeiro menu aberto
     preload(src) { if (src?.startsWith('file:') && src.length > 5 && ctx()) return load(src.slice(5)).catch(() => null); return null; },
     durationOf: (file) => load(file).then((b) => b.duration),
     stopAll(fade = 0.15) { for (const h of [...live]) h.stop(fade); },
-    setVolume(v) { settings.volume = v; if (master) master.gain.value = v; },
+    setVolume(v) { settings.volume = v; fade(); },
   };
 }

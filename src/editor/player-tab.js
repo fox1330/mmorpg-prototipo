@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { smoothGL } from '../look/smooth-gl.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { el, num, check, select, color, section, button } from './form.js';
 import { Player, HIGH_JUMP } from '../player.js';
@@ -85,8 +86,9 @@ export function createPlayerTab(E) {
   const HELD_MODES = ['react:grabHold', 'react:neckLift', 'react:neckPunch', 'react:grabSlam', 'react:grabThrow'];
   const areaMat = new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false });
   const tune = { walk: 4.5, run: 8.5, jump: 9.5 };
+  let gl = null;
   function initScene() {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); gl = smoothGL(renderer);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     scene = new THREE.Scene();
@@ -349,7 +351,7 @@ export function createPlayerTab(E) {
     loop.last = now;
     tick(dt);
     orbit.update();
-    renderer.render(scene, camera);
+    if (gl.ready(scene, camera)) renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   }
 

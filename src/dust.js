@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeightFast, LAKES } from './terrain.js';
+import { terrainHeightFast, floorBulk, LAKES } from './terrain.js';
 import { wind } from './wind.js';
 import { env } from './env.js';
 import { vortexField } from './vortexfield.js';
@@ -144,7 +144,22 @@ export function createDust({ scene }) {
 
   // vento (m/s) num ponto, com o redemoinho do lobisomem
   const W = { x: 0, z: 0 };
-  const pw = new Float32Array(MAX * 2); let tick = 0; // vento guardado por partícula
+  const pw = new Float32Array(MAX * 2), pg = new Float32Array(MAX); let tick = 0; // vento e chão guardados por partícula
+  // o mesmo que windAt, para as partículas da vez
+  function windBulk(n, dt) {
+    const u = wind.uniforms, d0 = u.uWindDir.value, bx = d0.x * wind.current * 6, bz = d0.y * wind.current * 6;
+    const gp = u.uGustPos.value, gox = gp.x, goz = gp.z, gs = u.uGustStrength.value, gr = u.uGustRadius.value * 1.4;
+    for (let i = 0; i < n; i++) {
+      if (life[i] < 0 || ((i & 3) !== tick && age[i] > dt)) continue;
+      let wx = bx, wz = bz;
+      if (gs > 0) {
+        const gx = pos[i * 3] - gox, gz = pos[i * 3 + 2] - goz, d = Math.sqrt(gx * gx + gz * gz), t = Math.min(1, d / gr), f = gs * (1 - t * t * (3 - 2 * t));
+        if (f > 0 && d > 1e-3) { const nx = gx / d, nz = gz / d; wx += (nx * 0.8 - nz * 0.9) * f * 6; wz += (nz * 0.8 + nx * 0.9) * f * 6; }
+      }
+      pw[i * 2] = wx; pw[i * 2 + 1] = wz;
+    }
+    wind.blastBulk(pos, pw, n, life, age, tick, dt);
+  }
   function windAt(x, z) {
     const u = wind.uniforms;
     const d0 = u.uWindDir.value;
@@ -157,7 +172,7 @@ export function createDust({ scene }) {
       W.x += (nx * 0.8 - nz * 0.9) * f * 6;
       W.z += (nz * 0.8 + nx * 0.9) * f * 6;
     }
-    return wind.current + f + wind.blastAt(x, z, W);
+    return wind.current + f + wind.blastFast(x, z, W);
   }
 
   const inWater = (x, z) => LAKES.some((l) => Math.hypot(x - l.x, z - l.z) < l.r * 0.95);
@@ -317,21 +332,27 @@ export function createDust({ scene }) {
     for (let i = 0; i < count; i++) {
       if (life[i] < 0) { gAlpha[i] = 0; continue; }
       age[i] += dt;
-      const t = age[i] / life[i];
-      if (t >= 1) { life[i] = -1; gAlpha[i] = 0; continue; }
-      alive++;
-      top = i + 1;
+      if (age[i] >= life[i]) { life[i] = -1; gAlpha[i] = 0; }
+    }
+    windBulk(count, dt); // vento: cada partícula a cada 4 quadros
+    const swirl = vortexField.list.length > 0, sink = sinks.length > 0;
+    for (let i = 0; i < count; i++) {
+      if (life[i] < 0) continue;
       const j = i * 3;
-      if ((i & 3) === tick || age[i] <= dt) { windAt(pos[j], pos[j + 2]); pw[i * 2] = W.x; pw[i * 2 + 1] = W.z; } // vento: a cada 4 quadros
       const k = 1 - Math.exp(-drag[i] * dt);
       vel[j] += (pw[i * 2] - vel[j]) * k;
       vel[j + 2] += (pw[i * 2 + 1] - vel[j + 2]) * k;
       vel[j + 1] += grav[i] * dt;
-      if (vortexField.list.length) vortexField.apply(pos[j], pos[j + 1], pos[j + 2], vel, j, dt); // redemoinhos (Tornado)
-      if (sinks.length && sinkPull(j, dt, sinks)) { life[i] = -1; gAlpha[i] = 0; alive--; continue; } // engolida pelo buraco negro
+      if (swirl) vortexField.applyAt(pos, vel, j, dt); // redemoinhos (Tornado)
+      if (sink && sinkPull(j, dt, sinks)) { life[i] = -1; gAlpha[i] = 0; continue; } // engolida pelo buraco negro
       vel[j + 1] *= 1 - Math.min(1, 0.6 * dt);
       pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
-      const g = terrainHeightFast(pos[j], pos[j + 2]) + 0.05;
+    }
+    floorBulk(pos, pg, count, life);
+    for (let i = 0; i < count; i++) {
+      if (life[i] < 0) continue;
+      alive++; top = i + 1;
+      const j = i * 3, t = age[i] / life[i], g = pg[i] + 0.05;
       if (pos[j + 1] < g) { pos[j + 1] = g; if (vel[j + 1] < 0) vel[j + 1] *= -0.3; }
       gPos[j] = pos[j]; gPos[j + 1] = pos[j + 1]; gPos[j + 2] = pos[j + 2];
       // cresce rápido no começo; aparece em 8% da vida e some devagar
@@ -342,6 +363,7 @@ export function createDust({ scene }) {
     count = top;
     settings.alive = alive;
     geo.setDrawRange(0, count);
+    if (!count) return; // nada vivo: faixa de tamanho 0 mandaria o vetor inteiro para a placa
     for (const name of ['position', 'aSize', 'aAlpha', 'aColor']) {
       const at = geo.attributes[name];
       at.clearUpdateRanges();

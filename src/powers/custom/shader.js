@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OK_GLSL } from '../../look/safe.js';
 
 // ---------------------------------------------------------------------------
 // Efeito de shader dos poderes criados no editor (núcleo e camadas). Um material por código (guardado:
@@ -182,7 +183,7 @@ ${body}
 // modo da luz: add = soma · light = soma a luz e tapa o fundo pelo alpha · normal = cor opaca
 // depth: o corpo diz em  hitP  (no objeto) onde está o que desenhou; a profundidade sai de lá, não da casca
 // (assim quem está entre a câmera e o buraco negro fica na frente, mesmo dentro da esfera)
-const fragOf = (body, mode, decl, depth) => /* glsl */ `
+const fragOf = (body, mode, decl, depth) => /* glsl */ `${OK_GLSL}
   ${depth ? 'uniform mat4 uMVP;' : ''}
   varying vec2 vUv;
   varying vec3 vPos;
@@ -205,7 +206,7 @@ const fragOf = (body, mode, decl, depth) => /* glsl */ `
 // ---corpo---
 ${body}
     }
-    if (any(isnan(col)) || isnan(alpha)) discard;
+    if (ruim3(col) || ruim3(vec3(alpha))) discard;
     ${depth ? 'vec4 cp = uMVP * vec4(hitP, 1.0); gl_FragDepth = cp.w > 0.0 ? clamp((cp.z / cp.w) * 0.5 + 0.5, 0.0, 1.0) : 0.0;' : ''}
     alpha = clamp(alpha, 0.0, 1.0) * uAlpha;
     ${mode === 'add' ? 'if (alpha < 0.003) discard;\n    gl_FragColor = vec4(col * uIntensity * alpha, 1.0);'

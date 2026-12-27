@@ -1,5 +1,6 @@
 import { POWER_LABELS as LABELS, EXPLOSION_LABELS as EX } from './powers/labels.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { KH_PATTERNS } from './bosses/kh/brain.js';
 import { ECONOMY } from './economy/index.js';
 import { PRESETS } from './graphics.js';
 import { ELEMENTS, elementInfo } from './powers/elements.js';
@@ -7,6 +8,8 @@ import { CLOUD_MODES } from './clouds.js';
 import { buildCombatPanel } from './combat/panel.js';
 import { buildCameraPanel } from './camera-panel.js';
 import { GAIT } from './anim/gait.js';
+import { FLIGHT } from './anim/flight.js';
+import { WEREWOLF_ENABLED } from './werewolf-switch.js';
 
 // ---------------------------------------------------------------------------
 // Painel dev: abas no topo, busca, visual escuro e compacto.
@@ -80,7 +83,7 @@ style.textContent = `
 document.head.appendChild(style);
 
 const TABS = [
-  ['visual', '🎨', 'Visual'], ['world', '🌍', 'Mundo'], ['beings', '🐺', 'Seres'],
+  ['visual', '🎨', 'Visual'], ['world', '🌍', 'Mundo'], ['beings', '👥', 'Seres'],
   ['life', '❤️', 'Vida'], ['combat', '⚔️', 'Combate'], ['camera', '📷', 'Câmera'], ['powers', '✨', 'Poderes'], ['tools', '🛠', 'Extras'],
 ];
 const SAVE = 'devpanel.v2';
@@ -115,6 +118,10 @@ function createShell() {
   document.body.appendChild(root);
   const tabsEl = root.querySelector('.dev-tabs'), body = root.querySelector('.dev-body'), search = root.querySelector('input');
   const empty = root.querySelector('.dev-empty');
+  // painel fechado: os números "ao vivo" não precisam ser relidos 60 vezes por segundo
+  let seenAt = -1e9, seen = false; const shown = () => { const n = performance.now(); if (n - seenAt > 300) { seenAt = n; seen = root.offsetWidth > 0; } return seen; };
+  { const probe = new GUI({ autoPlace: false }), P = Object.getPrototypeOf(probe.add({ a: 0 }, 'a').constructor.prototype), f = P._listenCallback; probe.destroy();
+    if (f && !P._slow) { P._slow = true; P._listenCallback = function () { if (shown()) f.call(this); else { cancelAnimationFrame(this._listenCallbackID); setTimeout(() => { if (this._listening) this._listenCallback(); }, 500); } }; } }
   const tabs = {};
   for (const [id, icon, label] of TABS) {
     const btn = document.createElement('button');
@@ -236,6 +243,8 @@ function createShell() {
   }
   async function save() {
     const out = {};
+    // lobisomem desligado: os ajustes salvos dele (sem controle no painel) continuam no arquivo
+    if (!WEREWOLF_ENABLED) for (const [k, v] of Object.entries(await load())) if (/Lobisomem|werewolf|\/Aldeões\/flee/.test(k)) out[k] = v;
     for (const e of entries) { const v = e.c.getValue(); if (!same(v, e.def)) out[e.key] = v; }
     try {
       const r = await fetch(saveBase + '/__config', { method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders() }, body: JSON.stringify(out) });
@@ -293,6 +302,7 @@ function createShell() {
 
   if (saved.pos) { root.style.left = saved.pos[0] + 'px'; root.style.top = saved.pos[1] + 'px'; root.style.right = 'auto'; }
   if (saved.min) root.classList.add('min');
+  if (saved.hidden === undefined) saved.hidden = true; // começa escondido: a tecla ' (à esquerda do 1) abre
   if (saved.hidden) root.style.display = 'none';
   return {
     root, tabs, select, filter,
@@ -365,7 +375,7 @@ GUI.prototype.add = function (...a) {
 };
 
 // Painel de desenvolvimento. Tecla ' (aspas, ao lado do 1) mostra/esconde.
-export function createDevPanel({ character = null, unlocks = null, worldEvents = null, training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, mapCarve = null, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx, extras = [] }) {
+export function createDevPanel({ wet, cityLife = null, character = null, unlocks = null, loadout = null, worldEvents = null, training, cutscenes, wind, shake, leaves, grass, werewolf, player, destruction, mapCarve = null, dayNight, clouds, gfx, mountains, npcs, lakes, animals, dust, powers, powerUp, forms, progress, bosses, quests, touch, health, hud, windstorm, importer, combatCtx, extras = [] }) {
   const shell = createShell();
   const T = (id) => shell.tabs[id].gui;
   const visual = T('visual'), world = T('world'), beings = T('beings'), life = T('life'), pw = T('powers'), tools = T('tools');
@@ -384,7 +394,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   fgx.add(gs, 'shadowEvery', 1, 6, 1).name('Sombra: refaz a cada N quadros').listen().onChange(custom);
   fgx.add(gs, 'msaa', [0, 2, 4]).name('Antisserrilhado (0 = desligado)').listen().onChange(custom);
   expandable(fgx.add(gs, 'drawDistance', 40, 2000, 10).name('Distância de desenho dos objetos (m)').listen().onChange(custom));
-  fgx.add(gs, 'terrainDetail', [120, 160, 240, 320, 480]).name('Detalhe do terreno').listen().onChange(custom);
+  fgx.add(gs, 'terrainDetail', [120, 160, 240, 480]).name('Detalhe do terreno').listen().onChange(custom);
   // luzes e partículas (o que mais pesa em PC fraco depois da resolução e das sombras)
   fgx.add(gs, 'fxLights', 0, 4, 1).name('Luzes dos poderes (0–4)').listen().onChange(custom);
   fgx.add(gs, 'lampLights').name('Luz dos lampiões à noite').listen().onChange(custom);
@@ -474,11 +484,26 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   expandable(fg.add(grass.settings, 'sss', 0, 3, 0.01).name('Subsurface (SSS)'));
   fg.add(grass.settings, 'sssPower', 1, 16, 0.1).name('Foco do SSS');
 
+  const frain = visual.addFolder('Asfalto molhado');
+  frain.add(wet.settings, 'rain').name('Reflexo de chuva no asfalto').listen();
+  frain.add(wet.settings, 'wetness', 0.1, 1.2, 0.01).name('Quantidade de água').listen();
+  frain.add(gs, 'wetReflections').name('Poças espelham a cidade (pesa)').listen().onChange(custom);
+  frain.add(gs, 'wetResolution', 0.15, 1, 0.05).name('Resolução do espelho').listen().onChange(custom);
+
+  if (cityLife) {
+    const fcl = world.addFolder('Cidade viva'), cls = cityLife.settings;
+    fcl.add(cls, 'enabled').name('Trânsito e pedestres').listen();
+    fcl.add(cls, 'cars', 0, 40, 1).name('Carros andando').listen();
+    fcl.add(cls, 'people', 0, 80, 1).name('Pedestres').listen();
+    fcl.add(cls, 'birds', 0, 48, 1).name('Pombos').listen();
+    fcl.add(cls, 'steam').name('Vapor dos bueiros').listen();
+  }
+
   const flk = visual.addFolder('Lagos');
   const lks = lakes.settings;
   flk.add(lks, 'reflections').name('Reflexo real').listen();
   flk.add(lks, 'resolution', 0.15, 1, 0.05).name('Resolução do reflexo').listen();
-  expandable(flk.add(lks, 'reflectDistance', 50, 800, 10).name('Distância do reflexo (m)'));
+  expandable(flk.add(lks, 'reflectDistance', 5, 300, 5).name('Reflete a partir de (m da beira)'));
   flk.add(lks, 'reflectGrass').name('Grama no reflexo');
   flk.add(lks, 'reflectivity', 0, 1.5, 0.01).name('Refletividade');
   flk.add(lks, 'distortion', 0, 0.15, 0.001).name('Distorção das ondas');
@@ -517,6 +542,9 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   expandable(ffly.add(player.fly, 'fastSpeed', 5, 120, 1).name('Velocidade (Shift)'));
   expandable(ffly.add(player.fly, 'vertical', 1, 40, 0.5).name('Subir/descer'));
   expandable(ffly.add(player.fly, 'maxHeight', 10, 600, 5).name('Altura máxima (m)'));
+  const fpose = ffly.addFolder('Pose do voo'); // anim/flight.js
+  for (const [k, n] of [['arms', 'Braços abertos parado (x)'], ['knee', 'Joelho levantado parado (x)'], ['palms', 'Palmas para cima parado'], ['chest', 'Peito estufado parado (x)'], ['chin', 'Cabeça para baixo parado (x)'], ['float', 'Flutuação parado (x)'], ['lean', 'Deitar o corpo ao voar (x)'], ['roll', 'Rolar nas curvas (x)'], ['brake', 'Peito para cima ao frear (x)'], ['flutter', 'Tremor das pernas (x)'], ['smooth', 'Rapidez das mudanças (x)']]) fpose.add(FLIGHT, k, k === 'smooth' ? 0.2 : 0, 2, 0.05).name(n);
+  fpose.close();
   // queda rápida (src/moves/dive.js): player.dive são as configurações
   const fdive = player.dive ? life.addFolder('Queda rápida (no ar, segurar Ctrl)') : null;
   if (fdive) {
@@ -548,8 +576,10 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   // (quais NPCs existem e onde ficam: Editor F4 → aba NPCs)
   fn.add(npcs.settings, 'speed', 0.2, 3, 0.05).name('Velocidade (x)');
   fn.add(npcs.settings, 'talkDistance', 1, 6, 0.1).name('Distância p/ falar (m)');
-  fn.add(npcs.settings, 'flee').name('Fogem do lobisomem');
-  expandable(fn.add(npcs.settings, 'fleeDistance', 5, 60, 1).name('Distância da fuga (m)'));
+  if (WEREWOLF_ENABLED) {
+    fn.add(npcs.settings, 'flee').name('Fogem do lobisomem');
+    expandable(fn.add(npcs.settings, 'fleeDistance', 5, 60, 1).name('Distância da fuga (m)'));
+  }
   fn.add(npcs.settings, 'sleepAtNight').name('Dormem à noite');
   fn.add(npcs.settings, 'showNames').name('Mostrar nomes');
   fn.add(npcs.settings, 'windReact', 0.3, 3, 0.05).name('Vento: se proteger');
@@ -591,7 +621,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   if (windstorm) {
     const fst = world.addFolder('Ventania (módulo)');
     const ss = windstorm.settings;
-    fst.add(ss, 'target', ['nenhum', 'jogador', 'lobisomem']).name('Em volta de');
+    fst.add(ss, 'target', ['nenhum', 'jogador', ...(WEREWOLF_ENABLED ? ['lobisomem'] : [])]).name('Em volta de');
     expandable(fst.add(ss, 'radius', 1, 40, 0.5).name('Raio (m)'));
     expandable(fst.add(ss, 'strength', 0, 4, 0.05).name('Força'));
     fst.add(ss, 'fade', 0.05, 6, 0.05).name('Ligar/desligar suave (s)');
@@ -689,6 +719,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   expandable(fm.add(importer.settings, 'height', 0.2, 10, 0.1).name('Altura ao importar (m)'));
   fm.add(importer.settings, 'lastStatus').name('Status').listen().disable();
 
+  if (WEREWOLF_ENABLED) {
   const fwolf = beings.addFolder('Lobisomem');
   const ws = werewolf.settings;
   fwolf.add(ws, 'follow').name('Seguir jogador');
@@ -697,6 +728,7 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
   expandable(fwolf.add(ws, 'height', 0.5, 8, 0.1).name('Altura (m)'));
   fwolf.add(ws, 'modelYaw', -180, 180, 1).name('Rotação do modelo (°)');
   fwolf.add({ near: () => werewolf.bringNear(player.position, player.facing) }, 'near').name('Trazer para perto');
+  }
 
   // ----- Bosses (src/bosses/): cada tipo ganha sua pasta, com uma subpasta por ataque -----
   if (bosses) {
@@ -709,14 +741,19 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     const COMMON = {
       hp: ['Vida', 100, 100000, 100], scale: ['Tamanho (x)', 0.3, 3, 0.05], damage: ['Dano (x)', 0, 5, 0.05],
       speed: ['Velocidade (m/s)', 0, 15, 0.1], turnRate: ['Giro (rad/s)', 0.2, 6, 0.05], attackSpeed: ['Velocidade dos ataques (x)', 0.3, 3, 0.05],
-      restTime: ['Pausa entre ataques (s)', 0, 5, 0.05], aggroRange: ['Vê jogadores até (m)', 10, 300, 1], stopDistance: ['Para a (m) do alvo', 1, 30, 0.5],
+      restTime: ['Pausa entre ataques (s)', 0, 5, 0.05], chain: ['Chance de emendar ataques sem pausa', 0, 1, 0.05], variety: ['Repetir ataque recente: peso (0 = nunca repete)', 0, 1, 0.05],
+      runMul: ['Correndo: velocidade (x)', 1, 5, 0.05], minRest: ['Respiro mínimo entre ataques (s)', 0, 3, 0.05], punish: ['Preso no chão após golpe gigante (x)', 0, 3, 0.05], march: ['Caminhada a cada (ataques; 0 = nunca)', 0, 12, 0.5], marchTime: ['Duração da caminhada (s)', 0.5, 6, 0.1], runAt: ['Corre se o alvo está além de (m)', 5, 80, 1], strafe: ['Anda em volta do alvo entre os ataques (x)', 0, 2, 0.05], aggroRange: ['Vê jogadores até (m)', 10, 300, 1], stopDistance: ['Para a (m) do alvo', 1, 30, 0.5],
       enrageAt: ['Fúria com (fração da vida)', 0, 1, 0.01], enrageSpeed: ['Fúria: velocidade (x)', 1, 3, 0.05], enrageDamage: ['Fúria: dano (x)', 1, 3, 0.05],
       corpseTime: ['Corpo fica (s)', 1, 120, 1], knockResist: ['Resiste a empurrão', 0, 1, 0.01],
+      str: ['Atributo Força (quebra a barra de resistência)', 0, 200, 1], res: ['Atributo Resistência (barra maior)', 0, 200, 1], tech: ['Atributo Técnica', 0, 200, 1], breakRest: ['Barra quebrada: fica parado (s)', 0, 10, 0.1],
       xp: ['Recompensa (XP)', 0, 1000000, 100], xpRange: ['Ganha XP quem está até (m)', 10, 1000, 5],
     };
     const ATT = {
       enabled: ['Ativo'], damage: ['Dano', 0, 500, 1], range: ['Alcance (m)', 1, 40, 0.5], arc: ['Abertura (graus)', 10, 360, 5],
       radius: ['Raio (m)', 1, 40, 0.5], reach: ['Distância / alcance da mão (m)', 1, 20, 0.25], speed: ['Velocidade do disparo (m/s)', 5, 150, 1],
+      last: ['Dano do último golpe', 0, 500, 1], height: ['Altura (m): pule por cima / altura do salto', 0.5, 40, 0.1], waves: ['Ondas no chão', 0, 5, 1], maxRadius: ['Onda: até onde vai (m)', 5, 80, 1], wave: ['Onda ao cair: até (m, 0 = sem)', 0, 80, 1],
+      steer: ['Quanto faz curva (rad/s)', 0, 4, 0.05], extra: ['Na fúria: disparos a mais (até 2)', 0, 2, 1], width: ['Largura (m)', 0.5, 12, 0.1], tick: ['Dano a cada (s)', 0.05, 2, 0.05], delay: ['Aviso antes de explodir (s)', 0.2, 4, 0.05], count: ['Pontos por vez', 1, 9, 1],
+      hits: ['Máximo de acertos por pessoa', 1, 20, 1], after: ['Depois de quanto tempo nos pés (s)', 0.5, 15, 0.1],
       splash: ['Dano em volta', 0, 300, 1], missDamage: ['Dano se errar', 0, 300, 1], push: ['Empurrão', 0, 60, 1], charge: ['(reservado)', 0, 3, 0.1],
       cooldown: ['Recarga (s)', 0, 60, 0.1], minRange: ['Usa a partir de (m)', 0, 100, 0.5], maxRange: ['Usa até (m)', 0, 150, 0.5], weight: ['Chance (peso)', 0, 10, 0.1],
     };
@@ -725,6 +762,8 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
       ft.add({ s: () => act.spawn(id) }, 's').name('Invocar na frente');
       ft.add({ h: () => act.hurt(0.25) }, 'h').name('Tirar 25% da vida (teste)');
       ft.add({ h: () => act.hurt(1) }, 'h').name('Matar (teste)');
+      const pk = { id: T.def.attacks[0].id }, fz = ft.addFolder('Testar um ataque');
+      fz.add(pk, 'id', Object.fromEntries(T.def.attacks.map((a) => [a.name, a.id]))).name('Ataque'); fz.add({ p: () => act.play(pk.id) }, 'p').name('▶ Fazer agora'); fz.close?.();
       for (const [k, v] of Object.entries(COMMON)) if (k in T.settings) expandable(ft.add(T.settings, k, v[1], v[2], v[3]).name(v[0]));
       for (const a of T.def.attacks) {
         const fa = ft.addFolder('Ataque: ' + a.name);
@@ -747,12 +786,18 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
       fk.add({ c: () => ka.clear() }, 'c').name('Remover');
       const KS = {
         hp: ['Vida', 100, 100000, 100], damage: ['Dano dos golpes (x)', 0, 6, 0.05], size: ['Tamanho (x)', 0.5, 3, 0.05], reach: ['Alcance dos golpes (x)', 0.5, 3, 0.05],
-        speed: ['Velocidade (x)', 0.3, 3, 0.05], knockResist: ['Resiste a empurrão', 0, 1, 0.01], poise: ['Postura (dano que aguenta sem ser interrompido)', 0, 500, 5],
-        poiseRegen: ['Postura volta em (s)', 0.5, 20, 0.5], fireResist: ['Resistência a fogo', 0, 0.95, 0.01], aggression: ['Agressividade', 0, 1, 0.01],
+        speed: ['Velocidade (x)', 0.3, 3, 0.05], knockResist: ['Resiste a empurrão', 0, 1, 0.01], powerResist: ['Poderes: resiste ainda mais a ser empurrado', 0, 1, 0.01], knockMax: ['Poderes: empurram ele até (m/s)', 0, 60, 0.5], liftMax: ['Poderes: levantam ele até (m/s)', 0, 30, 0.5], poise: ['Barra de resistência (dano que aguenta sem ser interrompido)', 0, 500, 5],
+        str: ['Atributo Força (quebra a barra dos outros)', 0, 200, 1], res: ['Atributo Resistência (aumenta a barra)', 0, 200, 1], tech: ['Atributo Técnica', 0, 200, 1],
+        poiseRegen: ['Postura volta em (s)', 0.5, 20, 0.5], fireResist: ['Resistência a fogo', 0, 0.95, 0.01], pressure: ['Agressividade (ataques emendados sem respirar)', 0, 1, 0.01], opening: ['Brecha depois de golpe pesado (s)', 0, 4, 0.05], palmWindup: ['Palma de Fogo: preparação (s)', 0.36, 2, 0.02], rageTempo: ['Fúria: duração dos golpes leves (x)', 0.5, 1.5, 0.01], pace: ['Pausas entre os ataques (x): menor = mais frenético', 0.2, 3, 0.05], gallopSpeed: ['Galope: velocidade (x a corrida)', 1, 3, 0.05],
+        glow: ['Brilho do fogo dele (x)', 0.2, 3, 0.05],
+        fissureDamage: ['Rasga o chão: dano', 0, 300, 1], breathDamage: ['Sopro de fogo: dano por toque', 0, 100, 1], breathRange: ['Sopro de fogo: alcance (m)', 3, 40, 0.5],
+        eruptionDamage: ['Erupções: dano', 0, 300, 1], eruptionDelay: ['Erupções: aviso antes (s)', 0.3, 3, 0.05],
+        novaDamage: ['Sol Negro: dano', 0, 1000, 5], novaRadius: ['Sol Negro: raio (m)', 4, 60, 1], novaBreak: ['Sol Negro: quebra tirando (fração da vida)', 0.005, 0.5, 0.005],
         dodge: ['Chance de esquivar', 0, 1, 0.01], parry: ['Chance de aparar', 0, 1, 0.01], grab: ['Chance de agarrar', 0, 1, 0.01], burn: ['Golpes queimam por (s)', 0, 10, 0.1],
         poiseRate: ['Postura que volta por segundo', 1, 200, 1], grabRest: ['Depois de agarrar: só agarra de novo após (s)', 0, 30, 0.5], grabBreath: ['Pausa depois de agarrar ou de um combo longo (s)', 0, 5, 0.1], pinMax: ['Combo longo: alvo preso por (s, 0 = sem limite)', 0, 10, 0.1],
         escape: ['Chance de escapar quando atordoado', 0, 1, 0.01], dodgeLen: ['Distância da esquiva (x da sua)', 0.2, 2, 0.05], diveSpeed: ['Golpe caindo do alto: velocidade (m/s)', 10, 120, 1],
-        powerCd: ['Recarga dos poderes (s)', 0.5, 30, 0.5], leapCd: ['Recarga do Salto Meteoro (s)', 1, 60, 0.5], jumpMin: ['Pulo de peito aberto: alvo além de (m)', 10, 100, 1], jumpCd: ['Recarga do pulo (s)', 1, 60, 0.5], dashGrabCd: ['Recarga do dash que agarra (s)', 1, 60, 0.5], dashGrabMin: ['Dash que agarra: a partir de (m)', 2, 30, 0.5], dashGrabMax: ['Dash que agarra: até (m)', 5, 40, 0.5], upperCd: ['Recarga do soco ascendente (s)', 1, 60, 0.5], upperPower: ['Soco ascendente: força p/ cima (m/s)', 8, 60, 1],
+        powerCd: ['Recarga dos poderes (s)', 0.5, 30, 0.5], leapCd: ['Recarga do Salto Meteoro (s)', 1, 60, 0.5], jumpMin: ['Salto até o alvo: a partir de (m)', 6, 100, 1], jumpCd: ['Salto até o alvo: recarga (s)', 0, 60, 0.5], jumpOften: ['Alvo longe: chance de saltar em vez de correr', 0, 1, 0.05], jumpRest: ['Salto até o alvo: agachado ao cair (s)', 0.2, 3, 0.05], climbCd: ['Salto até prédios: recarga (s)', 0, 20, 0.1],
+        throwOften: ['Agarrou: chance de arremessar', 0, 1, 0.05], throwForce: ['Arremesso: força (m/s)', 10, 150, 1], throwUp: ['Arremesso: para cima (m/s)', 0, 40, 0.5], throwDamage: ['Arremesso: dano', 0, 300, 1], throwCrash: ['Arremesso: dano ao bater (x)', 0, 4, 0.05], throwChase: ['Depois do arremesso: chance de saltar atrás', 0, 1, 0.05], dashGrabCd: ['Recarga do dash que agarra (s)', 1, 60, 0.5], dashGrabMin: ['Dash que agarra: a partir de (m)', 2, 30, 0.5], dashGrabMax: ['Dash que agarra: até (m)', 5, 40, 0.5], upperCd: ['Recarga do soco ascendente (s)', 1, 60, 0.5], upperPower: ['Soco ascendente: força p/ cima (m/s)', 8, 60, 1],
         upperChase: ['Após o soco ascendente: chance de saltar atrás', 0, 1, 0.05], airCd: ['Recarga do salto até o alvo no ar (s)', 0.5, 60, 0.5], airMin: ['Alvo no ar: altura mínima (m)', 0.5, 10, 0.1], airMax: ['Alvo no ar: altura máxima (m)', 5, 200, 1], airRange: ['Alvo no ar: distância máxima (m)', 5, 80, 1], airSpeed: ['Salto até o alvo no ar: velocidade (m/s)', 10, 90, 1],
         powerUpAt: ['Desperta (Power Up) com (fração da vida)', 0, 1, 0.01],
         enrageAt: ['Fúria com (fração da vida)', 0, 1, 0.01], enrageSpeed: ['Fúria: velocidade (x)', 1, 3, 0.05], enrageDamage: ['Fúria: dano (x)', 1, 3, 0.05],
@@ -761,7 +806,22 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
       };
       for (const [k, v] of Object.entries(KS)) if (k in K) expandable(fk.add(K, k, v[1], v[2], v[3]).name(v[0]));
       const fu = fk.addFolder('Ataques que usa');
-      for (const [k, n] of [['fireball', 'Bola de Fogo'], ['firepalm', 'Palma de Fogo'], ['fireaura', 'Aura de Fogo'], ['leap', 'Salto Meteoro'], ['jump', 'Pulo de peito aberto'], ['dashGrab', 'Dash que agarra'], ['upper', 'Soco ascendente'], ['airGrab', 'Agarrão no ar'], ['airKick', 'Chute voador'], ['powerUp', 'Power Up'], ['sword', 'Espada na fúria']]) fu.add(K, k).name(n);
+      for (const [k, n] of [['fireball', 'Bola de Fogo'], ['firepalm', 'Palma de Fogo'], ['fireaura', 'Aura de Fogo'], ['leap', 'Salto Meteoro'], ['jump', 'Salto até o alvo'], ['climb', 'Salta até prédios'], ['dashGrab', 'Dash que agarra'], ['upper', 'Soco ascendente'], ['airGrab', 'Agarrão no ar'], ['airKick', 'Chute voador'], ['powerUp', 'Power Up'], ['sword', 'Espada na fúria'], ['fissure', 'Rasga o chão'], ['breath', 'Sopro de fogo'], ['eruptions', 'Erupções'], ['nova', 'Sol Negro'], ['intro', 'Entra rugindo']]) fu.add(K, k).name(n);
+      const fw = fk.addFolder('Quanto usa cada ataque (0 = nunca)'), ft = fk.addFolder('Testar um ataque'), pick = { id: 'fury' };
+      for (const [id, n] of Object.entries(KH_PATTERNS)) fw.add(K.moves, id, 0, 5, 0.1).name(n);
+      ft.add(pick, 'id', Object.fromEntries(Object.entries(KH_PATTERNS).map(([id, n]) => [n, id]))).name('Ataque');
+      ft.add({ p: () => ka.play(pick.id) }, 'p').name('▶ Fazer agora');
+      if (K.rig) {
+        const fr = fk.addFolder('Animação do corpo'), R = K.rig;
+        fr.add(R, 'enabled').name('Animação nova ligada');
+        fr.add(R, 'gallop').name('Corre nas quatro patas');
+        fr.add(R, 'gallopAt', 2, 12, 0.1).name('Quatro patas a partir de (velocidade)');
+        fr.add(R, 'weight', 0, 2, 0.05).name('Peso do corpo (balanço, inércia)');
+        fr.add(R, 'look', 0, 1.5, 0.05).name('Segue você com o olhar');
+        fr.add(R, 'flinch', 0, 3, 0.05).name('Tranco ao levar golpe');
+        fr.add(R, 'sash', 0, 2, 0.05).name('Balanço da faixa');
+        fw.close(); ft.close(); fr.close();
+      }
     }
   }
 
@@ -794,6 +854,9 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     f.add(s, 'hp', 10, 5000, 10).name('Vida (só a barra)');
     f.add(s, 'rivalHp', 50, 5000, 10).name('Adversário: vida');
     f.add(s, 'rivalDamage', 0, 5, 0.05).name('Adversário: dano (x)');
+    f.add(s, 'rivalStr', 0, 200, 1).name('Adversário: Força');
+    f.add(s, 'rivalRes', 0, 200, 1).name('Adversário: Resistência');
+    f.add(s, 'rivalTech', 0, 200, 1).name('Adversário: Técnica');
     f.add(s, 'rivalAggression', 0, 1, 0.05).name('Adversário: agressividade');
     f.add(s, 'rivalCombo', 1, 8, 1).name('Adversário: golpes seguidos');
     f.add(s, 'rivalRespawn', 1, 60, 1).name('Adversário: volta depois de (s)');
@@ -868,6 +931,11 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     fu.add(us, 'slot2Quest').name('Tecla 2: quest (vazio = nenhuma)');
     fu.add(us, 'slot3Level', 1, 100, 1).name('Tecla 3: level');
     fu.add(us, 'slot3Quest').name('Tecla 3: quest (vazio = nenhuma)');
+  }
+  if (loadout) {
+    const fl = pw.addFolder('Inventário de poderes (I)');
+    fl.add(loadout, 'enabled').name('Ativo (desligado: barra padrão)');
+    fl.add(loadout, 'slots', 1, 9, 1).name('Teclas na barra (mínimo)');
   }
 
   // ----- Level e atributos (src/progress.js). Por enquanto xp só por aqui -----
@@ -967,6 +1035,8 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     // quantidade e limite de partículas: aba Visual → Gráficos
     fpe.add(pfx, 'lights').name('Luzes do fogo');
     fpe.add(pfx, 'scorch').name('Marcas de queimado');
+    expandable(fpe.add(pfx, 'scorchDark', 0, 1, 0.05).name('Marca: escuro')); expandable(fpe.add(pfx, 'scorchSize', 1, 30, 0.5).name('Marca: tamanho máximo (m)'));
+    expandable(fpe.add(pfx, 'scorchLife', 1, 120, 1).name('Marca: duração (s)')); expandable(fpe.add(pfx, 'scorchMax', 1, 10, 1).name('Marca: quantas se somam'));
     fpe.add(pfx, 'screenFlash').name('Clarão dos relâmpagos');
     expandable(fpe.add(pfx, 'electric', 0, 4, 0.05).name('Intensidade elétrica (x)'));
     expandable(fpe.add(pfx, 'burnTime', 0, 4, 0.05).name('Tempo queimando (x)'));
@@ -1077,9 +1147,9 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     fme.add(hs, 'godMode').name('Invencível');
     expandable(fme.add(hs, 'playerHp', 1, 1000, 1).name('Vida máxima'));
     expandable(fme.add(hs, 'playerEssence', 1, 1000, 1).name('Essência máxima'));
-    expandable(fme.add(hs, 'essenceRegen', 0, 100, 0.5).name('Essência por segundo'));
-    expandable(fme.add(hs, 'healthRegen', 0, 50, 0.1).name('Vida por segundo'));
-    expandable(fme.add(hs, 'regenDelay', 0, 30, 0.5).name('Regenera após (s) sem dano'));
+    expandable(fme.add(hs, 'essenceRegenPct', 0, 100, 0.5).name('Regenera essência (% por segundo)'));
+    expandable(fme.add(hs, 'healthRegenPct', 0, 100, 0.5).name('Regenera vida (% por segundo)'));
+    expandable(fme.add(hs, 'regenDelay', 0, 30, 0.5).name('Vida começa a voltar após (s) sem dano'));
     expandable(fme.add(hs, 'playerRespawn', 0.5, 30, 0.5).name('Renascer em (s)'));
     if (me) {
       fme.add({ f: () => { me.hp = me.maxHp; me.essence = me.maxEssence; } }, 'f').name('Encher vida e essência');
@@ -1089,7 +1159,8 @@ export function createDevPanel({ character = null, unlocks = null, worldEvents =
     const fhp = life.addFolder('Vida dos seres');
     expandable(fhp.add(hs, 'npcHp', 1, 2000, 1).name('Aldeões'));
     expandable(fhp.add(hs, 'animalHp', 1, 2000, 1).name('Animais (x tipo)'));
-    expandable(fhp.add(hs, 'werewolfHp', 1, 5000, 1).name('Lobisomem'));
+    if (WEREWOLF_ENABLED) expandable(fhp.add(hs, 'werewolfHp', 1, 5000, 1).name('Lobisomem'));
+    if (WEREWOLF_ENABLED) { expandable(fhp.add(hs, 'werewolfStr', 0, 200, 1).name('Lobisomem: Força')); expandable(fhp.add(hs, 'werewolfRes', 0, 200, 1).name('Lobisomem: Resistência')); expandable(fhp.add(hs, 'werewolfTech', 0, 200, 1).name('Lobisomem: Técnica')); }
     expandable(fhp.add(hs, 'fireDps', 0, 100, 0.5).name('Fogo: dano/s'));
     expandable(fhp.add(hs, 'shockDps', 0, 100, 0.5).name('Choque: dano/s'));
     fhp.add(hs, 'alive').name('Vivos').listen().disable();

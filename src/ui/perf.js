@@ -1,20 +1,19 @@
 // ---------------------------------------------------------------------------
 // Tela de desempenho (F3) — para qualquer jogador, também no multiplayer.
 //   • FPS, tempo do quadro, placa de vídeo, resolução de desenho
+//   • as maiores travadas do último minuto e a causa provável de cada uma (ui/gl-watch.js)
 //   • rede (multiplayer): ping, fotos por segundo, tempo do servidor por passo
-//   • qualidade gráfica DESTE computador (salva no navegador, vale por cima do config.json)
-//     padrão: Automático (gfx-auto.js ajusta resolução e nível sozinho para ficar fluido)
+//   • a qualidade gráfica fica no menu (settings/quality.js); daqui um botão leva para lá
 //
-//   const perf = createPerfPanel({ renderer, gfx, keybinds, presets, getNet })
+//   const perf = createPerfPanel({ renderer, gfx, targets, keybinds, getNet, mobile, watch, openGraphics })
+//   perf.stats                   { fps, ms, worstMs, cpuMs } da último meio segundo (menu e contador de FPS)
 //   perf.frame()                 ← todo quadro (mede o tempo real, sem limite)
 //   perf.cpuBegin() / cpuEnd()   ← em volta do JavaScript do quadro (antes de desenhar)
 //   await perf.applySaved()      ← depois que o config.json carregou (painel pronto)
 // getNet(): { ping, snapsPerSec, serverMs } ou null (solo)
 // ---------------------------------------------------------------------------
-import { createAutoQuality } from '../gfx-auto.js';
-
-const STORE = 'mmorpg.gfx';
-const SCALES = [['50%', 0.5], ['75%', 0.75], ['100%', 1]];
+import { quality } from '../settings/quality.js';
+import { options } from '../settings/options.js';
 
 const css = document.createElement('style');
 css.textContent = `
@@ -30,6 +29,8 @@ css.textContent = `
   #perf button { cursor: pointer; border: 1px solid rgba(255,255,255,.15); border-radius: 6px; padding: 3px 8px; font: 600 11px system-ui, sans-serif;
     background: rgba(255,255,255,.08); color: #fff; }
   #perf button.sel { background: #2f6fb8; border-color: #5aa0ff; }
+  #fpschip { position: fixed; left: 50%; top: 4px; transform: translateX(-50%); z-index: 9; display: none; pointer-events: none; padding: 2px 9px; border-radius: 3px; background: rgba(13,15,20,.72); color: #f3dc9a;
+    font: 700 12px/1.4 'Segoe UI', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
   #perf .sep { height: 1px; background: rgba(255,255,255,.1); margin: 8px 0; }
 `;
 document.head.appendChild(css);
@@ -47,92 +48,55 @@ function gpuInfo(renderer) {
 }
 
 // mobile: nome do preset fixo do celular (o automático vira esse preset, sem trocar sozinho)
-export function createPerfPanel({ renderer, gfx, keybinds, presets, getNet = () => null, mobile = null }) {
+export function createPerfPanel({ renderer, gfx, targets, keybinds, getNet = () => null, mobile = null, watch = null, openGraphics = null }) {
   const el = document.createElement('div');
   el.id = 'perf';
   document.body.appendChild(el);
+  const chip = document.createElement('div'); // contador pequeno (menu → Interface)
+  chip.id = 'fpschip';
+  document.body.appendChild(chip);
   const gpu = gpuInfo(renderer);
-  const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } })();
+  const auto = quality.attach({ gfx, targets, gpu, mobile });
 
-  keybinds.define('ui.perf', { keys: ['F3'], label: 'Desempenho e qualidade gráfica', group: 'Interface' });
+  keybinds.define('ui.perf', { keys: ['F3'], label: 'Desempenho (FPS, rede, travadas)', group: 'Interface' });
   keybinds.on('ui.perf', (e) => { e?.preventDefault?.(); toggle(); });
   function toggle(on = !el.classList.contains('on')) {
     el.classList.toggle('on', on);
     if (on) { build(); if (document.pointerLockElement) document.exitPointerLock(); }
   }
-
-  // ---------- qualidade deste computador ----------
-  const dpr = () => Math.min(devicePixelRatio || 1, 2);
-  // presets em ordem do mais leve ao mais bonito (o automático desce por esta lista)
-  const auto = createAutoQuality({ gfx, levels: presets });
-  const isAuto = () => !saved.preset || saved.preset === 'auto';
-  // o nível que o automático precisou usar vale por um dia: da próxima vez já ENTRA nele (completo, sem trocar jogando)
-  auto.hooks.onLevel = (level) => { saved.auto = { level, at: Date.now() }; try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* sem espaço */ } };
-  // nível inicial do automático: placa integrada/sem placa começa mais leve
-  function autoStart() {
-    if (mobile) { auto.stop(); gfx.applyPreset(mobile); return; }
-    const cur = presets.includes(gfx.settings.preset) ? gfx.settings.preset : presets[presets.length - 1];
-    const cap = gpu.software ? presets[0] : gpu.integrated ? (presets.includes('Equilibrado') ? 'Equilibrado' : presets[Math.min(1, presets.length - 1)]) : cur;
-    const last = saved.auto && Date.now() - saved.auto.at < 864e5 && presets.includes(saved.auto.level) ? saved.auto.level : cur;
-    auto.start([cap, cur, last].reduce((a, b) => (presets.indexOf(b) < presets.indexOf(a) ? b : a)));
-  }
-  function setQuality(preset, scale) {
-    if (preset === 'auto') { saved.preset = 'auto'; delete saved.scale; delete saved.auto; autoStart(); }
-    else {
-      // escolha manual: desliga o automático (mantém o nível atual se só mudou a resolução)
-      auto.stop();
-      if (preset) { gfx.applyPreset(preset); saved.preset = preset; }
-      else if (isAuto()) saved.preset = gfx.settings.preset;
-      if (scale) saved.scale = scale;
-      if (saved.scale) { gfx.settings.pixelRatio = dpr() * saved.scale; gfx.apply(); }
-    }
-    localStorage.setItem(STORE, JSON.stringify(saved));
-    build();
-  }
   // escolha salva neste navegador vence o config.json (que é de quem hospeda)
-  function applySaved() {
-    if (isAuto()) { autoStart(); return; }
-    gfx.applyPreset(saved.preset);
-    if (saved.scale) { gfx.settings.pixelRatio = dpr() * saved.scale; gfx.apply(); }
-  }
+  const applySaved = () => quality.apply();
 
   // ---------- medidas ----------
   let frames = 0, acc = 0, worst = 0, fps = 0, ms = 0, worstMs = 0, cpuAcc = 0, cpuMs = 0, t0 = 0, last = performance.now();
-  function frame() {
-    const now = performance.now(), dt = Math.min((now - last) / 1000, 1);
+  function frame(idle = false) { // idle: o jogo não está sendo desenhado (editor por cima): não mexe na qualidade
+    const now = performance.now(), dt = Math.min((now - last) / 1000, 1); watch?.end(now - last); watch?.begin();
     last = now;
-    auto.frame(dt);
+    if (!idle) auto.frame(dt, cpuLast);
     frames++; acc += dt; worst = Math.max(worst, dt);
     if (acc >= 0.5) {
       fps = frames / acc; ms = (acc / frames) * 1000; worstMs = worst * 1000; cpuMs = cpuAcc / frames;
       frames = 0; acc = 0; worst = 0; cpuAcc = 0;
       if (el.classList.contains('on')) update();
+      const show = options.ui.fps; if ((chip.style.display === 'block') !== show) chip.style.display = show ? 'block' : 'none';
+      if (show) { const n = getNet(); chip.textContent = `${fps.toFixed(0)} FPS` + (n ? ` · ${Math.round(n.ping)} ms` : ''); }
     }
   }
   // tempo de JavaScript do quadro (chame begin no começo e end antes de desenhar)
   const cpuBegin = () => { t0 = performance.now(); };
-  const cpuEnd = () => { cpuAcc += performance.now() - t0; };
+  let cpuLast = 0; // JavaScript do quadro anterior (ms), com o desenho
+  const cpuEnd = () => { cpuAcc += performance.now() - t0; }, frameEnd = () => { cpuLast = performance.now() - t0; gfx.load.add(cpuLast); };
 
   function build() {
-    const a = isAuto();
-    const cur = a ? 'auto' : gfx.settings.preset;
-    const sc = a ? -1 : saved.scale || +(gfx.settings.pixelRatio / dpr()).toFixed(2);
-    el.innerHTML = `<h3>Desempenho</h3><div class="stats"></div><div class="sep"></div>
-      <h3>Qualidade (só neste computador)</h3>
-      <div class="btns">${['auto', ...presets].map((p) => `<button data-p="${p}" class="${p === cur ? 'sel' : ''}">${p === 'auto' ? 'Automático' : p}</button>`).join('')}</div>
-      <div class="autoinfo" style="opacity:.75;margin:-2px 0 6px"></div>
-      <div>Resolução de desenho</div>
-      <div class="btns">${SCALES.map(([n, v]) => `<button data-s="${v}" class="${Math.abs(v - sc) < 0.01 ? 'sel' : ''}">${n}</button>`).join('')}</div>
-      <div style="opacity:.6">F3 fecha. Fica salvo neste navegador.</div>`;
-    el.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => setQuality(b.dataset.p, null); });
-    el.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => setQuality(null, +b.dataset.s); });
+    el.innerHTML = '<h3>Desempenho</h3><div class="stats"></div><div class="sep"></div><div class="autoinfo"></div><div class="btns"><button>Configurações gráficas</button></div><div style="opacity:.6">F3 fecha</div>';
+    el.querySelector('button').onclick = () => { toggle(false); openGraphics?.(); };
     update();
   }
   function update() {
     const box = el.querySelector('.stats');
     if (!box) return;
     const ai = el.querySelector('.autoinfo');
-    if (ai) ai.textContent = auto.state.on ? `Agora: ${auto.state.level}, resolução ${Math.round(auto.state.scale * 100)}%${auto.state.note ? ' (' + auto.state.note + ')' : ''}` : '';
+    if (ai) ai.textContent = auto.state.on ? `Qualidade: ${auto.state.level || quality.base}, resolução ${Math.round(auto.state.scale * 100)}%${auto.state.note ? ' (' + auto.state.note + ')' : ''}` : `Qualidade: ${gfx.settings.preset}`;
     const c = renderer.domElement;
     const net = getNet();
     const cls = (v, good, bad) => (v >= good ? 'ok' : v < bad ? 'bad' : '');
@@ -150,6 +114,13 @@ export function createPerfPanel({ renderer, gfx, keybinds, presets, getNet = () 
         <div class="row"><span>Fotos do servidor / s</span><b class="${cls(net.snapsPerSec, 17, 10)}">${net.snapsPerSec.toFixed(0)} (de 20)</b></div>
         <div class="row"><span>Servidor por passo</span><b class="${net.serverMs < 10 ? 'ok' : net.serverMs > 25 ? 'bad' : ''}">${net.serverMs.toFixed(1)} ms (limite 33)</b></div>`;
     }
+    // travadas recentes: quanto durou, há quanto tempo e por quê
+    if (watch) {
+      const now = performance.now(), bad = watch.worst.filter((r) => now - r.at < 60000).sort((a, b) => b.ms - a.ms).slice(0, 3);
+      if (watch.last) html += `<div class="row"><span>Chamadas de desenho</span><b>${watch.last.calls} (${(watch.last.tris / 1e6).toFixed(1)} mi de triângulos)</b></div>`;
+      html += `<div class="sep"></div><div>Travadas no último minuto${bad.length ? '' : ': <b class="ok">nenhuma</b>'}</div>`
+        + bad.map((r) => `<div class="row"><b class="${r.ms > 120 ? 'bad' : ''}">${r.ms.toFixed(0)} ms</b><span style="flex:1;max-width:210px">há ${Math.round((now - r.at) / 1000)} s: ${r.cause}</span></div>`).join('');
+    }
     // diagnóstico curto
     const slowGpu = ms > 20 && cpuMs < ms * 0.4;
     if (document.hidden || ms > 400) html += `<div class="warn">A aba está em segundo plano ou travou: o navegador quase não desenha. Volte para a aba do jogo para medir.</div>`;
@@ -157,5 +128,5 @@ export function createPerfPanel({ renderer, gfx, keybinds, presets, getNet = () 
     box.innerHTML = html;
   }
 
-  return { frame, cpuBegin, cpuEnd, applySaved, toggle, gpu, auto };
+  return { frame, cpuBegin, cpuEnd, frameEnd, applySaved, toggle, gpu, auto, get stats() { return { fps, ms, worstMs, cpuMs }; }, get open() { return el.classList.contains('on'); } };
 }

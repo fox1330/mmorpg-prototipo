@@ -189,106 +189,603 @@
       "mask": "",
       "hood": "#5a2620",
       "band": "#d8d2c2"
+    },
+    "gatuno": {
+      "title": "",
+      "boss": false,
+      "weapon": "fists",
+      "size": 1,
+      "speed": 1.3,
+      "aggression": 0.6,
+      "comboMax": 3,
+      "dodge": 0.42,
+      "parry": 0.1,
+      "grab": 0.05,
+      "escape": 0.5,
+      "knockResist": 0,
+      "powers": [],
+      "powerCd": 5,
+      "mask": "#23211f",
+      "hood": "#3c4a3a",
+      "band": "",
+      "traje": "gatuno",
+      "name": "Gatuno",
+      "hp": 230,
+      "damage": 0.55,
+      "str": 5,
+      "res": 3,
+      "tech": 6,
+      "xp": 80,
+      "money": [
+        16,
+        40
+      ],
+      "skin": "#b8835a",
+      "cloth": "#3c4a3a",
+      "pants": "#2b2724"
+    },
+    "trancarua": {
+      "title": "O Dono da Baixada",
+      "boss": true,
+      "weapon": "fists",
+      "size": 1.32,
+      "speed": 0.95,
+      "aggression": 0.75,
+      "comboMax": 4,
+      "dodge": 0.15,
+      "parry": 0.2,
+      "grab": 0.35,
+      "escape": 0.4,
+      "knockResist": 0.6,
+      "powers": [],
+      "powerCd": 5,
+      "mask": "",
+      "hood": "",
+      "band": "#d8c23a",
+      "traje": "valentao",
+      "name": "Tranca-Rua",
+      "hp": 1900,
+      "damage": 0.95,
+      "str": 24,
+      "res": 22,
+      "tech": 8,
+      "xp": 600,
+      "money": [
+        160,
+        240
+      ],
+      "skin": "#7a4a2c",
+      "cloth": "#8a7a2a",
+      "pants": "#26221e"
+    },
+    "mineiro": {
+      "title": "",
+      "boss": false,
+      "weapon": "fists",
+      "size": 1,
+      "speed": 0.9,
+      "aggression": 0.7,
+      "comboMax": 3,
+      "dodge": 0.15,
+      "parry": 0.1,
+      "grab": 0.05,
+      "escape": 0.2,
+      "knockResist": 0.3,
+      "powers": [],
+      "powerCd": 5,
+      "mask": "",
+      "hood": "",
+      "band": "#ffd27a",
+      "traje": "mineiro",
+      "name": "Minerador Perdido",
+      "hp": 340,
+      "damage": 0.75,
+      "str": 12,
+      "res": 14,
+      "tech": 3,
+      "xp": 130,
+      "money": [
+        24,
+        46
+      ],
+      "skin": "#8d8f86",
+      "cloth": "#7a5a34",
+      "pants": "#3b3a3c"
+    },
+    "capataz": {
+      "title": "O Que Nunca Subiu",
+      "boss": true,
+      "weapon": "fists",
+      "size": 1.4,
+      "speed": 0.95,
+      "aggression": 0.8,
+      "comboMax": 5,
+      "dodge": 0.15,
+      "parry": 0.25,
+      "grab": 0.25,
+      "escape": 0.5,
+      "knockResist": 0.7,
+      "powers": [
+        "firepalm",
+        "fireball"
+      ],
+      "powerCd": 5,
+      "mask": "#3a1f14",
+      "hood": "",
+      "band": "#ff9a3a",
+      "traje": "capataz",
+      "name": "Capataz Ferrugem",
+      "hp": 3000,
+      "damage": 1.05,
+      "str": 34,
+      "res": 36,
+      "tech": 20,
+      "xp": 1100,
+      "money": [
+        260,
+        380
+      ],
+      "skin": "#77766e",
+      "cloth": "#8a4320",
+      "pants": "#2c2524"
+    },
+    "encapuzado": {
+      "title": "",
+      "boss": false,
+      "weapon": "sword",
+      "size": 1,
+      "speed": 1.1,
+      "aggression": 0.6,
+      "comboMax": 4,
+      "dodge": 0.3,
+      "parry": 0.25,
+      "grab": 0.05,
+      "escape": 0.2,
+      "knockResist": 0,
+      "powers": [],
+      "powerCd": 5,
+      "mask": "#1f1d25",
+      "hood": "#77747e",
+      "band": "",
+      "traje": "encapuzado",
+      "name": "Encapuzado",
+      "hp": 420,
+      "damage": 0.8,
+      "str": 18,
+      "res": 14,
+      "tech": 16,
+      "xp": 190,
+      "money": [
+        30,
+        60
+      ],
+      "skin": "#a89a92",
+      "cloth": "#67646f",
+      "pants": "#2c2a32"
+    },
+    "sentinela": {
+      "title": "",
+      "boss": false,
+      "weapon": "fists",
+      "size": 1.25,
+      "speed": 0.9,
+      "aggression": 0.6,
+      "comboMax": 3,
+      "dodge": 0.15,
+      "parry": 0.3,
+      "grab": 0.2,
+      "escape": 0.2,
+      "knockResist": 0.6,
+      "powers": [],
+      "powerCd": 5,
+      "mask": "#1f1d25",
+      "hood": "#504d58",
+      "band": "#b79cff",
+      "traje": "sentinela",
+      "name": "Sentinela Cinzento",
+      "hp": 850,
+      "damage": 1,
+      "str": 28,
+      "res": 32,
+      "tech": 10,
+      "xp": 320,
+      "money": [
+        50,
+        90
+      ],
+      "skin": "#8a7f7a",
+      "cloth": "#504d58",
+      "pants": "#232128"
+    },
+    "vespro": {
+      "title": "A Voz do Manto",
+      "boss": true,
+      "weapon": "sword",
+      "size": 1.18,
+      "speed": 1.25,
+      "aggression": 0.8,
+      "comboMax": 5,
+      "dodge": 0.4,
+      "parry": 0.4,
+      "grab": 0.1,
+      "escape": 0.6,
+      "knockResist": 0.6,
+      "powers": [
+        "cp_aumento_gravitacional",
+        "cp_orbita_celestial",
+        "lstrike"
+      ],
+      "powerCd": 6,
+      "mask": "",
+      "hood": "#8b8792",
+      "band": "#cbb8ff",
+      "traje": "vespro",
+      "name": "Vespro",
+      "hp": 5200,
+      "damage": 1.2,
+      "str": 44,
+      "res": 44,
+      "tech": 60,
+      "xp": 2400,
+      "money": [
+        500,
+        750
+      ],
+      "skin": "#d8cfd2",
+      "cloth": "#8b8792",
+      "pants": "#1b1920"
     }
   },
   "spawns": [
     {
       "type": "capanga",
       "x": 150,
-      "z": 323,
+      "z": 443,
       "facing": 3.142,
       "group": "beco"
     },
     {
       "type": "capanga",
       "x": 160,
-      "z": 322,
+      "z": 442,
       "facing": 3.142,
       "group": "beco"
     },
     {
       "type": "espadachim",
       "x": 163,
-      "z": 335,
+      "z": 455,
       "facing": -1.571,
       "group": "beco"
     },
     {
       "type": "capanga",
       "x": 148,
-      "z": 333,
+      "z": 453,
       "facing": 1.571,
       "group": "beco"
     },
     {
       "type": "brasa",
       "x": 156,
-      "z": 337,
+      "z": 457,
       "facing": 3.142,
       "group": "beco"
     },
     {
       "type": "capanga",
       "x": 209,
-      "z": 300,
+      "z": 420,
       "facing": -1.571,
       "group": "portao"
     },
     {
       "type": "capanga",
       "x": 209,
-      "z": 308,
+      "z": 428,
       "facing": -1.571,
       "group": "portao"
     },
     {
       "type": "espadachim",
       "x": 214,
-      "z": 315,
+      "z": 435,
       "facing": -1.571,
       "group": "portao"
     },
     {
       "type": "capanga",
       "x": 224,
-      "z": 298,
+      "z": 418,
       "facing": 0,
       "group": "fogueira"
     },
     {
       "type": "brutamontes",
       "x": 231,
-      "z": 309,
+      "z": 429,
       "facing": 3.142,
       "group": "fogueira"
     },
     {
       "type": "espadachim",
       "x": 233,
-      "z": 295,
+      "z": 415,
       "facing": 0,
       "group": "fogueira"
     },
     {
       "type": "faisca",
       "x": 231.5,
-      "z": 316,
+      "z": 436,
       "facing": -1.571,
       "group": "torre"
     },
     {
       "type": "brutamontes",
       "x": 239,
-      "z": 297,
+      "z": 417,
       "facing": -1.571,
       "group": "chefe"
     },
     {
       "type": "chefe",
       "x": 238,
-      "z": 304,
+      "z": 424,
       "facing": -1.571,
       "group": "chefe"
+    },
+    {
+      "type": "gatuno",
+      "x": 205,
+      "z": 512,
+      "facing": 1.5,
+      "group": "baixada-1"
+    },
+    {
+      "type": "gatuno",
+      "x": 209,
+      "z": 516,
+      "facing": 0,
+      "group": "baixada-1"
+    },
+    {
+      "type": "gatuno",
+      "x": 223.9,
+      "z": 546.2,
+      "facing": 3,
+      "group": "baixada-2"
+    },
+    {
+      "type": "gatuno",
+      "x": 238,
+      "z": 570,
+      "facing": 3.1,
+      "group": "baixada-2"
+    },
+    {
+      "type": "gatuno",
+      "x": 270.4,
+      "z": 556,
+      "facing": -1.5,
+      "group": "baixada-3"
+    },
+    {
+      "type": "gatuno",
+      "x": 300,
+      "z": 520,
+      "facing": -1.5,
+      "group": "baixada-3"
+    },
+    {
+      "type": "trancarua",
+      "x": 300,
+      "z": 561.7,
+      "facing": 3.1,
+      "group": "baixada-chefe"
+    },
+    {
+      "type": "mineiro",
+      "x": 305,
+      "z": -241,
+      "facing": -0.8,
+      "group": "mina-1"
+    },
+    {
+      "type": "mineiro",
+      "x": 313,
+      "z": -243,
+      "facing": -1.5,
+      "group": "mina-1"
+    },
+    {
+      "type": "mineiro",
+      "x": 309,
+      "z": -250,
+      "facing": 0,
+      "group": "mina-1"
+    },
+    {
+      "type": "mineiro",
+      "x": 341,
+      "z": -233,
+      "facing": -1.5,
+      "group": "mina-2"
+    },
+    {
+      "type": "mineiro",
+      "x": 343.5,
+      "z": -235,
+      "facing": -1.5,
+      "group": "mina-2"
+    },
+    {
+      "type": "mineiro",
+      "x": 329,
+      "z": -271,
+      "facing": 0,
+      "group": "mina-3"
+    },
+    {
+      "type": "mineiro",
+      "x": 339,
+      "z": -270,
+      "facing": 0,
+      "group": "mina-3"
+    },
+    {
+      "type": "capataz",
+      "x": 334,
+      "z": -280,
+      "facing": 0,
+      "group": "mina-3"
+    },
+    {
+      "type": "encapuzado",
+      "x": -298,
+      "z": -313,
+      "facing": 0.8,
+      "group": "gruta-1"
+    },
+    {
+      "type": "encapuzado",
+      "x": -293.5,
+      "z": -312,
+      "facing": 0,
+      "group": "gruta-1"
+    },
+    {
+      "type": "sentinela",
+      "x": -296,
+      "z": -318,
+      "facing": 0.5,
+      "group": "gruta-1"
+    },
+    {
+      "type": "encapuzado",
+      "x": -409,
+      "z": -130,
+      "facing": 0,
+      "group": "covil-1"
+    },
+    {
+      "type": "encapuzado",
+      "x": -400.5,
+      "z": -129,
+      "facing": 0,
+      "group": "covil-1"
+    },
+    {
+      "type": "encapuzado",
+      "x": -414,
+      "z": -149,
+      "facing": 0.3,
+      "group": "covil-2"
+    },
+    {
+      "type": "encapuzado",
+      "x": -400,
+      "z": -148,
+      "facing": -0.3,
+      "group": "covil-2"
+    },
+    {
+      "type": "sentinela",
+      "x": -406,
+      "z": -162,
+      "facing": 0,
+      "group": "covil-2"
+    },
+    {
+      "type": "encapuzado",
+      "x": -442,
+      "z": -168,
+      "facing": 1.4,
+      "group": "covil-3"
+    },
+    {
+      "type": "encapuzado",
+      "x": -445,
+      "z": -176,
+      "facing": 0.8,
+      "group": "covil-3"
+    },
+    {
+      "type": "encapuzado",
+      "x": -373,
+      "z": -175,
+      "facing": -1.4,
+      "group": "covil-4"
+    },
+    {
+      "type": "sentinela",
+      "x": -368,
+      "z": -170,
+      "facing": -1.4,
+      "group": "covil-4"
+    },
+    {
+      "type": "encapuzado",
+      "x": -437,
+      "z": -205,
+      "facing": 0.6,
+      "group": "covil-5"
+    },
+    {
+      "type": "encapuzado",
+      "x": -416,
+      "z": -190,
+      "facing": 0.2,
+      "group": "covil-6"
+    },
+    {
+      "type": "encapuzado",
+      "x": -402,
+      "z": -190,
+      "facing": -0.2,
+      "group": "covil-6"
+    },
+    {
+      "type": "vespro",
+      "x": -409,
+      "z": -190.5,
+      "facing": 0,
+      "group": "covil-6"
+    },
+    {
+      "type": "encapuzado",
+      "x": -391,
+      "z": 188,
+      "facing": 1.2,
+      "group": "ruinas"
+    },
+    {
+      "type": "encapuzado",
+      "x": -400,
+      "z": 198,
+      "facing": 2.2,
+      "group": "ruinas"
+    },
+    {
+      "type": "capanga",
+      "x": -242,
+      "z": 256,
+      "facing": 0.5,
+      "group": "serraria"
+    },
+    {
+      "type": "capanga",
+      "x": -252,
+      "z": 264,
+      "facing": 1.4,
+      "group": "serraria"
+    },
+    {
+      "type": "capanga",
+      "x": -239,
+      "z": 267,
+      "facing": -1.6,
+      "group": "serraria"
     }
   ]
 }

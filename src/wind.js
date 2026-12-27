@@ -161,6 +161,58 @@ export const wind = {
     }
     return s;
   },
+  // O mesmo que blastAt, para milhares de partículas por quadro: a força de cada onda por distância fica numa tabela
+  // (refeita quando a onda anda) e o ponto só consulta. Só efeitos: corpos e golpes seguem na conta exata.
+  blastFast(x, z, out) {
+    let s = 0;
+    for (const b of this.blasts) {
+      const px = x - b.x, pz = z - b.z, d2 = px * px + pz * pz;
+      let T = b._tab;
+      if (!T || T.age !== b.age) T = this._table(b);
+      if (d2 >= T.r2) continue;
+      const d = Math.sqrt(d2), q = d * T.k, i = q | 0; let f = T.f[i] + (T.f[i + 1] - T.f[i]) * (q - i);
+      if (f === 0) continue;
+      const id = d > 1e-6 ? 1 / d : 1;
+      let nx = px * id, nz = pz * id;
+      if (b.cone > -1.5) { if (d > 0.5) f *= THREE.MathUtils.smoothstep(nx * b.dx + nz * b.dz, b.cone - 0.15, b.cone + 0.05); nx = nx * 0.6 + b.dx * 0.4; nz = nz * 0.6 + b.dz * 0.4; }
+      const v = b.strength * (f > 0 ? f : f * 0.3);
+      if (out) { out.x += nx * v * 6; out.z += nz * v * 6; }
+      s += Math.abs(v);
+    }
+    return s;
+  },
+  // Milhares de pontos de uma vez (pos: x,y,z…): soma o vento das ondas em out (x,z…). Tudo dentro de um laço só: chamar
+  // uma função por partícula criava um número novo na memória a cada conta, e a faxina disso travava quadros.
+  // Só os pontos vivos da vez: i % 4 === tick, ou recém-nascidos (age <= dt).
+  blastBulk(pos, out, n, life, age, tick, dt) {
+    for (const b of this.blasts) {
+      let T = b._tab; if (!T || T.age !== b.age) T = this._table(b);
+      const F = T.f, K = T.k, r2 = T.r2, bx = b.x, bz = b.z, cone = b.cone, ux = b.dx, uz = b.dz, S = b.strength * 6;
+      for (let i = 0; i < n; i++) {
+        if (life[i] < 0 || ((i & 3) !== tick && age[i] > dt)) continue;
+        const px = pos[i * 3] - bx, pz = pos[i * 3 + 2] - bz, d2 = px * px + pz * pz;
+        if (d2 >= r2) continue;
+        const d = Math.sqrt(d2), q = d * K, j = q | 0; let f = F[j] + (F[j + 1] - F[j]) * (q - j);
+        if (f === 0) continue;
+        const id = d > 1e-6 ? 1 / d : 1; let nx = px * id, nz = pz * id;
+        if (cone > -1.5) {
+          if (d > 0.5) { const u = Math.min(1, Math.max(0, (nx * ux + nz * uz - cone + 0.15) / 0.2)); f *= u * u * (3 - 2 * u); }
+          nx = nx * 0.6 + ux * 0.4; nz = nz * 0.6 + uz * 0.4;
+        }
+        const v = S * (f > 0 ? f : f * 0.3);
+        out[i * 2] += nx * v; out[i * 2 + 1] += nz * v;
+      }
+    }
+  },
+  _table(b) {
+    const N = 160, T = b._tab || (b._tab = { f: new Float32Array(N + 2), age: 0, r2: 0, k: 0 });
+    const r = Math.max(0.5, b.sustain ? Math.min(b.radius, this._front(b) + b.width) : this._front(b) + b.width);
+    T.age = b.age; T.r2 = r * r; T.k = N / r;
+    const cone = b.cone; b.cone = -2; // o cone depende do ângulo: entra na consulta
+    for (let i = 0; i <= N; i++) T.f[i] = this._blastF(b, b.x + i * r / N, b.z);
+    T.f[N + 1] = 0; b.cone = cone;
+    return T;
+  },
   update(dt) {
     const u = this.uniforms;
     this._t += dt;

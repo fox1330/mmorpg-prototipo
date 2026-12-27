@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { smoothGL } from '../look/smooth-gl.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { el, num, check, select, text, color, section, button } from './form.js';
 import { normalizeCreature, newCreature, newAttack, normalizeHitbox, slug, safeFile, BEHAVIORS, ANIM_SLOTS } from '../creatures/defaults.js';
 import { createCreatureVisual, loadCreatureAssets, forgetAssets } from '../creatures/view.js';
 import { SUPPORTED } from '../models.js';
+import { SHAPES } from '../creatures/shapes.js';
 
 // ---------------------------------------------------------------------------
 // Editor de criaturas: catálogo (esquerda), pré-visualização 3D (meio), propriedades (direita).
@@ -83,11 +85,11 @@ export function createCreatureTab(E) {
   page.append(left, center, right);
 
   // ---------- cena da pré-visualização ----------
-  let renderer = null, scene, camera, orbit, gizmo, proxy, human, raf = 0, visible = false;
+  let renderer = null, gl = null, scene, camera, orbit, gizmo, proxy, human, raf = 0, visible = false;
   const pc = { st: { pos: new THREE.Vector3(), facing: 0, mode: 'idle', speed: 0, attack: null, deadT: 0, enraged: false }, life: null };
   let visual = null;
   function initScene() {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); gl = smoothGL(renderer);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     scene = new THREE.Scene();
@@ -236,7 +238,7 @@ export function createCreatureTab(E) {
     loop.last = now;
     if (draft) tick(dt);
     orbit.update();
-    renderer.render(scene, camera);
+    if (gl.ready(scene, camera)) renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   }
 
@@ -477,6 +479,7 @@ export function createCreatureTab(E) {
       N(d.look, 'yaw', 'Girar modelo (°)', { min: -180, max: 180, step: 1, hint: 'Se o modelo olha para o lado errado: a seta azul no chão é a frente.', onChange: () => visual?.applyLook() }),
       N(d.look, 'offsetY', 'Subir/descer (m)', { min: -5, max: 5, step: 0.01, onChange: () => visual?.applyLook() }),
       C(d.look, 'inPlace', 'Animar no lugar', { hint: 'Tira o deslocamento das animações (quem move a criatura é a IA). Desligue só se o modelo já for "in place".', onChange: () => loadAssets() }),
+      select(d.look, 'shape', 'Forma pronta (sem modelo)', [['', 'Nenhuma (boneco simples)'], ...Object.entries(SHAPES).map(([k, v]) => [k, v.name])], { onChange: () => { changed(); rebuildVisual?.(); } }),
       color(d.look, 'tint', 'Cor por cima', { allowEmpty: true, onChange: (v) => { visual?.setTint(v); changed(); } }),
     );
     form.append(sm);
@@ -526,6 +529,9 @@ export function createCreatureTab(E) {
       N(d.stats, 'walkSpeed', 'Andando (m/s)', { min: 0, max: 20, step: 0.1 }),
       N(d.stats, 'runSpeed', 'Correndo (m/s)', { min: 0, max: 40, step: 0.1, hint: 'O jogador anda a 4,5 e corre a 8,5.' }),
       N(d.stats, 'turnRate', 'Giro (rad/s)', { min: 0.2, max: 20, step: 0.1 }),
+      N(d.stats, 'str', '💪 Força (pontos)', { min: 0, max: 200, step: 1, hint: 'Cada ponto quebra mais rápido a barra de resistência de quem apanha dela.' }),
+      N(d.stats, 'res', '🛡 Resistência (pontos)', { min: 0, max: 200, step: 1, hint: 'Aumenta a barra de resistência: enquanto ela aguenta, os golpes não travam a criatura.' }),
+      N(d.stats, 'tech', '✴ Técnica (pontos)', { min: 0, max: 200, step: 1, hint: 'Quanto maior, mais os poderes que prendem (Aumento Gravitacional) vencem a Resistência do alvo e mais o Campo Astral aguenta.' }),
       N(d.stats, 'knockResist', 'Resiste a empurrão', { min: 0, max: 1, step: 0.01, hint: '1 = não sai do lugar com golpes e explosões.' }),
       N(d.stats, 'hurtStun', 'Trava ao apanhar (s)', { min: 0, max: 2, step: 0.05, hint: 'Pausa ao levar golpe (bosses não param). 0 = nunca.' }),
       N(d.stats, 'xp', 'XP ao morrer', { min: 0, max: 100000, step: 1 }),

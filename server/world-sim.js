@@ -1,6 +1,7 @@
 import { fakeScene } from './headless.js';
 import { wind } from '../src/wind.js';
 import { createWerewolf } from '../src/werewolf.js';
+import { WEREWOLF_ENABLED } from '../src/werewolf-switch.js';
 import { createWindstorm } from '../src/windstorm.js';
 import { createAnimals } from '../src/animals.js';
 import { createNPCs } from '../src/npcs.js';
@@ -9,7 +10,7 @@ import { createBossSystem } from '../src/bosses/index.js';
 import { createCreatureSystem } from '../src/creatures/index.js';
 
 // ---------------------------------------------------------------------------
-// Mundo vivo de uma sala no servidor: lobisomem, ventania, animais, aldeões e casas.
+// Mundo vivo de uma sala no servidor: lobisomem (desligado: src/werewolf-switch.js), ventania, animais, aldeões e casas.
 // Usa os mesmos módulos do jogo solo (sem desenhar). O navegador recebe o estado
 // (snapshot) e só desenha/anima.
 //
@@ -38,11 +39,11 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
   let time = 0;
   // bosses: o servidor simula (IA, dano, agarrar); os navegadores desenham pelo estado e pelos eventos
   const bosses = createBossSystem({ scene: fakeScene, colliders, health, headless: true, emit,
-    targets: () => players().map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })) });
+    targets: () => players().filter((p) => !p.life.safe).map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })) });
 
   // criaturas do catálogo (editor do admin): pontos fixos no mapa + invocações de teste
   const creatures = createCreatureSystem({ colliders, health, emit,
-    targets: () => players().map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })) });
+    targets: () => players().filter((p) => !p.life.safe).map((p) => ({ id: p.id, life: p.life, fighter: p.fighter, character: p.character })) });
   if (crData) { creatures.setCatalog(crData.catalog); creatures.setSpawns(crData.spawns); }
 
   // ---------- jogadores ----------
@@ -59,6 +60,7 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
   // ---------- vida ----------
   const wolfLife = health.register({
     kind: 'werewolf', typeId: 'werewolf', name: 'Lobisomem', maxHp: health.baseHp('werewolf'), pos: werewolf.state.position,
+    attrs: () => ({ str: health.settings.werewolfStr, res: health.settings.werewolfRes, tech: health.settings.werewolfTech }), // Força e Resistência (combat/poise.js)
     get height() { return werewolf.settings.height; }, radius: 0.6,
     getRoot: () => null, active: () => werewolf.state.loaded,
     knock: (vx, vy, vz) => werewolf.knockback(vx * 0.7, vy * 0.6, vz * 0.7),
@@ -72,6 +74,7 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
     },
   });
   wolfLife.netId = 'w';
+  if (!WEREWOLF_ENABLED) health.unregister(wolfLife); // desligado: não conta como ser vivo (a foto da sala guarda o lugar dele)
   npcs.attachHealth(health);
   animals.attachHealth(health);
   // nomes de rede: aldeões mudam quando a quantidade muda (refeito a cada passo, é barato)
@@ -96,9 +99,12 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
   werewolf.onAttack = (dmg, dx, dz) => {
     const p = wolfTarget;
     if (!p || !p.life.alive) return;
+    if (health.guarded(p.life, wolfLife, dmg)) return; // Campo Astral
+    dmg *= health.might(wolfLife);
     health.damage(p.life, dmg);
-    if (p.life.alive) p.fighter.hurt({ stun: 0.35 }, dx * 7, dz * 7, null);
-    emit({ k: 'wolf', t: p.id, dx: +dx.toFixed(3), dz: +dz.toFixed(3) });
+    const held = p.life.alive && !p.fighter.staggers(dmg, wolfLife); // a barra de resistência aguentou
+    if (p.life.alive && !held) p.fighter.hurt({ stun: 0.35 }, dx * 7, dz * 7, null);
+    emit({ k: 'wolf', t: p.id, ...(held ? { hd: 1 } : {}), dx: +dx.toFixed(3), dz: +dz.toFixed(3) });
   };
 
   // ---------- passo ----------
@@ -113,7 +119,7 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
     {
       const t = windstorm.settings.target;
       const first = players()[0];
-      const at = t === 'jogador' && first ? first.character.position : t === 'lobisomem' && wolfLife.alive ? werewolf.state.position : null;
+      const at = t === 'jogador' && first ? first.character.position : t === 'lobisomem' && WEREWOLF_ENABLED && wolfLife.alive ? werewolf.state.position : null;
       windstorm.update(dt, at, t === 'lobisomem' ? 0.75 + 0.25 * (werewolf.state.moving || 0) : 1);
     }
     destruction.update(dt);
@@ -121,13 +127,14 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
     creatures.update(dt);
     animals.update(dt, { werewolfPos: werewolfPos(), windStrength: wind.current, time });
     const all = players();
+    updateTalk(dt);
     npcs.update(dt, {
       playerPos: (pos) => nearestPlayer(pos, all)?.character.position || null,
       werewolfPos: werewolfPos(), dayState: { night: nightAt(day.time) }, windStrength: wind.current,
       destroyed: destruction.settings.destroyed,
     });
   }
-  const werewolfPos = () => (wolfLife.alive ? werewolf.state.position : null);
+  const werewolfPos = () => (WEREWOLF_ENABLED && wolfLife.alive ? werewolf.state.position : null);
 
   // ---------- estado para os navegadores ----------
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -163,6 +170,8 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
           // criatura de teste na frente de quem pediu
           const d = creatures.defs.get(arg), f = p.character.facing, dist = 4 + d.body.radius * 2, at = p.character.position;
           creatures.spawnTest(arg, { x: at.x + Math.sin(f) * dist, z: at.z + Math.cos(f) * dist }, f + Math.PI);
+        } else if (cmd === 'bossPlay') {
+          for (const b of bosses.list) if (b.life.alive) b.force(arg);
         } else if (cmd === 'bossHurt') {
           const k = Math.min(1, Math.max(0, +arg || 0));
           for (const b of bosses.list) if (b.life.alive) health.damage(b.life, b.life.maxHp * k);
@@ -170,13 +179,23 @@ export function createWorldSim({ colliders, village, health, emit, players, crea
       }
     }
   }
-  // aldeão conversando com alguém fica parado (a conversa é no navegador)
-  const talking = new Map(); // jogador → aldeão
+  // aldeão conversando com alguém fica parado (a conversa é no navegador). Vale enquanto houver alguém com ele:
+  // dois jogadores podem falar com o mesmo; quem cai, morre, se afasta ou passa do tempo é solto aqui.
+  const talking = new Map(); // id do jogador → { i: aldeão, p, t: segundos de conversa }
+  const TALK_MAX = 300, TALK_DIST = 8;
   function talk(p, i, on) {
     const prev = talking.get(p.id);
-    if (prev != null) npcs.setNetTalk(prev, false);
     talking.delete(p.id);
-    if (on && npcs.list[i]) { npcs.setNetTalk(i, true); talking.set(p.id, i); }
+    if (prev) freeTalk(prev.i);
+    if (on && npcs.list[i]) { npcs.setNetTalk(i, true); talking.set(p.id, { i, p, t: 0 }); }
+  }
+  function freeTalk(i) { if (![...talking.values()].some((v) => v.i === i)) npcs.setNetTalk(i, false); }
+  function updateTalk(dt) {
+    for (const [id, v] of talking) {
+      const n = npcs.list[v.i], pos = v.p.character?.position;
+      if (n && !n.dead && !n.hidden && v.p.life?.alive !== false && (v.t += dt) < TALK_MAX && pos && Math.hypot(pos.x - n.pos.x, pos.z - n.pos.z) < TALK_DIST) continue;
+      talking.delete(id); freeTalk(v.i);
+    }
   }
 
   return {

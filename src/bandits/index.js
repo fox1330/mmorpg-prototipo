@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Player } from '../player.js';
-import { terrainHeight, WORLD_HALF } from '../terrain.js';
+import { terrainHeight, WORLD_HALF, WORLD_ZMAX } from '../terrain.js';
 import { createFighterBrain, brainSettings } from '../combat/ai.js';
 import { BANDIT_DEFAULTS, normalizeBandits, applyBanditTypes } from './defaults.js';
 
@@ -39,6 +39,7 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
   stepFighter = false, view = null, settings = banditSettings(), types = banditTypes(), spawns = normalizeBandits(null).spawns }) {
   const S = settings;
   const list = [];
+  let tick = 0;
 
   function make(sp, i) {
     const T = types[sp.type];
@@ -49,7 +50,7 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
     applySize(ch, T.size || 1);
     scene.add(ch.object);
     const b = { i, netId: 'B' + i, type: sp.type, T, sp, home, character: ch, enemy: null, foe: null, deadT: 0, hidden: false,
-      cds: { power: rnd(1, 3) }, calm: 0, announced: false, lost: 0 };
+      cds: { power: rnd(1, 3) }, calm: 0, hurt: 0, lastHp: Infinity, announced: false, lost: 0 };
     const life = health.register({
       kind: 'bandit', typeId: 'bandit:' + sp.type, name: T.name, boss: !!T.boss, noRespawn: true,
       maxHp: T.hp * S.hpMul, getMaxHp: () => types[b.type].hp * S.hpMul, pos: ch.position, body: ch, ownFall: true, maxEssence: 9999,
@@ -63,6 +64,7 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
       },
     });
     life.netId = b.netId;
+    life.attrs = () => types[b.type]; // Força e Resistência (combat/poise.js)
     b.life = life;
     const f = combat.addFighter({ name: T.name, character: ch, life, team: 'bandit', weapon: T.weapon || 'fists' });
     f.netId = b.netId;
@@ -95,7 +97,7 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
       const tp = t.character.position;
       if (Math.hypot(tp.x - b.home.x, tp.z - b.home.z) > S.leash) continue;
       const d = tp.distanceTo(p);
-      const range = b.foe === t || b.called === t ? S.leash : S.aggroRange;
+      const range = b.foe === t || b.called === t || b.hurt > 0 ? S.leash : S.aggroRange; // apanhou de longe: vai atrás
       if (d > range) continue;
       const q = d * (b.foe === t ? 0.6 : 1);
       if (q < bd) { bd = q; best = t; }
@@ -123,6 +125,9 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
     }
     for (const c in b.cds) b.cds[c] = Math.max(0, b.cds[c] - dt);
     L.essence = L.maxEssence;
+    // levou dano (mesmo de longe): está em briga, não se recupera e procura quem bateu
+    if (L.hp < b.lastHp - 0.01) { b.calm = 0; b.hurt = S.healDelay; }
+    b.hurt = Math.max(0, b.hurt - dt);
     f.dmgMul = (T.damage || 0.6) * S.damageMul;
     applySize(ch, T.size || 1);
     ch.runMul = T.speed || 1;
@@ -147,7 +152,7 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
       const tp = tg.character.position;
       const d = Math.hypot(tp.x - ch.position.x, tp.z - ch.position.z);
       if (T.powers?.length && b.cds.power <= 0 && f.state === 'free' && ch.grounded && (!ch.action || ch.action.combat) && tg.fighter?.state !== 'hurt') {
-        const near = { firepalm: [1.5, 6], lshock: [0, 6], windpalm: [1.5, 7], wprison: [4, 16] };
+        const near = { firepalm: [1.5, 6], lshock: [0, 6], windpalm: [1.5, 7], wprison: [4, 16], cp_aumento_gravitacional: [3, 22], cp_orbita_celestial: [0, 7], cp_campo_astral: [0, 14] };
         const ok = T.powers.filter((id) => { const [a, z] = near[id] || [5, 24]; return d >= a && d <= z; });
         if (ok.length && Math.random() < dt * 2) {
           const id = ok[Math.floor(Math.random() * ok.length)];
@@ -155,10 +160,11 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
         }
       }
     } else {
-      // sem briga: volta para o lugar dele e se recupera
+      // sem briga: volta para o lugar dele; só se recupera depois de um tempo em paz
+      b.calm += dt;
       f.target = null; ch.faceTarget = null; ch.speedScale = 1;
       const dx = b.home.x - ch.position.x, dz = b.home.z - ch.position.z, dist = Math.hypot(dx, dz);
-      if (L.hp < L.maxHp) health.heal(L, L.maxHp * S.homeHeal * dt);
+      if (L.hp < L.maxHp && b.calm >= S.healDelay) health.heal(L, L.maxHp * (T.boss ? S.bossHeal : S.homeHeal) * dt);
       if (dist < 0.8 || f.state !== 'free') {
         ch.faceTarget = b.sp.facing || 0;
         out = { input: NO, camYaw: ch.facing + Math.PI };
@@ -169,9 +175,10 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
         out = { input: { ...NO, forward: 1, run: dist > 6 }, camYaw: Math.atan2(-dx, -dz) };
       }
     }
+    b.lastHp = L.hp;
     ch.update(dt, out.input, out.camYaw);
     ch.position.x = THREE.MathUtils.clamp(ch.position.x, -WORLD_HALF, WORLD_HALF);
-    ch.position.z = THREE.MathUtils.clamp(ch.position.z, -WORLD_HALF, WORLD_HALF);
+    ch.position.z = THREE.MathUtils.clamp(ch.position.z, -WORLD_HALF, WORLD_ZMAX);
   }
 
   function revive(b) {
@@ -204,10 +211,17 @@ export function createBandits({ scene, colliders, health, combat, targets = () =
   return {
     settings: S, types, list,
     update(dt) {
-      for (const b of list) {
-        think(b, dt);
-        if (stepFighter) b.fighter.update(dt);
-      }
+      tick++;
+      const T0 = targets();
+      list.forEach((b, i) => {
+        // parado e longe de todo mundo (100 m+): pensa 1 a cada 4 quadros, com o tempo somado (ninguém vê a diferença)
+        const p = b.character.position;
+        b.wait = (b.wait || 0) + dt;
+        if (!b.foe && !b.called && !b.dead && !b.life.held && b.character.grounded && (tick + i) % 4 && !T0.some((t) => { const q = t.character.position; return Math.hypot(q.x - p.x, q.z - p.z) < 100; })) return;
+        const d = Math.min(0.1, b.wait); b.wait = 0;
+        think(b, d);
+        if (stepFighter) b.fighter.update(d);
+      });
       view?.update(dt, list);
     },
     byNetId: (id) => list.find((b) => b.netId === id) || null,

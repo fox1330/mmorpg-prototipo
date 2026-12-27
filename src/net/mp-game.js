@@ -1,4 +1,7 @@
+import { sight } from '../look/sight.js';
+import { setWrist } from '../anim/wrist.js';
 import { RIVAL_ID, RIVAL_LOOK, dressRival } from '../training/rival.js';
+import { DUEL_ID, DUEL_LOOK, dressDuel } from '../training/duel.js';
 import { deathAction as khDeath, jumpAction as khJump, landAction as khLand } from '../bosses/kheigar.js';
 import * as THREE from 'three';
 import { applyCustomPowers } from '../powers/custom/index.js';
@@ -94,6 +97,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     };
   }
   // quests (src/quests/): o servidor conta o progresso e dá a recompensa; daqui só aceitar/entregar/abandonar
+  game.pressUI?.setSend((c) => net.send({ t: 'cmd', s: seq + 1, c })); // cada clique para resistir (combat/press-ui.js)
   quests?.attachNet((c) => net.send({ t: 'cmd', s: seq + 1, c }), (a) => net.send({ t: 'admin', a: 'q:' + a }));
   // personagem (src/character/): o servidor guarda o elemento e mostra a aparência aos outros
   const charOf = new Map(); // id → personagem de cada jogador
@@ -117,6 +121,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       spawn: (type) => net.send({ t: 'admin', a: 'bossSpawn:' + type }),
       clear: () => net.send({ t: 'admin', a: 'bossClear' }),
       hurt: (k) => net.send({ t: 'admin', a: 'bossHurt:' + k }),
+      play: (id) => net.send({ t: 'admin', a: 'bossPlay:' + id }),
     };
     // bandidos (src/bandits/): o servidor simula; o painel manda pedidos
     if (world.bandits) Object.assign(world.bandits.actions, {
@@ -128,6 +133,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       spawn: () => net.send({ t: 'admin', a: 'khSpawn' }),
       clear: () => net.send({ t: 'admin', a: 'khClear' }),
       hurt: (n) => net.send({ t: 'admin', a: 'khHurt', n }),
+      play: (id) => net.send({ t: 'admin', a: 'khPlay', id }),
     };
     // criaturas do editor: catálogo vem na entrada e a cada vez que o admin salva
     if (world.creatures) {
@@ -148,7 +154,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         respawn: () => net.send({ t: 'admin', a: 'crRespawn' }),
       };
     }
-    world.npcs.hooks.onTalk = (n, on) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'talk', i: world.npcs.list.indexOf(n), on } });
+    world.npcs.hooks.onTalk = (n, on) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'talk', i: world.npcs.list.indexOf(n), on, d: 1 } }); // d: conversa com opções (quest "falar com" conta em 'qh')
   }
 
   // ---------- corpo próprio: previsão + correção ----------
@@ -222,6 +228,11 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       buy: (s, id, n = 1) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'buy', s, id, n } }),
       use: (id) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'use', id } }),
     };
+    if (shop.wardrobe) { // roupas (src/wardrobe/): quem confere o dinheiro e o que é de cada um é o servidor
+      const W = shop.wardrobe;
+      W.actions = { buy: (id) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'cloth', id } }), wear: (w) => net.send({ t: 'cmd', s: seq + 1, c: { t: 'wear', r: w.r, w: w.c } }) };
+      const adm = (a) => net.send({ t: 'admin', a }); Object.assign(W.panelActions, { give: (id) => adm('cloth:' + id), giveAll: () => adm('cloth:*'), take: () => adm('cloth:-'), goto: () => teleport({ x: 12.4, z: 504.65 }) });
+    }
     Object.assign(shop.panelActions, { give: (id) => net.send({ t: 'admin', a: 'item:' + id }), goto: () => teleport(shop.spot) });
   }
   // painel (teste): leva o jogador a um lugar (o servidor move o corpo de verdade)
@@ -240,11 +251,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     const BT = s.k === 'b' ? world?.bandits?.types[s.ty] : null;
     const ch = new Player(colliders, {
       position: { x: s.x, z: s.z }, tune: isDummy ? undefined : PLAYER_TUNE,
-      model: BT ? { ...BT.look } : s.id === RIVAL_ID ? RIVAL_LOOK : isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
+      model: BT ? { ...BT.look } : s.id === RIVAL_ID ? RIVAL_LOOK : s.id === DUEL_ID ? DUEL_LOOK : isDummy ? { skinColor: 0xc9a46a, clothColor: 0x8a5a2b, pantsColor: 0x5a4632 } : { clothColor: colorFor(s.id) },
     });
     ch.position.set(s.x, s.y, s.z);
     scene.add(ch.object);
     if (s.id === RIVAL_ID) dressRival(ch.model);
+    else if (s.id === DUEL_ID) dressDuel(ch.model);
     else if (BT) { ch.model.root.scale.setScalar(BT.size || 1); ch.facing = s.f || 0; world.bandits.view.dress({ character: ch, type: s.ty }); }
     else if (isDummy) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.14, 20), new THREE.MeshBasicMaterial({ color: 0xc0392b, side: THREE.DoubleSide }));
@@ -262,7 +274,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       get alive() { return r.life.alive; },
     };
     r.life = health.register({
-      kind: BT ? 'bandit' : isDummy ? 'dummy' : 'rplayer', ...(s.id === RIVAL_ID ? { typeId: 'training:rival' } : BT ? { typeId: 'bandit:' + s.ty, boss: !!BT.boss, noRespawn: true } : {}), name: s.n, maxHp: s.mh, pos: ch.position, height: 1.8 * (BT?.size || 1), radius: isDummy ? 0.45 : 0.4,
+      kind: BT ? 'bandit' : isDummy ? 'dummy' : 'rplayer', ...(s.id === RIVAL_ID ? { typeId: 'training:rival' } : s.id === DUEL_ID ? { typeId: 'training:kaede' } : BT ? { typeId: 'bandit:' + s.ty, boss: !!BT.boss, noRespawn: true } : {}), name: s.n, maxHp: s.mh, pos: ch.position, height: 1.8 * (BT?.size || 1), radius: isDummy ? 0.45 : 0.4,
       getRoot: () => ch.object, ownFall: true,
       knock() {}, // empurrão: o servidor calcula
       onDeath() {
@@ -271,6 +283,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       onRevive() { ch.action = null; ch.object.rotation.x = 0; ch.object.visible = true; },
     });
     r.life.netId = s.id;
+    r.life.figure = ch; // corpo só desenhado (combat/press.js: weigh)
     r.life.hp = s.hp;
     if (!s.al) { r.life.alive = false; r.life.hp = 0; }
     if (!isDummy) {
@@ -294,7 +307,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     scene.add(ch.object);
     ch.sizeMul = KH?.settings.size || 1.35;
     forms?.set(ch, 'tiger', { quiet: true });
-    const weapons = createWeaponHolder(ch.model, { start: s.w || 'fists' });
+    const weapons = createWeaponHolder(ch.model, { start: s.w || 'khclaws', owned: ['khclaws', 'khblade'] });
     const r = { id: s.id, kind: 'k', name: s.n, ch, weapons, buf: [], stanceW: 0, tag: null };
     r.fighter = {
       netId: s.id, character: ch, weapons, state: 'free', move: null, moveId: null, moveT: 0, target: null, hitStreak: 0,
@@ -309,11 +322,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       onDeath() { ch.playAction(khDeath()); },
     });
     r.life.netId = s.id;
+    r.life.figure = ch; // corpo só desenhado (combat/press.js: weigh)
     r.life.hp = s.hp;
     r.life.enraged = !!s.rg;
     if (!s.al) { r.life.alive = false; r.life.hp = 0; }
     remotes.set(s.id, r);
-    KH?.view.dress({ character: ch, life: r.life });
+    KH?.view.dress({ character: ch, life: r.life, fighter: r.fighter });
     for (const ev of khPending.get(s.id) || []) KH?.view.event(ev, ch);
     khPending.delete(s.id);
     return r;
@@ -360,8 +374,10 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       if (r.life.alive) health.setHp(r.life, s.hp, s.mh); else r.life.maxHp = s.mh;
       if (s.al && !r.life.alive) health.revive(r.life);
       r.name = s.n;
+      r.life.pf = s.pf ?? null; // barra de resistência
       if (r.kind === 'k') { r.life.enraged = !!s.rg; if (KH) r.ch.sizeMul = KH.settings.size; }
     }
+    for (const id of m.far || []) seen.add(id); // longe daqui: continua existindo, só não veio nesta foto
     for (const id of [...remotes.keys()]) if (!seen.has(id)) dropRemote(id);
     // mundo: criaturas (interpoladas no quadro), casas e vida
     if (world && m.w) {
@@ -392,6 +408,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (me.alive) health.setHp(me, s.hp, s.mh); else me.maxHp = s.mh;
     if (s.al && !me.alive) health.revive(me);
     playerFighter.hitStreak = s.sk;
+    me.pf = s.pf ?? null; // barra de resistência
     // essência: a do servidor (logo depois de lançar, a foto ainda pode ser de antes do gasto)
     if (s.em != null) {
       me.maxEssence = s.em;
@@ -449,7 +466,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       B.onEvent(ev);
       if (ev.t !== myId || !b) continue;
       // reações do meu corpo (o servidor já aplicou o dano)
-      if (ev.e === 'hurt' && me.alive) { playerFighter.hurt({ stun: ev.st, heavy: true, up: ev.up }, ev.kx, ev.kz, null); game.shake?.impulse(0.6); }
+      if (ev.e === 'hurt' && me.alive) { if (!ev.hd) playerFighter.hurt({ stun: ev.st, heavy: true, up: ev.up }, ev.kx, ev.kz, null); game.shake?.impulse(0.6); }
       else if (ev.e === 'grab' && me.alive) b.grabber.take(player, { life: me, fighter: playerFighter });
       else if (ev.e === 'drop') b.grabber.drop({ x: 0, y: -30, z: 0 });
     }
@@ -460,7 +477,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     if (!C) return;
     C.onEvent(ev);
     if (ev.t !== myId) return;
-    if (ev.e === 'hurt' && me.alive) { playerFighter.hurt({ stun: ev.st, heavy: ev.st > 0.5, up: ev.up }, ev.kx, ev.kz, null); game.shake?.impulse(0.4); }
+    if (ev.e === 'hurt' && me.alive) { if (!ev.hd) playerFighter.hurt({ stun: ev.st, heavy: ev.st > 0.5, up: ev.up }, ev.kx, ev.kz, null); game.shake?.impulse(0.4); }
   }
   function onEvent(ev) {
     switch (ev.k) {
@@ -509,7 +526,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
               if (a) playerFighter.dodge(player.position.x - a.x, player.position.z - a.z);
             }
           } else if (ev.e === 'slamHit' && me.alive) playerFighter.hurt({ stun: CS.slamStun, heavy: true, clip: 'knockdown' }, 0, 0, att);
-          else if (ev.e === 'throwHit' && me.alive) playerFighter.hurt({ stun: CS.throwStun, heavy: true, clip: 'knockdown', up: CS.throwUp, decay: 2.2 }, v?.x || 0, v?.z || 0, att);
+          else if (ev.e === 'throwHit' && me.alive) playerFighter.hurt({ stun: ev.st ?? CS.throwStun, heavy: true, clip: 'knockdown', up: ev.st != null ? v?.y || 0 : CS.throwUp, decay: ev.dc ?? 2.2 }, v?.x || 0, v?.z || 0, att);
         }
         if (ev.a === myId) {
           // eu agarrei: o servidor confirmou (ou soltou sem eu pedir)
@@ -550,12 +567,20 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         break;
       }
       case 'slow': if (ev.t === myId) applySlow(me, +ev.v || 1, (+ev.s || 0.3) + 0.15); break; // um poder me deixou lento
+      case 'press': { // um poder me esmaga contra o chão (combat/press.js): quanto já resisti
+        if (ev.t !== myId) break;
+        if (ev.e) { me.press = null; player.weighT = 0; history.clear(); break; }
+        const v = +ev.v || 0, was = me.press;
+        me.press = { hard: +ev.h || 1, max: +ev.m || 0, loose: !!ev.f, seal: !!ev.q, budget: was?.budget ?? 3, left: +ev.l || 0, v: was ? was.v + (v - was.v) * 0.5 : v };
+        if (ev.w) player.weighT = 0.35;
+        break;
+      }
       case 'cast': {
         // poder de outro jogador: desenha aqui (o meu já foi desenhado na hora)
         const r = remotes.get(ev.a);
         if (ev.a === myId || !r || !powers) return;
         powers.castRemote(ev.id, { caster: r.ch, casterLife: r.life, aim: ev.aim, dir: ev.dir,
-          scale: Array.isArray(ev.b) ? { dmg: +ev.b[0] || 1, size: +ev.b[1] || 1 } : null });
+          scale: Array.isArray(ev.b) ? { dmg: +ev.b[0] || 1, size: +ev.b[1] || 1, pu: !!ev.b[2] } : null });
         break;
       }
       case 'prog': {
@@ -564,9 +589,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         else { const r = remotes.get(ev.t); if (r) r.life.level = ev.p?.lv | 0; }
         break;
       }
+      case 'explore': if (ev.t === myId) game.onExplore?.(ev); break; // lugares, baús e corridas (src/explore/)
+      case 'gym': if (ev.t === myId) game.onGym?.(ev); break; // Centro de Treino: ponto ganho e luta com a Mestra Kaede
       case 'tree': skillTree?.setData(ev.d, true); break; // árvore de habilidades do servidor (assets/skilltree/tree.json)
       case 'bd': world?.bandits?.view.event(ev, myId, (id) => remotes.get(id)?.type); break; // bandido: título do mini chefe e recompensa
       case 'shop': if (ev.t === myId) shop?.onResult(ev); break; // resposta da loja
+      case 'cloth': if (ev.t === myId) shop?.wardrobe?.onResult(ev); break; // roupa comprada ou trocada
       case 'quest': if (!ev.t || ev.t === myId) quests?.applyNet(ev); break; // d: definições (todos) · q: estado (meu)
       case 'char': { // aparência de outro jogador
         if (ev.a === myId || !ev.c) break;
@@ -601,7 +629,9 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         const r = remotes.get(ev.a);
         if (r && ev.e === 'jump') r.ch.playAction(khJump(+ev.d || 1.6));
         if (r && ev.e === 'land') r.ch.playAction(khLand(+ev.d || 0.9));
-        if (r) KH?.view.event(ev, r.ch);
+        if (ev.e === 'hurt') { // fogo dele me acertou (o servidor já aplicou o dano)
+          if (ev.t === myId && me.alive) { if (!ev.hd) playerFighter.hurt({ stun: ev.st, heavy: ev.st > 0.5, up: ev.up }, ev.kx, ev.kz, null); game.shake?.impulse(0.4); }
+        } else if (r) KH?.view.event(ev, r.ch);
         else if (ev.e === 'spawn') khPending.set(ev.a, [ev]);
         break;
       }
@@ -617,7 +647,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
       }
       case 'wolf': {
         // o lobisomem me acertou (no servidor): o corpo reage igual
-        if (ev.t === myId && me.alive) { playerFighter.hurt({ stun: 0.35 }, ev.dx * 7, ev.dz * 7, null); game.shake?.impulse(0.5); }
+        if (ev.t === myId && me.alive && !ev.hd) { playerFighter.hurt({ stun: 0.35 }, ev.dx * 7, ev.dz * 7, null); game.shake?.impulse(0.5); }
         break;
       }
       case 'join': toast(`${ev.n} entrou na sala`); break;
@@ -716,6 +746,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     f.moveT = s.mt + Math.max(0, rt - B.tm);
     f.target = s.tg ? lifeOf(s.tg) : null;
     // animação: locomoção + clip do servidor (ou pose local: morte, poder)
+    ch.netClip = null;
     if (!r.life.alive || (ch.action && !ch.action.clip)) {
       ch.flying ? ch.animateFlying(dt) : ch.animate(dt);
       ch.applyAction(dt);
@@ -723,12 +754,14 @@ export function createMultiplayer({ net, joined, me: account, game }) {
     } else {
       ch.flying ? ch.animateFlying(dt) : ch.animate(dt);
       const tr = ch.model.torso.rotation, kd = 1 - Math.exp(-10 * dt);
-      tr.y -= tr.y * kd; tr.z -= tr.z * kd;
+      if (!ch.flying) { tr.y -= tr.y * kd; tr.z -= tr.z * kd; } // voando, o tronco rola nas curvas (anim/flight.js)
       const a = s.a;
       const clip = a && CLIPS[a[0]];
       if (ch.model._tilt) { ch.model._tilt = false; ch.object.rotation.x = 0; } // pose que tomba (derrubado)
       if (clip) {
+        if (ch.flying && ch.model.elbowL) { ch.model.elbowL.rotation.z = ch.model.elbowR.rotation.z = 0; setWrist(ch.model, 0); } // golpe no ar: cotovelos e mãos do golpe
         const t = Math.min(a[2], a[1] + Math.max(0, rt - B.tm));
+        ch.netClip = { clip: a[0], t, dur: a[2] }; // o corpo do Kheigar lê daqui (bosses/kh/rig.js)
         const w = Math.max(0, Math.min(1, t / Math.max(0.01, a[3]), (a[2] - t) / Math.max(0.01, a[4])));
         applyPose(ch.model, sampleClip(clip, t / a[2]), w);
       } else {
@@ -744,11 +777,12 @@ export function createMultiplayer({ net, joined, me: account, game }) {
         hr.x += (g - hr.x) * (1 - Math.exp(-12 * dt)); hr.y *= 0.8; hr.z *= 0.8;
       }
     }
+    if (ch.weighT > 0 || ch.pressK > 0.01) { ch.weighT = Math.max(0, (ch.weighT || 0) - dt); ch.pressPose(dt); } // esmagado por um poder
     // nome em cima da cabeça
     if (r.tag) {
       tmp.copy(ch.position); tmp.y += 2.15;
-      tmp.project(camera);
-      const vis = tmp.z < 1 && Math.abs(tmp.x) < 1.2 && Math.abs(tmp.y) < 1.2 && camera.position.distanceTo(ch.position) < 80;
+      const seesIt = sight.sees(r, camera.position, tmp); tmp.project(camera);
+      const vis = seesIt && tmp.z < 1 && Math.abs(tmp.x) < 1.2 && Math.abs(tmp.y) < 1.2 && camera.position.distanceTo(ch.position) < 80;
       r.tag.style.display = vis ? 'block' : 'none';
       if (vis) {
         r.tag.style.left = (tmp.x * 0.5 + 0.5) * innerWidth + 'px';
@@ -797,7 +831,7 @@ export function createMultiplayer({ net, joined, me: account, game }) {
   }
 
   return {
-    net, remotes, stats, netStats, beginFrame, endFrame,
+    net, remotes, stats, netStats, beginFrame, endFrame, cmd: (c) => net.send({ t: 'cmd', s: seq + 1, c }),
     get role() { return role; },
     get seq() { return seq; },
     // boneco de treino (para o painel): configurações sincronizadas + botões que vão para o servidor

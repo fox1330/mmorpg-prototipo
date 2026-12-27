@@ -64,6 +64,7 @@ export function createForms({ fx = null, shake = null, headless = false } = {}) 
         if (o.userData.base) o.visible = !id;
         else if (o.userData.form) o.visible = o.userData.form === id;
       });
+      body.model.weaponHolder?.refit?.(); // corpo maior ou menor: a arma guardada encosta de novo
     }
     if (headless || quiet || !fx) { s.cur = scaleOf(id, body); s.pop = 0; applyScale(body, s, s.cur); }
     else { s.pop = 1; burst(body, id); if (id) roarPose(body); }

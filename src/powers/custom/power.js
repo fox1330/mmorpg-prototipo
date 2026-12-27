@@ -1,6 +1,8 @@
+import { capK, sizeCap, dmgCap, growVal, growSize, growDmg, canGrow, HOLD_CAP_KEYS } from '../scale.js';
 import * as THREE from 'three';
-import { terrainHeight } from '../../terrain.js';
-import { pushOut, nearby, topOf, solidAt } from '../../collision.js';
+import { terrainHeight, terrainHeightFast } from '../../terrain.js';
+import { pushOut, topOf, solidAt } from '../../collision.js';
+import { shotColliders, shieldPush } from '../../world/shield.js';
 import { powerMesh, GEO } from './shader.js';
 import { explosionCfg } from '../explosion.js';
 import { createHold } from '../../combat/hold.js';
@@ -9,8 +11,12 @@ import { createLayers } from './layers.js';
 import { createEvents } from './events.js';
 import { castGame, gameSettings, baseOf } from './game.js';
 import { orbKind } from './orb.js';
+import { gravityKind } from './gravity.js';
+import { orbitKind } from './orbit.js';
+import { fieldKind } from './field.js';
 import { seeded } from '../fire/kit.js';
 import { applySlow } from '../../combat/slow.js';
+import { techOf, techEff } from '../../combat/duel.js';
 
 // ---------------------------------------------------------------------------
 // Um poder criado no editor vira um poder normal do jogo (powers.register):
@@ -22,6 +28,7 @@ import { applySlow } from '../../combat/slow.js';
 //         nova        onda que cresce em volta de quem lançou
 //         strike      coluna que cai do céu no ponto mirado
 //         beam        feixe da mão até onde bate, acertando de tempos em tempos
+//         gravity (gravity.js), orbit (orbit.js), field (field.js): os do elemento Cósmico
 //         cone, grab, vortex (abaixo) · orb (orb.js) · game = poder original do jogo (game.js)
 // Por cima do tipo: camadas (layers.js), eventos (events.js), gasto contínuo (upkeep), animação (anim).
 // Emissores de partículas: charge (na mão, carregando), trail (rastro / corpo do poder),
@@ -107,7 +114,7 @@ const POSES = {
   none: () => () => {},
 };
 // tipos que já duram enquanto a tecla está apertada (não usam "segurar para carregar")
-const HOLD_KINDS = ['beam', 'vortex', 'orb', 'grab', 'spray', 'game'];
+const HOLD_KINDS = ['beam', 'vortex', 'orb', 'grab', 'spray', 'gravity', 'orbit', 'field', 'game'];
 
 // orig = poder do jogo que este substitui (def.replaces): fica no lugar dele (tecla, família, nível)
 // sem poder do jogo no id (ex.: as técnicas de fogo, que só existem no editor): o id diz família e nível
@@ -117,7 +124,8 @@ export function makeCustomPower(def, orig = null) {
   const settings = {};
   for (const [k, v] of Object.entries(def)) if (typeof v === 'number' || typeof v === 'boolean') settings[k] = v;
   delete settings.slot; delete settings.enabled;
-  if (def.kind === 'game') { for (const k of Object.keys(settings)) delete settings[k]; Object.assign(settings, gameSettings(def), { upkeep: def.upkeep }); }
+  if (def.kind === 'game') { for (const k of Object.keys(settings)) delete settings[k]; Object.assign(settings, gameSettings(def), { upkeep: def.upkeep, maxSizeK: def.maxSizeK, maxDmgK: def.maxDmgK, maxSizePuK: def.maxSizePuK, maxDmgPuK: def.maxDmgPuK }); }
+  if (!canGrow(def)) for (const k of HOLD_CAP_KEYS) delete settings[k]; // teto "ao segurar" só em quem carrega ou cresce
   return {
     id: def.replaces || def.id, name: def.name, icon: def.icon, element: orig?.element || def.element, slot: orig?.slot ?? def.slot, custom: true, def, settings,
     ...(orig ? { family: orig.family, tier: orig.tier, hidden: orig.hidden, replaced: orig } : tierOf(def.replaces)),
@@ -149,13 +157,14 @@ function castCustom(def, ctx, s0) {
   // soltar (ou chegar ao máximo) lança. Rede: servidor → navegadores { ch: carga 0..1 }
   let holding = CH, chargeK = 0, shift = 0, act0 = null;
   const base0 = CH ? { ...s } : null;
+  const REF = gs || def; // valores normais, sem Power Up: os tetos contam a partir deles
   const CH_DMG = ['power', 'damage', 'force', 'zonePower', 'burst'], CH_SIZE = ['radius', 'size', 'width', 'area'];
   function chargeTo(k) {
     chargeK = k;
     const mp = 1 + (base0.chargePower - 1) * k, ms = 1 + (base0.chargeSize - 1) * k;
-    for (const x of CH_DMG) if (typeof base0[x] === 'number') s[x] = base0[x] * mp;
-    for (const x of CH_SIZE) if (typeof base0[x] === 'number') s[x] = base0[x] * ms;
-    if (def.kind === 'cone') s.range = base0.range * ms;
+    for (const x of CH_DMG) if (typeof base0[x] === 'number') s[x] = growDmg(base0[x], mp, REF[x], s);
+    for (const x of CH_SIZE) if (typeof base0[x] === 'number') s[x] = growSize(base0[x], ms, REF[x], s);
+    if (def.kind === 'cone') s.range = growSize(base0.range, ms, REF.range, s);
   }
   function letGo(k = chargeK) {
     if (!holding) return;
@@ -271,18 +280,20 @@ function castCustom(def, ctx, s0) {
   }
 
   // ponto encostando em algum ser vivo (menos quem lançou): vale no servidor e no navegador
-  function touchesBody(p, pad, skip = null) {
-    const list = ctx.world.health?.entities;
+  function touchesBody(p, pad, skip = null, only = null) {
+    const list = only || ctx.world.health?.entities;
     if (!list) {
       for (const q of ctx.world.targets?.() || []) if (Math.abs(p.x - q.x) < 0.6 + pad && Math.abs(p.z - q.z) < 0.6 + pad && p.y > q.y - 0.2 && p.y < q.y + 2.2) return true;
       return false;
     }
     for (const e of list) {
-      if (e === ctx.self || !e.alive || (e.active && !e.active())) continue;
+      // a distância primeiro: é a conta mais barata e descarta quase todos
+      const r = (e.radius || 0.4) + pad, dx = p.x - e.pos.x, dz = p.z - e.pos.z;
+      if (dx * dx + dz * dz >= r * r || p.y <= e.pos.y - 0.2 || p.y >= e.pos.y + (e.height || 1.8) + 0.2) continue;
+      if (e === ctx.self || !e.alive || e.safe || (e.active && !e.active())) continue;
       if (e.kind === 'player' && ctx.self === undefined) continue;
-      const r = (e.radius || 0.4) + pad;
       if (skip && skip.has(e)) continue;
-      if ((p.x - e.pos.x) ** 2 + (p.z - e.pos.z) ** 2 < r * r && p.y > e.pos.y - 0.2 && p.y < e.pos.y + (e.height || 1.8) + 0.2) return e;
+      return e;
     }
     return false;
   }
@@ -315,7 +326,7 @@ function castCustom(def, ctx, s0) {
     const list = ctx.world.health?.entities, found = [];
     if (list) {
       for (const e of list) {
-        if (e === ctx.self || !e.alive || (e.active && !e.active())) continue;
+        if (e === ctx.self || !e.alive || e.safe || (e.active && !e.active())) continue;
         const d = Math.hypot(e.pos.x - at.x, e.pos.z - at.z);
         if (d < s.chainRange && d > 0.5) found.push({ d, p: new THREE.Vector3(e.pos.x, e.pos.y + (e.height || 1.8) * 0.55, e.pos.z) });
       }
@@ -335,12 +346,23 @@ function castCustom(def, ctx, s0) {
   }
 
   // primeiro ponto (corpo ou chão) na linha da mira de agora, até "max" metros do corpo
-  const _ah = new THREE.Vector3();
+  const _ah = new THREE.Vector3(), nearRay = [];
+  // só quem está perto da linha entra na busca passo a passo (antes: todos os seres do mundo a cada meio metro)
+  function rayBodies(r, d0, max) {
+    nearRay.length = 0;
+    const list = ctx.world.health?.entities; if (!list) return null;
+    for (const e of list) {
+      const x = e.pos.x - r.origin.x, z = e.pos.z - r.origin.z, hh = r.dir.x * r.dir.x + r.dir.z * r.dir.z;
+      const k = hh > 1e-6 ? Math.max(d0, Math.min(d0 + max, (x * r.dir.x + z * r.dir.z) / hh)) : d0, dx = x - r.dir.x * k, dz = z - r.dir.z * k, q = (e.radius || 0.4) + 0.4;
+      if (dx * dx + dz * dz < q * q) nearRay.push(e);
+    }
+    return nearRay;
+  }
   function aimHit(max, out) {
-    const r = ctx.aimRay(), d0 = Math.max(0, _ah.subVectors(body.position, r.origin).dot(r.dir)) + 1;
+    const r = ctx.aimRay(), d0 = Math.max(0, _ah.subVectors(body.position, r.origin).dot(r.dir)) + 1, bodies = rayBodies(r, d0, max);
     for (let d = d0; ; d += 0.5) {
       _ah.copy(r.origin).addScaledVector(r.dir, d);
-      if (d >= d0 + max || _ah.y < ground(_ah.x, _ah.z) || (d > d0 + 0.5 && touchesBody(_ah, 0.3))) return out.copy(_ah);
+      if (d >= d0 + max || (_ah.y < terrainHeightFast(_ah.x, _ah.z) + 3 && _ah.y < ground(_ah.x, _ah.z)) || (d > d0 + 0.5 && (!bodies || bodies.length) && touchesBody(_ah, 0.3, null, bodies))) return out.copy(_ah);
     }
   }
 
@@ -353,9 +375,9 @@ function castCustom(def, ctx, s0) {
   }
   // boost: explosão maior (ex.: mergulho do salto) · zone: false = sem área em chamas (a chuva faz uma só)
   function impact(at, k = 1, { boost = 1, zone = true } = {}) {
-    const R = s.radius * boost;
+    const R = growVal(s.radius, boost, REF.radius, sizeCap(s)); // mergulho maior: dentro do teto
     if (k >= 1) EV?.fire('impact', at);
-    hit({ center: at, radius: R, power: s.power * k * boost, force: s.force * Math.max(0.3, k) * Math.sqrt(boost), damage: s.damage * k * boost, status: def.status === 'none' ? null : def.status,
+    hit({ center: at, radius: R, power: growVal(s.power, k * boost, REF.power, dmgCap(s)), force: s.force * Math.max(0.3, k) * Math.sqrt(boost), damage: growVal(s.damage, k * boost, REF.damage, dmgCap(s)), status: def.status === 'none' ? null : def.status,
       burn: def.status !== 'none', burnTime: s.burnTime, sphere: true, element, up: 4 + s.launch });
     if (k >= 1 && zone && s.zoneTime > 0) addZone(at, R * s.zoneSize);
     if (s.wind > 0 && k >= 1 && def.explosion === 'none') ctx.blast({ x: at.x, y: at.y, z: at.z, radius: R * 2, strength: s.wind, speed: 40, duration: 1, width: 8 });
@@ -415,7 +437,7 @@ function castCustom(def, ctx, s0) {
       function collides(p, sh) {
         if (p.y < ground(p.x, p.z) + s.size * 0.4) { p.y = ground(p.x, p.z) + 0.3; return 'ground'; }
         if (sh.traveled < 1.5) return false;
-        for (const c of nearby(ctx.world.colliders || [], p.x, p.z, 1.5)) {
+        for (const c of shotColliders(ctx.world.colliders || [], p.x, p.z, 1.5)) {
           if (c === body.selfCollider || !solidAt(c, p.y)) continue;
           tmp.copy(p);
           if (pushOut(tmp, s.size * 0.6, c)) { sh.wallN = tmp2.subVectors(tmp, p).setY(0).clone(); return 'wall'; }
@@ -434,7 +456,7 @@ function castCustom(def, ctx, s0) {
       // alvo mais perto à frente (perseguir)
       function seek(sh) {
         let best = null, bd = s.homingRange;
-        const list = ctx.world.health ? ctx.world.health.entities.filter((e) => e !== ctx.self && e.alive && (!e.active || e.active()) && !skips(e) && !sh.skip.has(e)).map((e) => _v.set(e.pos.x, e.pos.y + (e.height || 1.8) * 0.5, e.pos.z).clone())
+        const list = ctx.world.health ? ctx.world.health.entities.filter((e) => e !== ctx.self && e.alive && !e.safe && (!e.active || e.active()) && !skips(e) && !sh.skip.has(e)).map((e) => _v.set(e.pos.x, e.pos.y + (e.height || 1.8) * 0.5, e.pos.z).clone())
           : (ctx.world.targets?.() || []).map((q) => new THREE.Vector3(q.x, q.y + 0.9, q.z));
         for (const q of list) { const d = q.distanceTo(sh.pos); if (d < bd && tmp2.subVectors(q, sh.pos).dot(sh.vel) > -0.2 * d * sh.vel.length()) { bd = d; best = q; } }
         return best;
@@ -781,7 +803,7 @@ function castCustom(def, ctx, s0) {
     function pick() {
       const r = ctx.aimRay();
       const start = Math.max(0, tmp.subVectors(body.position, r.origin).dot(r.dir));
-      const list = H ? H.entities.filter((e) => e !== ctx.self && e.alive && (!e.active || e.active()) && !e.held && !e.fixed && !e.body?.heldBy && (!e.boss || def.bosses)).map(cand)
+      const list = H ? H.entities.filter((e) => e !== ctx.self && e.alive && !e.safe && (!e.active || e.active()) && !e.held && !e.fixed && !e.body?.heldBy && (!e.boss || def.bosses)).map(cand)
         : (ctx.world.targets?.() || []).map((q) => ({ e: null, h: 1.8, r: 0.4, p: new THREE.Vector3(q.x, q.y + 0.9, q.z) }));
       let best = null, bestA = Infinity;
       for (const c of list) {
@@ -921,7 +943,7 @@ function castCustom(def, ctx, s0) {
       if (tick) dmgT = 0;
       if (!H) { if (tick) ctx.hit({ center: _p.copy(pos).add({ x: 0, y: 1, z: 0 }), radius: s.radius * k, power: 0, force: 0, damage: 0, burn: false }); return; }
       for (const e of H.entities) {
-        if (e === ctx.self || !e.alive || (e.active && !e.active()) || skips(e)) continue;
+        if (e === ctx.self || !e.alive || e.safe || (e.active && !e.active()) || skips(e)) continue;
         const dx = e.pos.x - pos.x, dz = e.pos.z - pos.z, d = Math.hypot(dx, dz);
         const R = s.radius * k + (e.radius || 0.4);
         if (d > R || e.pos.y - pos.y > s.height * 0.6) continue;
@@ -975,7 +997,7 @@ function castCustom(def, ctx, s0) {
             heading.set(Math.sin(na), 0, Math.cos(na));
             pos.addScaledVector(heading, Math.min(s.speed * dt * (0.3 + 0.7 * k) * Math.max(0.25, Math.cos(diff)), dist));
           }
-          clampD(pos);
+          clampD(pos); shieldPush(pos, s.radius * 0.3);
         }
         if (mirror) pos.lerp(_p.set(srv.x, pos.y, srv.z), 1 - Math.exp(-dt * 3));
         else if ((netT -= dt) <= 0 && !released) { netT = 0.25; ctx.net({ p: [+pos.x.toFixed(2), +pos.z.toFixed(2)] }); }
@@ -1016,8 +1038,8 @@ function castCustom(def, ctx, s0) {
   const slowT = new WeakMap();
   const P = {
     handOff: () => { if (handLight) handLight.t = handLight.dur; }, // apaga a luz da mão
-    def, ctx, s, K, fx, vis, body, look, hand, ground, mirror, element, exElement, skips, castPoint, charging, holdPose, endPose, aimAt, hit, light, emit,
-    quality, grow: () => 1, size: () => msize, dmgK: () => (def.power > 0 && !GAME ? s.power / def.power : 1), layers: () => LY,
+    def, ctx, s, K, fx, vis, body, look, hand, ground, mirror, element, exElement, skips, castPoint, charging, holdPose, endPose, aimAt, hit, light, emit, mark,
+    quality, grow: () => 1, size: () => msize, dmgK: () => capK((def.power > 0 && !GAME ? s.power / def.power : 1) * (1 + techOf(ctx.self) * (s.techDmg || 0)), dmgCap(s)), eff: () => (s.techSave > 0 ? techEff(ctx.self, s) : 1), layers: () => LY,
     emitters: (name) => (vis ? ems.filter((x) => (name ? x.em.name === name : x.em.when === 'event')) : []),
     burst: (when, at, k) => burst(when === 'impact' ? impacts : charges, at, at, k),
     stream: (when, dt, at, dir) => stream(when === 'trail' ? trails : charges, dt, (o) => o.copy(at), dir, at),
@@ -1031,14 +1053,14 @@ function castCustom(def, ctx, s0) {
       if (ctx.world.onSlow && now - (slowT.get(e) || 0) > 200) { slowT.set(e, now); ctx.world.onSlow(e, k, time); }
     },
     hitsWall(p, r) {
-      for (const c of nearby(ctx.world.colliders || [], p.x, p.z, r + 1.5)) {
+      for (const c of shotColliders(ctx.world.colliders || [], p.x, p.z, r + 1.5)) {
         if (c === body.selfCollider || !solidAt(c, p.y, r)) continue;
         _v.copy(p);
         if (pushOut(_v, r * 0.6, c)) return true;
       }
       return false;
     },
-    finish() { if (KI.release) KI.release(); else if (!GAME) over = true; },
+    finish() { if (KI.finish) KI.finish(); else if (KI.release) KI.release(); else if (!GAME) over = true; },
   };
   api = P;
   let over = false, dry = false;
@@ -1046,6 +1068,9 @@ function castCustom(def, ctx, s0) {
   const EV = def.events.length ? createEvents(P) : null;
 
   kinds.orb = () => orbKind(P);
+  kinds.gravity = () => gravityKind(P);
+  kinds.orbit = () => orbitKind(P);
+  kinds.field = () => fieldKind(P);
 
   // Jato contínuo (Lança-chamas): enquanto a tecla fica apertada (até a Duração) as chamas saem da mão na
   // direção da mira e acertam tudo no caminho até o alcance (atravessa). Para em paredes e no chão.
@@ -1055,7 +1080,7 @@ function castCustom(def, ctx, s0) {
     const dir = new THREE.Vector3().copy(aimPt).sub(hand).normalize(), end = new THREE.Vector3(), flat = look.clone(), q = new THREE.Vector3();
     let on = false, released = false, life = 0, tickT = 0, netT = 0, far = null, glow = null, len = s.range;
     const heatK = () => (s.heatTime > 0 ? Math.min(1, life / s.heatTime) : 0);
-    const reach = () => s.range * (1 + 0.35 * heatK());
+    const reach = () => growSize(s.range, 1 + 0.35 * heatK(), def.range, s);
     function trace(dt) {
       castPoint();
       const r = far && ctx.self !== ctx.world.playerLife ? null : ctx.aimRay();
@@ -1073,10 +1098,10 @@ function castCustom(def, ctx, s0) {
       end.copy(hand).addScaledVector(dir, len);
     }
     function burnTick() {
-      const got = new Set(), mul = 1 + (s.heatMax - 1) * heatK(), tan = Math.tan(THREE.MathUtils.degToRad(Math.min(80, s.angle) / 2));
+      const got = new Set(), mul = growDmg(s.power, 1 + (s.heatMax - 1) * heatK(), def.power, s) / (s.power || 1), tan = Math.tan(THREE.MathUtils.degToRad(Math.min(80, s.angle) / 2));
       for (let d = 1; d <= len + 0.5; d += 1.5) {
         hit({ center: q.copy(hand).addScaledVector(dir, Math.min(d, len)), radius: s.width * 0.5 + d * tan, power: s.power * s.tick * mul, force: s.force, damage: s.damage * s.tick * mul,
-          dir: flat, sphere: true, up: 0.5 + s.launch, status: def.status === 'none' ? null : def.status, burn: def.status !== 'none', burnTime: s.burnTime, element,
+          dir: flat, sphere: true, touch: d + 1.5 > len + 0.5, up: 0.5 + s.launch, // touch: a ponta das chamas batendo numa barreira status: def.status === 'none' ? null : def.status, burn: def.status !== 'none', burnTime: s.burnTime, element,
           spare: (e) => got.has(e.pos), onHit: (p) => got.add(p) });
       }
     }
@@ -1302,9 +1327,9 @@ function castCustom(def, ctx, s0) {
 
   // gasto contínuo de essência enquanto dura; acabou: solta a tecla sozinho
   function upkeep(dt) {
-    if (!(s.upkeep > 0) || dry || (KI.running && !KI.running())) return;
+    if (!(s.upkeep > 0 || KI.extraCost) || dry || (KI.running && !KI.running())) return;
     if ((upT += dt) < 0.1) return;
-    const n = s.upkeep * upT * (1 + (P.grow() - 1) * s.upkeepGrow);
+    const n = ((s.upkeep || 0) * upT * (1 + (P.grow() - 1) * (s.upkeepGrow ?? 1)) * (P.load?.() ?? 1) + (KI.extraCost?.() || 0)) * P.eff(); // eff: a Técnica economiza (techSave)
     upT = 0;
     if (ctx.drain && !ctx.drain(n)) {
       dry = true;
@@ -1315,9 +1340,12 @@ function castCustom(def, ctx, s0) {
   }
 
   const inst = {
+    get camPull() { return casted && !done ? def.camPull || 0 : 0; }, // câmera de quem lançou se afasta (main.js)
     liveAim: def.aimWhen === 'fire' || (typeof KI === 'function' ? false : !!KI.liveAim?.()),
     ...(KI.recast ? { recast: () => KI.recast() } : {}),
     ...(KI.release ? { release: () => KI.release() } : CH ? { release: () => letGo() } : {}),
+    // quem lançou ficou sem poderes (combat/press.js): conjurando some; seguravel solta
+    abort() { if (!casted) over = true; else if (KI.finish) KI.finish(); else KI.release?.(); },
     onNet(d) { if (d?.ch != null) { if (mirror) letGo(+d.ch || 0); } else if (d?.c != null) EV?.net(d); else KI.onNet?.(d); },
     update(dt) {
       t += dt;

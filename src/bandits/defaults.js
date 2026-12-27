@@ -8,6 +8,7 @@
 // Poderes usam os ids do sistema de poderes (fireball, firepalm, lspear, lshock, lstrike, windpalm, wprison).
 // ---------------------------------------------------------------------------
 import { ALLEY, CAMP } from '../world/districts.js';
+import { VILLAINS } from './villains.js';
 
 export const BANDIT_DEFAULTS = {
   enabled: true,
@@ -16,7 +17,9 @@ export const BANDIT_DEFAULTS = {
   callRange: 14,      // m: quando um briga, os parceiros até essa distância vêm ajudar
   respawn: 90,        // s até um bandido comum voltar
   bossRespawn: 300,   // s até um mini chefe voltar
-  homeHeal: 0.25,     // fração da vida por segundo que recupera voltando para casa
+  healDelay: 10,      // s sem brigar e sem levar dano antes de começar a se recuperar
+  homeHeal: 0.25,     // bandido comum: fração da vida por segundo que recupera depois disso
+  bossHeal: 0.03,     // mini chefe: fração da vida por segundo que recupera depois disso
   xpRange: 45,        // m: ganha a recompensa quem estiver até essa distância
   damageMul: 1,       // dano de todos (x)
   hpMul: 1,           // vida de todos (x)
@@ -27,44 +30,45 @@ export const BANDIT_DEFAULTS = {
 export const BANDIT_TYPES = {
   capanga: {
     name: 'Capanga', hp: 170, damage: 0.5, weapon: 'fists', size: 1, speed: 1,
-    aggression: 0.55, comboMax: 2, dodge: 0.12, parry: 0.06, grab: 0.05, escape: 0.15,
+    aggression: 0.55, comboMax: 2, dodge: 0.12, parry: 0.06, grab: 0.05, escape: 0.15, str: 2, res: 1, tech: 1,
     xp: 45, money: [6, 14],
     look: { skinColor: 0xc89a6a, clothColor: 0x4a4038, pantsColor: 0x2e2a26 }, mask: '#7a2020', hood: '', band: '',
   },
   espadachim: {
     name: 'Bandido da espada', hp: 210, damage: 0.6, weapon: 'sword', size: 1, speed: 1.05,
-    aggression: 0.6, comboMax: 3, dodge: 0.2, parry: 0.12, grab: 0.02, escape: 0.2,
+    aggression: 0.6, comboMax: 3, dodge: 0.2, parry: 0.12, grab: 0.02, escape: 0.2, str: 4, res: 4, tech: 3,
     xp: 60, money: [10, 20],
     look: { skinColor: 0xa8754a, clothColor: 0x2c3a30, pantsColor: 0x3a3028 }, mask: '#1e1e1e', hood: '#2c3a30', band: '',
   },
   brutamontes: {
     name: 'Brutamontes', hp: 400, damage: 0.85, weapon: 'fists', size: 1.22, speed: 0.85,
-    aggression: 0.5, comboMax: 2, dodge: 0.04, parry: 0.05, grab: 0.22, escape: 0.1, knockResist: 0.5,
+    aggression: 0.5, comboMax: 2, dodge: 0.04, parry: 0.05, grab: 0.22, escape: 0.1, knockResist: 0.5, str: 14, res: 14, tech: 2,
     xp: 95, money: [18, 32],
     look: { skinColor: 0x8a5a3a, clothColor: 0x5a3020, pantsColor: 0x2a2420 }, mask: '', hood: '', band: '#a02a1a',
   },
   brasa: {
     name: 'Brasa', title: 'A Incendiária do Beco', boss: true, hp: 1200, damage: 0.8, weapon: 'fists', size: 1.08, speed: 1.1,
-    aggression: 0.7, comboMax: 4, dodge: 0.3, parry: 0.2, grab: 0.1, escape: 0.35, knockResist: 0.35,
+    aggression: 0.7, comboMax: 4, dodge: 0.3, parry: 0.2, grab: 0.1, escape: 0.35, knockResist: 0.35, str: 10, res: 12, tech: 14,
     powers: ['fireball', 'firepalm'], powerCd: 4.5, element: 'fire',
     xp: 320, money: [80, 120],
     look: { skinColor: 0xe0b088, clothColor: 0x8a1e14, pantsColor: 0x2a1a14 }, mask: '#1a1a1a', hood: '', band: '#ff7a1a',
   },
   faisca: {
     name: 'Faísca', title: 'O Raio do Esconderijo', boss: true, hp: 1400, damage: 0.8, weapon: 'sword', size: 1.05, speed: 1.2,
-    aggression: 0.65, comboMax: 3, dodge: 0.35, parry: 0.15, grab: 0.05, escape: 0.4, knockResist: 0.3,
+    aggression: 0.65, comboMax: 3, dodge: 0.35, parry: 0.15, grab: 0.05, escape: 0.4, knockResist: 0.3, str: 10, res: 10, tech: 16,
     powers: ['lspear', 'lshock'], powerCd: 4, element: 'lightning',
     xp: 380, money: [90, 140],
     look: { skinColor: 0xd0a070, clothColor: 0x23305a, pantsColor: 0x1a1a24 }, mask: '#e8d040', hood: '#23305a', band: '',
   },
   chefe: {
     name: 'Zé Ventania', title: 'Chefe dos Bandidos', boss: true, hp: 2400, damage: 1, weapon: 'sword', size: 1.28, speed: 1,
-    aggression: 0.75, comboMax: 4, dodge: 0.25, parry: 0.3, grab: 0.18, escape: 0.4, knockResist: 0.6,
+    aggression: 0.75, comboMax: 4, dodge: 0.25, parry: 0.3, grab: 0.18, escape: 0.4, knockResist: 0.6, str: 20, res: 22, tech: 18,
     powers: ['windpalm', 'wprison'], powerCd: 5, element: 'wind',
     xp: 800, money: [220, 320],
     look: { skinColor: 0xb07a50, clothColor: 0x3a3a3a, pantsColor: 0x201c18 }, mask: '', hood: '#5a2620', band: '#d8d2c2',
   },
 };
+Object.assign(BANDIT_TYPES, VILLAINS); // lugares novos (villains.js)
 export const BANDIT_TYPE_IDS = Object.keys(BANDIT_TYPES);
 
 // lugares (facing em radianos, 0 = +z). y vem do chão (as calçadas da cidade sobem sozinhas)
@@ -93,7 +97,7 @@ export const BANDIT_SPAWNS = [
 // Arquivo do editor (F4 → Bandidos): assets/creatures/bandits.json
 //   { version: 1, types: { id: TIPO }, spawns: [ { type, x, z, facing, group } ] }
 //   TIPO = { name, title, boss, hp, damage, weapon, size, speed, aggression, comboMax, dodge, parry, grab,
-//            escape, knockResist, powers: [id], powerCd, xp, money: [min, max],
+//            escape, knockResist, str, res (pontos de Força e Resistência), powers: [id], powerCd, xp, money: [min, max],
 //            skin, cloth, pants (cores '#rrggbb'), mask, hood, band ('#rrggbb' ou '' = sem) }
 // normalizeBandits(json) → dados limpos (sem arquivo: os padrões acima). O tipo pronto também tem
 // look: { skinColor, clothColor, pantsColor } (números), que é o que o corpo usa.
@@ -103,6 +107,7 @@ export const BANDIT_POWERS = [
   ['fireball', '🔥 Bola de fogo'], ['firepalm', '🔥 Palma de fogo'],
   ['lspear', '⚡ Lança de raio'], ['lshock', '⚡ Choque'], ['lstrike', '⚡ Raio do céu'],
   ['windpalm', '🌪️ Palma de vento'], ['wprison', '🌪️ Prisão de vento'],
+  ['cp_aumento_gravitacional', '🌌 Aumento Gravitacional'], ['cp_orbita_celestial', '🌌 Órbita Celestial'], ['cp_campo_astral', '🌌 Campo Astral'],
 ];
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const hexOf = (c) => (typeof c === 'number' ? '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6) : HEX.test(String(c ?? '')) ? String(c).toLowerCase() : '');
@@ -121,13 +126,13 @@ export function normalizeBanditType(t = {}, id = 'bandido') {
     size: n(t.size, 1, 0.4, 3), speed: n(t.speed, 1, 0.2, 4),
     aggression: n(t.aggression, 0.55, 0, 1), comboMax: Math.round(n(t.comboMax, 2, 1, 8)), dodge: n(t.dodge, 0.1, 0, 1), parry: n(t.parry, 0.06, 0, 1),
     grab: n(t.grab, 0.05, 0, 1), escape: n(t.escape, 0.15, 0, 1), knockResist: n(t.knockResist, 0, 0, 1),
+    str: n(t.str, BANDIT_TYPES[id]?.str ?? 3, 0, 1000), res: n(t.res, BANDIT_TYPES[id]?.res ?? 3, 0, 1000), tech: n(t.tech, BANDIT_TYPES[id]?.tech ?? 2, 0, 1000), // atributos (combat/poise.js)
     powers, powerCd: n(t.powerCd, 5, 0.3, 120),
     xp: Math.round(n(t.xp, 40, 0, 1e7)), money: [Math.round(n(m[0], 0, 0, 1e7)), Math.round(n(m[1], m[0] ?? 0, 0, 1e7))],
-    skin, cloth, pants, mask: hexOf(t.mask), hood: hexOf(t.hood), band: hexOf(t.band),
+    skin, cloth, pants, mask: hexOf(t.mask), hood: hexOf(t.hood), band: hexOf(t.band), traje: s(t.traje, '', 24), // traje: src/bandits/outfits.js
   };
   if (out.money[1] < out.money[0]) out.money[1] = out.money[0];
   out.look = { skinColor: parseInt(skin.slice(1), 16), clothColor: parseInt(cloth.slice(1), 16), pantsColor: parseInt(pants.slice(1), 16) };
-  void id;
   return out;
 }
 

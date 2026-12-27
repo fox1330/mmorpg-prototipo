@@ -34,7 +34,7 @@ export function firePalm() {
 
     cast(ctx, s) {
       const { fx, player } = ctx;
-      const CLAP = Math.max(0.12, s.windup);
+      const CLAP = Math.max(0.12, s.windup, player.palmWindup || 0); // palmWindup: chefes avisam por mais tempo (kheigar.js)
       const camDir = ctx.camera.getWorldDirection(new THREE.Vector3());
       camDir.y = 0;
       if (camDir.lengthSq() < 1e-4) camDir.set(Math.sin(player.facing), 0, Math.cos(player.facing));
@@ -65,12 +65,17 @@ export function firePalm() {
       const dir = camDir.clone();
       const half = THREE.MathUtils.degToRad(s.angle / 2);
       const base = Math.atan2(dir.x, dir.z);
+      const once = new Set(); // quem esta onda já atingiu
       let t = 0, clapped = false, prevFront = 0, acc = 0, airH = 0, grounded = true, groundK = 1;
       const life = s.range / s.speed + 0.15;
       const tmp = new THREE.Vector3();
 
+      let off = false;
       return {
+        // ficou sem poderes enquanto preparava (powers/index.js sealLife): some sem disparar
+        abort() { if (!clapped) off = true; },
         update(dt) {
+          if (off) return false;
           t += dt;
           if (!clapped) {
             // calor juntando nas mãos durante a abertura
@@ -102,7 +107,7 @@ export function firePalm() {
             // marcas de queimado ao longo do cone (só se a rajada estiver rente ao chão)
             if (grounded) for (const f of [0.28, 0.58, 0.86]) {
               const r = s.range * f;
-              const w = Math.max(3, Math.tan(half) * r * 0.85);
+              const w = Math.max(2, Math.tan(half) * r * 0.26);
               ctx.scorch(origin.x + dir.x * r, origin.z + dir.z * r, w);
             }
             return true;
@@ -113,7 +118,7 @@ export function firePalm() {
           if (front > prevFront + 0.01) {
             // no ar: só atinge quem está na faixa de altura do cone
             const vTol = grounded ? Infinity : 2.5 + Math.tan(half) * front * 0.45;
-            ctx.hit({ center: origin, radius: front, power: s.power, reach: s.range, minR: prevFront, force: s.force, damage: s.damage, dir, coneDeg: s.angle, burnTime: s.burnTime, vTol });
+            ctx.hit({ center: origin, radius: front, power: s.power, reach: s.range, minR: prevFront, force: s.force, damage: s.damage, dir, coneDeg: s.angle, burnTime: s.burnTime, vTol, once });
             if (grounded && Math.random() < 0.7) ctx.groundFires(origin, front, 1, { dir, coneDeg: s.angle, minR: prevFront, duration: s.burnTime });
           }
           const fade = 1 - front / s.range;

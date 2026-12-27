@@ -13,7 +13,7 @@ import { normalizeCatalog, normalizeSpawns } from './defaults.js';
 // view (só navegador): { make(def, c) → { update(dt), dispose() }, onEvent(ev, c), update(dt) }  (view.js)
 // ---------------------------------------------------------------------------
 export function createCreatureSystem({ colliders, health, targets = () => [], emit = () => {}, remote = false, view = null }) {
-  const settings = { enabled: true, debug: false };
+  const settings = { enabled: true, debug: false, sleepAt: 130 /* m: sem ninguém até essa distância, a criatura dorme */ };
   const defs = new Map();
   let catalog = normalizeCatalog(null), spawns = normalizeSpawns(null);
   const list = [];
@@ -135,7 +135,9 @@ export function createCreatureSystem({ colliders, health, targets = () => [], em
     if (!settings.enabled && !remote) { if (list.length) { for (const c of [...list]) remove(c); points.clear(); } }
     else if (!remote) {
       if (!points.size && spawns.spawns.length) syncPoints();
+      const T = targets(), awake = (c) => { const s = c.st; if (s.mode === 'dead' || s.attack || s.provoked > 0 || s.flingV || s.shots.length || !T.length) return true; for (const t of T) { const p = t.character.position; if (Math.hypot(p.x - s.pos.x, p.z - s.pos.z) < settings.sleepAt) return true; } return false; };
       for (const c of [...list]) {
+        if (!awake(c)) { c.st.speed = 0; continue; } // ninguém por perto: dorme (poupa o processador)
         c.update(dt);
         if (c.gone) {
           remove(c);

@@ -60,8 +60,12 @@ export function fireAura() {
       let t = 0, burst = false, prevFront = 0, acc = 0, groundAcc = 0;
       const life = R / s.speed + 0.25;
 
+      let off = false;
       return {
+        // ficou sem poderes enquanto preparava (powers/index.js sealLife): some sem disparar
+        abort() { if (!burst) off = true; },
         update(dt) {
+          if (off) return false;
           t += dt;
           if (!burst) {
             const k = t / C;

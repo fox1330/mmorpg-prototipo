@@ -1,16 +1,19 @@
 import * as THREE from 'three';
 import { Player } from '../player.js';
-import { terrainHeight, WORLD_HALF } from '../terrain.js';
+import { terrainHeight, WORLD_HALF, WORLD_ZMAX } from '../terrain.js';
+import { floorAt, topOf } from '../collision.js';
 import { createFighterBrain, brainSettings } from '../combat/ai.js';
+import { pinned, sealed } from '../combat/press.js';
+import './kh/moves.js';
+import { createDirector, KH_PATTERNS } from './kh/brain.js';
 
 // ---------------------------------------------------------------------------
-// Boss "Kheigar, o Tigre das Chamas": um LUTADOR de verdade (mesmo corpo, golpes e regras do
-// jogador) na forma de tigre, gigante e de fogo. Usa TODOS os golpes corpo a corpo do jogo:
-//   punhos (jab → direto → gancho → uppercut, soco pesado, chutes, soco correndo, contra-ataque),
-//   espada na fúria (cortes, estocada, golpe esmagador, corte giratório), agarrar (jogar no chão,
-//   levantar pelo pescoço e socar, arremesso carregado, esmagar no ar) e a queda rápida (Salto Meteoro).
-// Poderes de fogo (Bola, Palma, Aura) e o Power Up. Golpes queimam; fogo quase não o machuca.
-// Fases: desperta (Power Up) → fúria (espada, mais rápido, aura) → derrota épica.
+// Boss "Kheigar, o Tigre das Chamas": um LUTADOR de verdade (mesmo corpo e regras do jogador) na forma de
+// tigre, gigante e de fogo. O que é de cada arquivo:
+//   kh/brain.js   o que ele decide fazer (padrões de ataque, fases, rodear, galopar)
+//   kh/moves.js   os golpes (garras e lâmina solar)   ·   kh/clips.js, kh/rig.js, kh/loco.js  as animações
+//   aqui          o corpo, a vida, os saltos, os agarrões e os golpes de fogo no chão
+// Fases: caçador → chamas despertas (fendas, sopro, erupções) → fúria (lâmina solar, Sol Negro) → derrota.
 //
 // O mesmo código roda no jogo solo e no servidor (headless). No multiplayer o navegador recebe o
 // Kheigar como um personagem (k: 'k' na foto) e desenha igual a um jogador (forma, golpes, poderes).
@@ -37,11 +40,27 @@ export function kheigarSettings() {
     reach: 1.45,         // alcance dos golpes (x)
     speed: 1.3,          // velocidade de corrida (x)
     knockResist: 0.85,   // ignora empurrões (0..1)
+    powerResist: 0.6,    // poderes: ignora mais esta parte do empurrão (0..1)
+    knockMax: 7,         // poderes: velocidade máxima com que conseguem empurrar ele (m/s)
+    liftMax: 3,          // poderes: velocidade máxima com que conseguem levantar ele do chão (m/s)
+    str: 30, res: 0, tech: 25,     // atributos: Força (quebra a barra dos outros) e Resistência (aumenta a postura, combat/poise.js)
     poise: 90,           // "postura": dano que aguenta sem se abalar (golpes não o interrompem até quebrar)
     poiseRegen: 3.5,     // segundos sem apanhar para a postura começar a voltar
+    opening: 1.2,        // brecha de verdade (s): depois de um golpe que o trava ele fica ofegante, sem atacar
+    palmWindup: 0.6,     // Palma de Fogo dele: tempo de preparação (s)
+    rageTempo: 0.85,     // fúria: duração dos golpes leves (x; menor = mais rápido)
     poiseRate: 12,       // postura que volta por segundo
     fireResist: 0.6,     // menos dano de fogo (0..0.95)
-    aggression: 0.9,     // quanto ataca (0..1)
+    pressure: 0.9,       // agressividade (0..1): quantos ataques emenda antes de respirar
+    pace: 1,             // pausas entre os ataques (x): menor = mais frenético
+    gallopSpeed: 1.5,    // caçando de longe, galopa nas quatro patas: velocidade (x a corrida)
+    intro: true,         // entra rugindo
+    glow: 1,             // brilho do fogo dele (x)
+    moves: Object.fromEntries(Object.keys(KH_PATTERNS).map((id) => [id, 1])), // quanto usa cada ataque (x; 0 = nunca)
+    fissure: true, fissureDamage: 16,                      // rasga o chão: fenda que corre até o alvo (fase 2)
+    breath: true, breathDamage: 5, breathRange: 10,        // sopro de fogo varrido: dano por toque, alcance (m)
+    eruptions: true, eruptionDamage: 18, eruptionDelay: 0.85, // chamas que brotam sob o alvo: dano, aviso antes (s)
+    nova: true, novaDamage: 55, novaRadius: 19, novaBreak: 0.05, // Sol Negro: dano, raio (m), fração da vida que quebra a carga
     dodge: 0.35,         // chance de esquivar dos seus golpes
     parry: 0.3,          // chance de aparar e contra-atacar
     grab: 0.2,           // chance de agarrar
@@ -60,8 +79,18 @@ export function kheigarSettings() {
     dashGrabMin: 5,      // distância mínima do alvo (m)
     dashGrabMax: 16,     // distância máxima do alvo (m)
     jump: true,          // pulo de peito aberto quando o alvo está muito longe
-    jumpMin: 26,         // distância mínima do alvo para pular (m)
-    jumpCd: 6,           // recarga do pulo (s)
+    jumpMin: 14,         // distância mínima do alvo para pular (m)
+    jumpCd: 3,           // recarga do pulo (s)
+    jumpOften: 0.75,     // alvo longe: chance de saltar até ele em vez de correr
+    jumpRest: 0.7,       // tempo agachado depois de cair (s; menor nas fases seguintes)
+    climb: true,         // alvo em cima de um prédio (ou lá embaixo): salta até ele
+    climbCd: 1.2,        // recarga desse salto (s)
+    throwOften: 0.4,     // agarrou: chance de arremessar (o resto: esmaga, levanta e soca, salta com você)
+    throwForce: 55,      // arremesso: força (m/s)
+    throwUp: 10,         // arremesso: para cima (m/s)
+    throwDamage: 18,     // arremesso: dano
+    throwCrash: 0.45,    // arremesso: dano ao bater em parede ou chão (x)
+    throwChase: 0.9,     // depois do arremesso: chance de saltar atrás de você na hora
     upper: true,         // soco ascendente: lança o jogador bem alto
     upperCd: 8,          // recarga (s)
     upperPower: 32,      // força para cima (m/s; altura = v² / 56)
@@ -101,8 +130,8 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     scene.add(ch.object);
     const k = {
       id: kid, netId: 'K' + kid, character: ch, gone: false, deadT: 0,
-      awakened: false, enraged: false, poise: S.poise, cds: { power: 2, leap: 4, jump: 1, dgrab: 3, pu: 0, swap: 0, upper: 4, air: 1, grab: 0, breath: 0 },
-      plan: null, grab: null, swapT: 0, lastHurt: 0,
+      awakened: false, enraged: false, boost: 1, cds: { power: 2, leap: 4, jump: 0.4, dgrab: 3, pu: 0, swap: 0, upper: 4, air: 1, grab: 0, breath: 0, climb: 0 },
+      plan: null, grab: null,
     };
     const life = health.register({
       kind: 'boss', typeId: 'boss:' + KHEIGAR.id, name: KHEIGAR.name, boss: true, noRespawn: true, noDeathFx: true,
@@ -110,31 +139,35 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       get height() { return 1.8 * (ch.model.root.scale.y || 1); }, get radius() { return 0.45 * (ch.model.root.scale.x || 1); },
       getRoot: () => ch.object, active: () => !k.gone,
       elementResist: { fire: S.fireResist },
-      knock(vx, vy, vz) { const r = 1 - S.knockResist; ch.velocity.x += vx * r; ch.velocity.z += vz * r; ch.velocity.y = Math.max(ch.velocity.y, vy * r); },
+      // empurrão de poderes: só uma parte passa, e somar vários não faz ele voar (knockMax, liftMax).
+      // Saltando por conta própria quase não desvia: o impulso dele não é freado nem aumentado
+      knock(vx, vy, vz) {
+        const v = ch.velocity, r = (1 - S.knockResist) * (1 - S.powerResist) * (k.plan ? 0.3 : 1), s0 = Math.hypot(v.x, v.z);
+        const x = v.x + vx * r, z = v.z + vz * r, s = Math.hypot(x, z), c = Math.max(s0, S.knockMax), q = s > c ? c / s : 1;
+        v.x = x * q; v.z = z * q;
+        const up = Math.min(vy * r, S.liftMax); if (up > 1.2 && !k.plan) v.y = Math.max(v.y, up);
+      },
       onDeath() { die(k); },
     });
     life.netId = k.netId;
+    // postura = barra de resistência dele: quebrou, apanha de verdade até se recuperar
+    Object.defineProperty(ch, 'palmWindup', { get: () => S.palmWindup, configurable: true });
+    life.attrs = () => ({ str: S.str, res: S.res, tech: S.tech, base: S.poise, heavy: 2, delay: S.poiseRegen, rate: S.poiseRate, open: 1.6, back: 1 });
+    life.onPoiseBreak = () => emit({ k: 'kh', e: 'break', a: k.netId });
     k.life = life;
     // forma de tigre (gigante): a forma monta o modelo e o tamanho; ele fica sempre nela
     ch.sizeMul = S.size;
     forms.set(ch, 'tiger', { quiet: !view });
-    const f = combat.addFighter({ name: KHEIGAR.name, character: ch, life, team: 'boss', weapon: 'fists' });
+    const f = combat.addFighter({ name: KHEIGAR.name, character: ch, life, team: 'boss', weapon: 'khclaws', owned: ['khclaws', 'khblade'] });
     f.netId = k.netId;
     f.reachMul = S.reach;
-    // postura: golpes não interrompem enquanto ela aguenta (quebrou: apanha de verdade)
-    f.superArmor = (hit) => {
-      k.lastHurt = 0;
-      if (k.poise <= 0) return false;
-      k.poise -= hit.dmg * (hit.heavy ? 2 : 1);
-      if (k.poise > 0) return true;
-      emit({ k: 'kh', e: 'break', a: k.netId });
-      return false; // quebrou agora: este golpe atordoa
-    };
     k.fighter = f;
     k.enemy = null;
-    k.ai = brainSettings({ mode: 'agressivo', reaction: 0.14, aggression: S.aggression, comboMax: 5,
+    k.ai = brainSettings({ mode: 'agressivo', reaction: 0.14, aggression: S.pressure, comboMax: 5,
       heavyChance: 0.35, parryChance: S.parry, dodgeChance: S.dodge, grabChance: S.grab, escapeChance: S.escape, speed: 1 });
-    k.brain = createFighterBrain(f, k.ai, () => k.enemy);
+    k.brain = createFighterBrain(f, k.ai, () => k.enemy); // só a defesa (aparar, esquivar, escapar); quem ataca é o director
+    k.director = createDirector(k, { S, cast, crowd, airborne, floorOf, startPlan, emit, health, sealed, pinned, scaleOf,
+      zone: (z) => addZone(k, z), cone: (dir, range, arc, dmg, o) => hitCone(k, dir, range, arc, dmg, o) });
     // queda rápida (Salto Meteoro). onDive: servidor calcula e avisa os navegadores
     dive?.attach(ch, { life, mul: () => dmgMul(k) * 1.4, onImpact: onDive ? (b, sp) => onDive(k, sp, dmgMul(k) * 1.4) : null });
     list.push(k);
@@ -153,6 +186,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     forms.forget(k.character);
     health.unregister(k.life);
     scene.remove(k.character.object);
+    k.fighter.endGrab?.('drop'); // não deixa ninguém preso na mão de quem sumiu
     const c = colliders.indexOf(k.character.selfCollider);
     if (c >= 0) colliders.splice(c, 1);
     for (const f of combat.fighters || []) if (f.target === k.life) f.target = null;
@@ -164,12 +198,52 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     if (k.dead) return;
     k.dead = true; k.deadT = 0; k.plan = null;
     k.fighter.interrupt();
+    k.director.stop();
+    for (let i = zones.length; i--;) if (zones[i].k === k) zones.splice(i, 1);
     powerUp(k, false);
     k.character.playAction(deathAction());
     // recompensa: todo jogador vivo perto ganha o XP
     const to = [];
     for (const t of targets()) if (t.life.alive && t.character.position.distanceTo(k.character.position) <= S.xpRange) to.push(t.id);
     emit({ k: 'kh', e: 'die', a: k.netId, xp: Math.round(S.xp), to });
+  }
+
+  // ---------- fogo no chão ----------
+  // cada zona avisa onde vai explodir (evento 'tele': o navegador desenha o aviso e a explosão) e acerta na hora certa
+  const zones = [];
+  function addZone(k, z) {
+    z.k = k; z.t = z.delay; z.y = floorAt(colliders, z.x, z.z, Math.max(k.character.position.y, k.enemy?.character.position.y ?? -99) + 1); zones.push(z);
+    emit({ k: 'kh', e: 'tele', a: k.netId, x: +z.x.toFixed(2), z: +z.z.toFixed(2), y: +z.y.toFixed(2), r: z.r, d: +z.delay.toFixed(2), ...(z.kind ? { w: z.kind } : {}) });
+  }
+  function hurt(k, t, dmg, dx, dz, o) {
+    if (t.life.ward?.block && health.guarded(t.life, k.life, dmg * dmgMul(k))) return; // campo protetor
+    if (t.fighter?.iframes > 0) return;
+    health.damage(t.life, dmg * dmgMul(k), { dk: 1, element: 'fire' });
+    if (!t.life.alive) return;
+    if (o.burn !== 0 && S.burn > 0) health.addDot?.(t.life, (health.settings.fireDps || 6) * 0.6, o.burn ?? S.burn);
+    const held = t.fighter?.staggers ? !t.fighter.staggers(dmg, k.life) : false, n = Math.hypot(dx, dz) || 1, kx = dx / n * o.knock, kz = dz / n * o.knock;
+    if (!held) t.fighter?.hurt({ stun: o.stun, heavy: o.stun > 0.5, up: o.up }, kx, kz, null);
+    emit({ k: 'kh', e: 'hurt', a: k.netId, t: t.id, ...(held ? { hd: 1 } : {}), kx: +kx.toFixed(2), kz: +kz.toFixed(2), up: o.up, st: o.stun });
+  }
+  function runZones(dt) {
+    for (let i = zones.length; i--;) {
+      const z = zones[i]; if ((z.t -= dt) > 0) continue;
+      zones.splice(i, 1);
+      for (const t of targets()) {
+        const p = t.character.position, dx = p.x - z.x, dz = p.z - z.z, d = Math.hypot(dx, dz);
+        if (!t.life.alive || t.character.heldBy || d > z.r + 0.3 || p.y - z.y > (z.kind === 'nova' ? 14 : 3.2) || p.y - z.y < -3) continue;
+        if (z.grp) { if (z.grp.has(t.id)) continue; z.grp.add(t.id); } // fendas do mesmo golpe não se somam no mesmo alvo
+        hurt(z.k, t, z.dmg * (z.kind === 'nova' ? 1 - 0.45 * d / z.r : 1), dx, dz, z);
+      }
+    }
+  }
+  function hitCone(k, dir, range, arc, dmg, o) {
+    const p = k.character.position;
+    for (const t of targets()) {
+      const q = t.character.position, dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz), a = Math.atan2(dx, dz) - dir;
+      if (!t.life.alive || t.character.heldBy || d > range || q.y - p.y > 4 || (d > 1.2 && Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) > arc * Math.PI / 360)) continue;
+      hurt(k, t, dmg, dx, dz, o);
+    }
   }
 
   // ---------- alvo ----------
@@ -180,7 +254,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     const p = k.character.position;
     for (const t of targets()) {
       if (!t.life.alive) continue;
-      const d = t.character.position.distanceToSquared(p) * (k.enemy === t.fighter ? 0.6 : 1);
+      const q = t.character.position, d = ((q.x - p.x) ** 2 + (q.z - p.z) ** 2 + ((q.y - p.y) * 0.3) ** 2) * (k.enemy === t.fighter ? 0.6 : 1);
       if (d < bd) { bd = d; best = t; }
     }
     return best;
@@ -194,6 +268,9 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     ch.facing = Math.atan2(dir.x, dir.z);
     return castPower(k, id, aim.toArray(), dir.toArray());
   }
+
+  // piso em que o alvo está (ou vai cair): terreno, laje ou telhado
+  const floorOf = (tg) => { const c = tg.character, p = c.position; return c.grounded ? p.y : floorAt(colliders, p.x, p.z, p.y); };
 
   function startPlan(k, type, data = {}) { k.plan = { type, t: 0, ...data }; }
 
@@ -233,29 +310,48 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     }
     if (P.type === 'jump') {
       // pulo longo de peito aberto: arco alto, guiado até o alvo (sempre alcança) e cai com impacto
-      const vy0 = 21, G = 28;
-      P.hold = 0.9; // tempo agachado depois do impacto
+      // a altura do arco depende da distância e do piso do alvo: alcança telhado, laje e torre
+      const G = 28;
       if (!P.jumped) {
         P.jumped = true;
+        P.hold = S.jumpRest * (k.enraged ? 0.6 : k.awakened ? 0.8 : 1); // tempo agachado depois do impacto
+        const d = tp ? Math.hypot(tp.x - ch.position.x, tp.z - ch.position.z) : 0, rise = tg ? floorOf(tg) - ch.position.y : 0;
+        const v = THREE.MathUtils.clamp(12 + d * 0.25, 14, 34), vy0 = Math.min(110, Math.sqrt(Math.max(v * v, 2 * G * (rise + 3.5))));
+        const fly = (vy0 + Math.sqrt(Math.max(0, vy0 * vy0 - 2 * G * rise))) / G;
+        P.max = fly + 1.5; P.goal = tp ? { x: tp.x, y: tp.y, z: tp.z } : null;
+        // subindo, a beirada do telhado de destino não segura ele por baixo; descendo, é piso.
+        // Já tentou e outra coisa barrou (marquise, teto): desta vez só o piso do alvo existe para ele
+        P.ghost = (k.climbFail || 0) > 0; P.soft = P.ghost || rise > 2;
+        if (P.soft) ch.skipCol = (c) => { if (c.body || !P.goal) return true; return Math.abs(topOf(c) - P.goal.y) < 0.8 ? ch.velocity.y <= 0 : !P.ghost; };
         ch.velocity.y = vy0;
         ch.grounded = false;
-        P.act = jumpAction(2 * vy0 / G + 0.6);
+        P.act = jumpAction(fly + 0.6);
         ch.playAction(P.act);
-        emit({ k: 'kh', e: 'jump', a: k.netId, d: +(2 * vy0 / G + 0.6).toFixed(2) });
+        emit({ k: 'kh', e: 'leap', a: k.netId });
+        emit({ k: 'kh', e: 'jump', a: k.netId, d: +(fly + 0.6).toFixed(2) });
       }
-      if (tp && !P.landed) {
+      if (tg && !P.landed && !P.lock) { P.goal = { x: tp.x, y: floorOf(tg), z: tp.z }; }
+      if (P.goal && !P.landed) {
+        const tp = P.goal;
         // tempo que falta para chegar ao chão (altura do chão do alvo) e velocidade horizontal para cobrir a distância
         const dy = ch.position.y - tp.y;
+        const under = tp.y - ch.position.y > 1 && ch.velocity.y <= 0; // não chegou na altura: desce encostado, sem forçar
         const tLeft = Math.max(dt * 2, (ch.velocity.y + Math.sqrt(Math.max(0, ch.velocity.y * ch.velocity.y + 2 * G * dy))) / G);
         const dx = tp.x - ch.position.x, dz = tp.z - ch.position.z, dist = Math.hypot(dx, dz);
-        const stop = Math.min(dist, 1.6 * S.size);                // cai colado no alvo, sem entrar nele
-        const sp = Math.min(70, Math.max(0, dist - stop) / tLeft);
+        let stop = Math.min(dist, 1.6 * S.size);                  // cai colado no alvo, sem entrar nele
+        if (stop > 0.6 && Math.abs(floorAt(colliders, tp.x - dx / dist * stop, tp.z - dz / dist * stop, tp.y) - tp.y) > 1.5) stop = 0.6; // telhado estreito: em cima dele
+        if (tLeft < 0.22) P.lock = true; // no fim já escolheu onde cai: dá para esquivar
+        const sp = under ? 4 : Math.min(70, Math.max(0, dist - stop) / tLeft);
         if (dist > 1e-3) { ch.velocity.x = dx / dist * sp; ch.velocity.z = dz / dist * sp; ch.facing = Math.atan2(dx, dz); }
       }
-      if (!P.landed && (P.t > 0.3 && ch.grounded || P.t > 3.5)) {
+      if (!P.landed && (P.t > 0.3 && ch.grounded || P.t > P.max)) {
         P.landed = true; P.lt = 0;
         // impacto da queda: dano e onda em volta (mesmo código do mergulho)
-        if (P.t <= 3.5) ch.onDiveLand?.(ch, 42);
+        ch.keepFloor = ch.position.y > terrainHeight(ch.position.x, ch.position.z) + 1.5;
+        if (P.t <= P.max) ch.onDiveLand?.(ch, 42);
+        ch.keepFloor = false;
+        k.climbFail = P.goal && Math.abs(ch.position.y - P.goal.y) > 2.2 && Math.hypot(P.goal.x - ch.position.x, P.goal.z - ch.position.z) < 30 ? (k.climbFail || 0) + 1 : 0;
+        if (k.climbFail && k.climbFail < 3) P.hold = 0.25; // não chegou: tenta de novo já
         ch.velocity.x = ch.velocity.z = 0;
         ch.playAction(landAction(P.hold));
         emit({ k: 'kh', e: 'land', a: k.netId, d: P.hold });
@@ -263,7 +359,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       if (P.landed) {
         // fica agachado com o soco no chão por um instante, depois volta a lutar
         P.lt += dt; ch.faceTarget = toT;
-        if (P.lt >= P.hold) { k.plan = null; k.cds.jump = S.jumpCd; }
+        if (P.lt >= P.hold) { k.plan = null; k.cds.jump = S.jumpCd * (k.enraged ? 0.6 : 1); k.cds.climb = k.climbFail > 2 ? 8 : k.climbFail ? 0 : S.climbCd; }
       }
       return { input, camYaw };
     }
@@ -304,7 +400,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       k.plan = null; k.cds.air = S.airCd * (k.enraged ? 0.7 : 1) * rnd(0.8, 1.3); return { input, camYaw }; };
     if (f.state === 'grab' && f.grab?.hold) {
       // pegou no ar: mergulha esmagando no chão, ou arremessa (runGrab termina)
-      k.grab = { combo: Math.random() < 0.7 ? 'slam' : 'throw', t: 0.2, step: 0 };
+      k.grab = { combo: Math.random() < S.throwOften ? 'throw' : 'slam', t: 0.2, step: 0 };
       end();
       return null;
     }
@@ -351,7 +447,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
   function runGrab(k, dt) {
     const f = k.fighter, ch = k.character, g = f.grab;
     const ph = g?.phase;
-    if (!k.grab) k.grab = { combo: ['slam', 'lift', 'throw', 'air'][Math.floor(Math.random() * 4)], t: 0, step: 0 };
+    if (!k.grab) k.grab = { combo: Math.random() < S.throwOften ? 'throw' : ['slam', 'lift', 'air'][Math.floor(Math.random() * 3)], t: 0, step: 0 };
     const G = k.grab;
     G.t += dt;
     if (ph === 'hold') {
@@ -360,7 +456,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
       else if (G.combo === 'lift') { f.grabKey(); G.t = 0; }          // levanta pelo pescoço
       else if (G.combo === 'throw') {                                 // arremesso carregado
         if (!f.throwCharge) f.startThrowCharge();
-        else if (G.t > (ch.grounded ? 1.4 : 0.55)) f.releaseThrowCharge(); // no ar não dá tempo de carregar tudo
+        else if (G.t > (ch.grounded ? 0.8 : 0.5)) f.releaseThrowCharge(); // no ar não dá tempo de carregar tudo
       } else if (G.combo === 'air') {                                 // pula e esmaga no ar
         if (!G.jumped) { G.jumped = true; ch.velocity.y = 15; ch.grounded = false; }
         else if (ch.position.y - terrainHeight(ch.position.x, ch.position.z) > combat.settings.airSlamMinHeight + 0.6 || G.t > 1.6) f.command('light');
@@ -380,15 +476,16 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     for (const c in k.cds) k.cds[c] = Math.max(0, k.cds[c] - dt);
     k.chaseT = Math.max(0, (k.chaseT || 0) - dt);
     L.essence = L.maxEssence;
-    // postura volta depois de um tempo sem apanhar
-    k.lastHurt += dt;
-    if (k.poise <= 0 && f.state !== 'hurt') k.poise = S.poise; // quebrou e já se recuperou do atordoamento: renova
-    else if (k.lastHurt > S.poiseRegen && k.poise < S.poise) k.poise = Math.min(S.poise, k.poise + S.poiseRate * dt);
     f.dmgMul = dmgMul(k);
     // painel muda a IA na hora
-    k.ai.aggression = S.aggression; k.ai.parryChance = S.parry; k.ai.dodgeChance = S.dodge; k.ai.escapeChance = S.escape;
+    k.ai.aggression = S.pressure; k.ai.parryChance = S.parry; k.ai.dodgeChance = S.dodge; k.ai.escapeChance = S.escape;
+    f.throwPow = { force: S.throwForce, up: S.throwUp, dmg: S.throwDamage, crash: S.throwCrash, decay: 1.4, stun: 1.1, time: 0.8 };
     if (f.grab?.life) k.held = true;
-    else if (k.held) {
+    else if (k.held && f.grab?.phase === 'throw' && f.grab.done) {
+      // arremessou: não respira, vai atrás (kh/brain.js, cena 'pursue')
+      k.held = false; k.cds.grab = S.grabRest; emit({ k: 'kh', e: 'hurl', a: k.netId });
+      if (Math.random() < S.throwChase) k.threw = true; else k.cds.breath = S.grabBreath;
+    } else if (k.held) {
       // acabou de soltar alguém (jogou, arremessou ou a vítima escapou): respira e não agarra logo de novo
       k.held = false; k.cds.grab = S.grabRest; k.cds.breath = S.grabBreath;
     }
@@ -398,87 +495,55 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     else if ((k.unpin = (k.unpin || 0) + dt) > 0.5) k.pin = 0;
     if (S.pinMax > 0 && k.pin > S.pinMax && !f.grab?.life) {
       k.cds.breath = Math.max(k.cds.breath, S.grabBreath + Math.max(0, en.stunT || 0));
-      k.brain.state.comboLeft = 0; f.buffered = null; k.pin = 0;
+      f.buffered = null; k.pin = 0; // o roteiro atual acaba e ele rodeia até a pausa passar (kh/brain.js)
     }
-    k.ai.grabChance = k.cds.grab > 0 ? 0 : S.grab;
-    if (k.cds.breath > 0) k.brain.state.rest = Math.max(k.brain.state.rest, k.cds.breath);
     f.reachMul = S.reach;
     f.dodgeMul = S.dodgeLen;
     f.diveSpeed = S.diveSpeed;
     f.launchUp = S.upperPower;
     f.launchFwd = 0; // só joga para cima
     ch.sizeMul = S.size;
-    ch.runMul = S.speed * (k.enraged ? S.enrageSpeed : 1);
+    ch.runMul = S.speed * (k.enraged ? S.enrageSpeed : 1) * (k.boost || 1);
     ch.speedScale = k.enraged ? S.enrageSpeed : 1;
     const tg = pickTarget(k);
     k.enemy = tg?.fighter || null;
+    // Aumento Gravitacional: sem poderes (seal); esmagado (pin) também não salta, não avança nem agarra
+    const pin = pinned(L), seal = sealed(L);
+    if (pin && !k.wasPin) { f.interrupt(); ch.velocity.set(0, Math.min(0, ch.velocity.y), 0); }
+    if ((pin && k.plan) || (seal && k.plan?.type === 'powerup')) k.plan = null;
+    k.wasPin = pin;
+    if (ch.skipCol && !(k.plan?.soft && !k.plan.landed)) ch.skipCol = null;
 
     // fases
     const frac = L.hp / L.maxHp;
-    if (!k.awakened && frac <= S.powerUpAt) {
+    if (!k.awakened && frac <= S.powerUpAt && !seal) {
       k.awakened = true;
-      emit({ k: 'kh', e: 'awake', a: k.netId });
-      if (S.powerUp && !k.plan) { f.interrupt(); startPlan(k, 'powerup', { hold: 2.4 }); }
+      emit({ k: 'kh', e: 'awake', a: k.netId }); // o resto da cena é do director
     }
-    if (!k.enraged && frac <= S.enrageAt) {
+    if (!k.enraged && frac <= S.enrageAt && !seal) {
       k.enraged = true;
       L.enraged = true;
-      k.poise = S.poise; // a fúria renova a postura
+      health.poise?.fill(L); // a fúria renova a postura
       emit({ k: 'kh', e: 'enrage', a: k.netId });
-      if (S.fireaura && tg && f.state === 'free' && !k.plan) cast(k, 'fireaura', tg.character.position);
-      k.swapT = 0.8; // logo saca a espada
     }
 
-    // agarrar: a IA decide (grabChance); as finalizações ficam em runGrab
+    // saltos e Power Up: runPlan. Agarrando alguém: runGrab. O resto: director (kh/brain.js)
     let out = null;
     if (k.plan) out = runPlan(k, dt, tg);
     if (!out && f.state === 'grab') {
       runGrab(k, dt);
       out = { input: NO, camYaw: ch.facing + Math.PI };
     } else if (f.state !== 'grab') k.grab = null;
-    if (!out) out = k.brain.update(dt);
-
-    // táticas: só livre (sem golpe, sem animação de poder)
-    if (tg && !k.plan && f.state === 'free' && (!ch.action || ch.action.combat) && ch.grounded) {
-      const tp = tg.character.position;
-      const d = Math.hypot(tp.x - ch.position.x, tp.z - ch.position.z);
-      const r = Math.random();
-      const busyTarget = tg.fighter?.state === 'hurt';
-      if ((S.airGrab || S.airKick) && k.cds.air <= 0 && d <= S.airRange && airborne(tg) && (k.chaseT > 0 || r < dt * 5)) {
-        // alvo no ar (pulou, voando ou lançado pelo soco ascendente): vai buscar
-        startPlan(k, 'air', { mode: S.airGrab && (!S.airKick || (k.cds.grab <= 0 && Math.random() < 0.5)) ? 'grab' : 'kick' });
-      } else if (k.cds.breath > 0) { /* respirando depois do agarrão */ }
-      else if (S.upper && k.cds.upper <= 0 && d < 1.8 * S.reach && tg.character.grounded && !busyTarget && r < dt * 2.5) startPlan(k, 'upper', { hold: rnd(0.4, 0.75) });
-      else if (S.dashGrab && k.cds.dgrab <= 0 && d >= S.dashGrabMin && d <= S.dashGrabMax && !busyTarget && k.cds.grab <= 0 && r < dt * 1.2 && f.grabCd <= 0) {
-        // dash do agarrão: o mesmo avanço rápido do jogador; se pegar, o runGrab escolhe a finalização
-        k.cds.dgrab = S.dashGrabCd * rnd(0.8, 1.2);
-        ch.faceTarget = Math.atan2(tp.x - ch.position.x, tp.z - ch.position.z);
-        ch.facing = ch.faceTarget;
-        f.startGrab(true);
-      } else if (S.jump && k.cds.jump <= 0 && d >= S.jumpMin && r < dt * 3) startPlan(k, 'jump');
-      else if (S.leap && k.cds.leap <= 0 && d > 8 && d < 24 && r < dt * 1.2) startPlan(k, 'leap');
-      else if (k.cds.power <= 0 && !busyTarget) {
-        let id = null;
-        if (S.fireball && d > 7 && r < dt * 1.5) id = 'fireball';
-        else if (S.firepalm && d > 1.8 && d < 5.5 && r < dt * 0.7) id = 'firepalm';
-        else if (S.fireaura && d < 5 && (k.enraged || crowd(k) >= 2) && r < dt * 0.5) id = 'fireaura';
-        if (id && cast(k, id, tp)) k.cds.power = S.powerCd * (k.enraged ? 0.7 : 1) * rnd(0.8, 1.3);
-      }
-      if (!k.plan && S.powerUp && k.awakened && k.cds.pu <= 0 && d > 11 && !scaleOf(ch) && r < dt * 0.25) {
-        startPlan(k, 'powerup', { hold: rnd(1.6, 2.6) });
-        k.cds.pu = 30;
-      }
+    if (!out) {
+      out = k.director.update(dt, tg);
+      ch.speedScale *= out.input.run ? 1 : 0.8; // espreitando: passos lentos e pesados
+      ch.faceTarget = out.face;
     }
-    // fúria: troca entre punhos e espada de tempos em tempos
-    if (S.sword && k.enraged && f.state === 'free' && !k.plan) {
-      k.swapT -= dt;
-      if (k.swapT <= 0) { f.toggleWeapon(); k.swapT = f.weapons.id === 'sword' ? rnd(12, 18) : rnd(6, 9); }
-    } else if (!k.enraged && f.weapons.id !== 'fists' && f.state === 'free') f.weapons.set('fists');
 
     ch.update(dt, out.input, out.camYaw);
     // fica dentro do mundo
     ch.position.x = THREE.MathUtils.clamp(ch.position.x, -WORLD_HALF, WORLD_HALF);
-    ch.position.z = THREE.MathUtils.clamp(ch.position.z, -WORLD_HALF, WORLD_HALF);
+    ch.position.z = THREE.MathUtils.clamp(ch.position.z, -WORLD_HALF, WORLD_ZMAX);
   }
 
   // quantos inimigos em volta (Aura de Fogo)
@@ -489,6 +554,7 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
   }
 
   function update(dt) {
+    runZones(dt);
     for (const k of [...list]) {
       think(k, dt);
       if (stepFighter) k.fighter.update(dt);
@@ -522,14 +588,14 @@ export function createKheigars({ scene, colliders, health, combat, forms, dive =
     if (view && (res === 'hit' || res === 'chit') && list.some((k) => k.fighter === attacker)) view.hit(target);
   });
 
-  return { settings: S, list, spawn, remove, clear, update, nearest, onHit, byNetId: (id) => list.find((k) => k.netId === id) || null };
+  return { settings: S, list, zones, spawn, remove, clear, update, nearest, onHit, byNetId: (id) => list.find((k) => k.netId === id) || null };
 }
 
 // pulo de peito aberto (também usada no navegador do multiplayer): peito para frente,
 // cabeça erguida, braços e pernas abertos para trás
 export function jumpAction(dur = 1.6) {
   return {
-    dur, blendIn: 0.12, blendOut: 0.25,
+    dur, kh: 'khJump', blendIn: 0.12, blendOut: 0.25,
     pose(m, t, w) {
       const L = (o, k, v) => { o[k] += (v - o[k]) * w; };
       const sway = Math.sin(t * 5) * 0.04; // tremida leve do corpo no ar
@@ -546,7 +612,7 @@ export function jumpAction(dur = 1.6) {
 // pouso do pulo: semi agachado, um braço esmaga o chão e o outro aponta para o alto
 export function landAction(dur = 0.9) {
   return {
-    dur, blendIn: 0.05, blendOut: 0.3, lockMove: true,
+    dur, kh: 'khLand', blendIn: 0.05, blendOut: 0.3, lockMove: true,
     pose(m, t, w) {
       const L = (o, k, v) => { o[k] += (v - o[k]) * w; };
       const hit = THREE.MathUtils.smoothstep(t, 0, 0.12);                       // desce de uma vez
@@ -564,7 +630,7 @@ export function landAction(dur = 0.9) {
 // pose da derrota (também usada no navegador do multiplayer): de joelhos, ruge para o céu e desaba
 export function deathAction() {
   return {
-    dur: 1e9, lockMove: true,
+    dur: 1e9, kh: 'khDeath', lockMove: true,
     pose(m, t, w) {
       const L = (o, k, v) => { o[k] += (v - o[k]) * w; };
       const kneel = THREE.MathUtils.smoothstep(t, 0, 0.5);

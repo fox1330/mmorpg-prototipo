@@ -71,6 +71,7 @@ export function createDestruction(scene, houses, { debris = true } = {}) {
       half: Math.min(scale.x, scale.y, scale.z) * 0.5 + 0.02,
     };
     p.mesh.count = Math.max(p.mesh.count, i + 1);
+    p.mesh.visible = true;
   }
 
   // Vento (velocidade em m/s) num ponto, e a "força" efetiva
@@ -262,6 +263,7 @@ export function createDestruction(scene, houses, { debris = true } = {}) {
         p.mesh.count = Math.max(1, top);
         if (!top) p.next = 0;
       }
+      p.mesh.visible = top > 0; // sem pedaços: nem entra no desenho (o shader já ficou pronto no carregamento)
     }
     settings.debris = alive;
   }

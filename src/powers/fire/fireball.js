@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../../terrain.js';
-import { pushOut, nearby, topOf, solidAt } from '../../collision.js';
+import { pushOut, topOf, solidAt } from '../../collision.js';
+import { shotColliders } from '../../world/shield.js';
 import { RAMPS } from '../particles.js';
 import { explosionSettings, explosionCfg } from '../explosion.js';
 
@@ -97,7 +98,7 @@ export function fireball() {
         const g = terrainHeight(p.x, p.z);
         if (p.y < g + s.size * 0.5) { p.y = g + 0.3; return true; }
         if (traveled < 1.5) return false; // não explode na cerca/parede colada na mão
-        for (const c of nearby(ctx.world.colliders, p.x, p.z, 1.5)) {
+        for (const c of shotColliders(ctx.world.colliders, p.x, p.z, 1.5)) {
           if (c === ctx.player.selfCollider || !solidAt(c, p.y)) continue; // não bate em quem lançou
           tmp.copy(p);
           if (pushOut(tmp, s.size * 0.6, c)) return true;
@@ -109,6 +110,8 @@ export function fireball() {
       }
 
       return {
+        // ficou sem poderes enquanto preparava (powers/index.js sealLife): some sem disparar
+        abort() { if (!flying && !done) { done = true; cleanup(); } },
         update(dt) {
           if (done) return false;
           t += dt;

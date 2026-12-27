@@ -1,16 +1,12 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../terrain.js';
-import { track } from './boss.js';
+import { flow, solveLeg } from './motion.js';
+import { COLOSSUS_ATTACKS, LAVA } from './colossus-moves.js';
 import { RAMPS } from '../powers/particles.js';
 
 // ---------------------------------------------------------------------------
 // Colosso de Magma: gigante de rocha vulcânica (~12 m) com rachaduras de lava. Agressivo.
-// Ataques:
-//   punch  golpe comum (alterna os braços), cone na frente
-//   slam   pancada no chão com os dois punhos: dano em área (círculo avisa onde vai cair)
-//   blast  carrega uma bola de magma na boca e dispara no alvo (marca no chão mostra onde)
-//   grab   pega o jogador (combat/grab.js), levanta e bate ele contra o chão
-//   roar   rugido (entrada e fúria): empurra quem está perto
+// Este arquivo: modelo, andar, morte e efeitos. Golpes: colossus-moves.js. Passos e molas: motion.js.
 // Animações procedurais (temporárias, como as do resto do jogo).
 // ---------------------------------------------------------------------------
 
@@ -33,10 +29,30 @@ function rock(geo, amt = 0.12, seed = 1) {
   return geo;
 }
 
+// veios de lava na própria pedra (frente, costas, braços): finos, correm pela rocha e pulsam do peito para os punhos
+// uHeat brilho · uWide largura (fúria: o dobro) · uCore centro do peito no mundo · uWave raio do pulso (golpe chegando)
+function veins(mat, u) {
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, u);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRk, vRw;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRk = position * vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)) + modelMatrix[1].xyz * 0.0 + vec3(float(gl_InstanceID)); vRw = (modelMatrix * vec4(position, 1.0)).xyz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vRk, vRw; uniform float uHeat, uWide, uWave, uVt; uniform vec3 uCore;
+      float rh(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float rn(vec3 p) { vec3 i = floor(p), f = fract(p); f *= f * (3.0 - 2.0 * f); return mix(mix(mix(rh(i), rh(i + vec3(1,0,0)), f.x), mix(rh(i + vec3(0,1,0)), rh(i + vec3(1,1,0)), f.x), f.y), mix(mix(rh(i + vec3(0,0,1)), rh(i + vec3(1,0,1)), f.x), mix(rh(i + vec3(0,1,1)), rh(i + 1.0), f.x), f.y), f.z); }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { vec3 q = vRk * 0.95 + 40.0; q += (rn(q * 3.1) - 0.5) * 0.55; float a = abs(rn(q) - 0.5), b = abs(rn(q * 2.3 + 9.0) - 0.5), w = 0.0055 * uWide, gap = smoothstep(0.5, 0.68, rn(q * 0.6 + 3.0) + 0.07 * uWide);
+        float d = distance(vRw, uCore), pulse = exp(-pow((d - uWave) * 0.75, 2.0)) * step(0.01, uWave), line = max(1.0 - smoothstep(w, w * 2.6, a), (1.0 - smoothstep(w * 0.6, w * 1.7, b)) * 0.7) * gap, halo = (1.0 - smoothstep(0.0, 0.07, a)) * gap;
+        float beat = 0.8 + 0.2 * sin(uVt * 3.0 - d * 0.8); totalEmissiveRadiance += vec3(1.0, 0.13, 0.01) * (line * 1.9 + halo * 0.09) * uHeat * beat * (1.0 + 2.4 * pulse) + vec3(0.9, 0.12, 0.01) * pulse * halo * 0.5; }`);
+  };
+  mat.customProgramCacheKey = () => 'colosso-veios';
+  return mat;
+}
+
 function build() {
-  const stone = new THREE.MeshStandardMaterial({ color: 0x4a3d34, roughness: 0.95, metalness: 0.05, flatShading: true });
-  const stoneDark = new THREE.MeshStandardMaterial({ color: 0x2c2420, roughness: 1, flatShading: true });
-  const lava = new THREE.MeshStandardMaterial({ color: 0x2a0a00, emissive: 0xff5212, emissiveIntensity: 3, roughness: 0.6, flatShading: true });
+  const vu = { uHeat: { value: 1 }, uWide: { value: 1 }, uWave: { value: 0 }, uVt: { value: 0 }, uCore: { value: new THREE.Vector3() } };
+  const stone = veins(new THREE.MeshStandardMaterial({ color: 0x5a4a3f, roughness: 0.95, metalness: 0.05, flatShading: true }), vu);
+  const stoneDark = veins(new THREE.MeshStandardMaterial({ color: 0x382e28, roughness: 1, flatShading: true }), vu);
+  const lava = new THREE.MeshStandardMaterial({ color: 0x2a0a00, emissive: 0xff3a08, emissiveIntensity: 2, roughness: 0.6, flatShading: true });
   const eye = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 2.4, 0.6) });
   const horn = new THREE.MeshStandardMaterial({ color: 0x0f0c0b, roughness: 0.7, flatShading: true });
 
@@ -79,7 +95,11 @@ function build() {
     const a = (i / 7) * P * 1.6 - P * 0.8;
     mk(ball(0.3, 20 + i, 0.3), lava, torso, Math.sin(a) * 2.6, 2.4 + (i % 3) * 0.8, Math.cos(a) * 1.9, 1, 2.4, 0.35).rotation.z = a * 0.4;
   }
-  mk(ball(0.7, 31, 0.25), lava, torso, 0, 3.0, 2.05, 1.6, 1.2, 0.5); // núcleo no peito
+  const heart = mk(ball(0.7, 31, 0.25), lava, torso, 0, 3.0, 2.05, 1.6, 1.2, 0.5); // núcleo no peito
+  // placas de pedra do peito, ombros e costas: na fúria se soltam e deixam o magma à mostra
+  const plates = [[0, 3.1, 2.25, 1.5], [-1.5, 3.9, 1.85, 1.15], [1.5, 3.9, 1.85, 1.15], [-1.7, 2.4, 1.95, 1.05], [1.7, 2.4, 1.95, 1.05], [0, 1.6, 2.3, 1.1], [-3.4, 5.2, 0.4, 1.2], [3.4, 5.2, 0.4, 1.2], [-1.3, 3.6, -2.3, 1.3], [1.3, 3.6, -2.3, 1.3]].map(([x, y, z, r], i) => { const o = mk(ball(1, 90 + i, 0.2), i % 2 ? stoneDark : stone, torso, x, y, z, r, r * 0.85, 0.42); o.rotation.set(-(y - 2.8) * 0.18, Math.atan2(x, Math.abs(z)) * Math.sign(z || 1) * 0.8, 0); return o; });
+  const core = veins(new THREE.MeshStandardMaterial({ color: 0x160a07, roughness: 0.95, flatShading: true, emissive: 0x100200 }), { ...vu, uHeat: vu.uHot = { value: 2 }, uWide: { value: 3.4 } });
+  const inner = mk(ball(1, 33, 0.22), core, torso, 0, 2.9, 1.75, 1.9, 1.35, 0.55); inner.visible = false; // núcleo aberto
   // espinhos nas costas
   for (let i = 0; i < 6; i++) {
     const c = mk(new THREE.ConeGeometry(0.55, 2.4 - i * 0.2, 5), horn, torso, (i % 2 ? 0.9 : -0.9) * (1 - i * 0.1), 4.4 - i * 0.65, -2.0 + i * 0.05);
@@ -129,254 +149,70 @@ function build() {
   for (const [k, o] of Object.entries(parts)) REST[k] = o.rotation.clone();
   const HIPS_Y = hips.position.y;
 
-  // aplica a pose (somada ao descanso)
-  function apply(p) {
+  // aplica a pose (somada ao descanso). Canais: hips/torso/head/armL/armR [x,y,z] · elbowL/elbowR/jaw número ·
+  // lift (sobe/desce o quadril) · push (frente/trás) · sway (lados) · sL/sR [x,y,z] desloca o pé · fall · sink
+  // Pernas: dobram sozinhas para os pés ficarem plantados (g = passos, motion.js)
+  const A = 2.6, B = Math.hypot(2.25, 0.3), OFF = Math.atan2(0.3, 2.25), ANK = 0.35, d = new THREE.Vector3(), qh = new THREE.Quaternion(), piv = new THREE.Vector3(), foot = { L: new THREE.Vector3(), R: new THREE.Vector3() };
+  function apply(p, g) {
     for (const [k, o] of Object.entries(parts)) {
+      if (k.startsWith('leg') || k.startsWith('knee') || k.startsWith('foot')) continue;
       const r = REST[k], v = p[k];
       if (Array.isArray(v)) o.rotation.set(r.x + v[0], r.y + v[1], r.z + v[2]);
       else if (typeof v === 'number') o.rotation.set(r.x + v, r.y, r.z);
       else o.rotation.copy(r);
     }
-    hips.position.y = HIPS_Y + (p.lift || 0);
+    hips.position.set(p.sway || 0, HIPS_Y + (p.lift || 0), p.push || 0); qh.copy(hips.quaternion);
+    for (const s of ['L', 'R']) { // pés no espaço do corpo; se a perna não alcança, o quadril desce
+      const o = p['s' + s]; foot[s].fromArray(g ? g[s] : [s === 'L' ? -1.9 : 1.9, 0, 0]); if (o) { foot[s].x += o[0]; foot[s].y += o[1]; foot[s].z += o[2]; } foot[s].y += ANK;
+      piv.set(s === 'L' ? -1.55 : 1.55, 0, 0).applyQuaternion(qh); const h = Math.hypot(foot[s].x - hips.position.x - piv.x, foot[s].z - hips.position.z - piv.z), top = foot[s].y + Math.sqrt(Math.max(1.5, 4.8 * 4.8 - h * h)) - piv.y;
+      if (hips.position.y > top) hips.position.y = Math.max(1.6, top);
+    }
+    qh.invert();
+    for (const s of ['L', 'R']) { d.copy(foot[s]).sub(hips.position).applyQuaternion(qh); d.x -= s === 'L' ? -1.55 : 1.55; solveLeg(d, A, B, OFF, legs, s, hips.rotation, g ? g['yaw' + s] : 0, Math.min(0.5, Math.max(0, foot[s].y - ANK) * 0.25)); }
     root.rotation.x = p.fall || 0;
     root.position.y += p.sink || 0;
   }
 
-  return { root, parts, sockets, apply, mats: { stone, lava, eye }, mouthGlow };
+  // pedregulho arrancado do chão (mesma pedra com veios)
+  const boulder = () => { const o = new THREE.Mesh(rock(new THREE.IcosahedronGeometry(1, 2), 0.16, 7), stone); o.castShadow = o.receiveShadow = true; return o; };
+  return { root, parts, sockets, apply, mats: { stone, lava, eye }, mouthGlow, plates, inner, heart, vu, boulder };
 }
 
 // ---------- poses ----------
-function locomotion(st, spd) {
-  const ph = st.phase;
-  const m = Math.min(1, spd / 3);
-  const br = Math.sin(st.t * (st.enraged ? 3.2 : 1.6)) * (st.enraged ? 0.06 : 0.035);
-  const s = Math.sin(ph), c = Math.cos(ph);
+const clamp = THREE.MathUtils.clamp, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// parado e andando: o corpo acompanha os passos (peso na perna de apoio, ombros contra o quadril)
+function locomotion(st, spd, g) {
+  const rage = st.enraged ? 1 : 0, br = Math.sin(st.phase * (rage ? 4.2 : 2)) * (rage ? 0.06 : 0.04), run = clamp((spd - 4.5) / 6, 0, 1), m = clamp(spd / 3, 0, 1), s = g.stride;
+  const dx = st.aim.x - st.pos.x, dz = st.aim.z - st.pos.z, look = st.mode === 'dead' ? 0 : clamp(wrap(Math.atan2(dx, dz) - st.facing), -0.9, 0.9), down = clamp(0.5 - Math.hypot(dx, dz) * 0.02, 0, 0.45);
+  const lean = 0.07 * m + 0.26 * run;
   return {
-    legL: [s * 0.5 * m, 0, 0], legR: [-s * 0.5 * m, 0, 0],
-    kneeL: Math.max(0, -c) * 0.9 * m + 0.08, kneeR: Math.max(0, c) * 0.9 * m + 0.08,
-    torso: [br + Math.abs(s) * 0.05 * m, s * 0.1 * m, s * 0.05 * m],
-    armL: [-s * 0.4 * m - 0.3 - br, 0, -0.18], armR: [s * 0.4 * m - 0.3 - br, 0, 0.18],
-    elbowL: -0.4 - br * 2, elbowR: -0.4 - br * 2,
-    head: [-0.3 - br, Math.sin(st.t * 0.4) * 0.12, 0], jaw: st.enraged ? 0.12 + Math.max(0, br) * 2 : 0.04,
-    lift: -Math.abs(c) * 0.3 * m - 0.12,
+    hips: [lean * 0.35, -s * 0.16, -g.sway * 0.05], torso: [br + lean + rage * 0.17, s * 0.3 + look * 0.22, -g.sway * 0.09], head: [-0.3 - rage * 0.06 - br - lean * 0.9 + down * 0.6, look * 0.6 - s * 0.14, 0], jaw: rage ? 0.16 + Math.max(0, br) * 3 : 0.05 + run * 0.3,
+    armL: [-0.25 - br * 1.4 - s * (0.5 + 0.35 * run) * m, 0, -0.26 - 0.1 * rage], armR: [-0.25 - br * 1.4 + s * (0.5 + 0.35 * run) * m, 0, 0.26 + 0.1 * rage], elbowL: -0.5 - run * 0.6 - br * 2 - Math.max(0, s) * 0.3 * m, elbowR: -0.5 - run * 0.6 - br * 2 + Math.min(0, s) * 0.3 * m,
+    lift: -0.55 - 0.3 * run - rage * 0.5 + g.bob * 0.22 + br * 1.2, sway: g.sway * (0.42 - 0.2 * run), push: 0.1 * m,
+    sL: [0, 0, 0], sR: [0, 0, 0],
   };
 }
 
 function deathPose(t, base) {
-  const k = Math.min(1, t / 1.2), f = Math.min(1, Math.max(0, (t - 1.0) / 1.3));
-  const fall = f * f * 1.45;
-  return {
-    ...base,
-    kneeL: 1.3 * k, kneeR: 1.1 * k, legL: [-0.7 * k, 0, 0], legR: [-0.5 * k, 0, 0],
-    torso: [0.4 * k, 0, 0.1 * k], head: [0.3 * k, 0, 0.2 * k], jaw: 0.5 * k,
-    armL: [-1.2 * f, 0, -0.4], armR: [-1.4 * f, 0, 0.4], elbowL: -0.3, elbowR: -0.3,
-    lift: -2.2 * k, fall, sink: t > 15 ? -(t - 15) * 3 : 0,
-  };
+  const p = flow([[0, {}],
+    [0.35, { torso: [-0.55, 0.35, 0.12], hips: [-0.1, 0.1, 0], head: [-0.75, 0.2, 0], armL: [-0.7, 0, -1.2], armR: [-0.3, 0, 1.2], elbowL: -0.6, elbowR: -0.6, lift: -0.5, push: -1, jaw: 1.05 }, 'out'],
+    [1.0, { torso: [-0.3, -0.2, -0.1], hips: [-0.05, 0, 0], head: [-0.8, -0.2, 0], armL: [-0.9, 0, -0.7], armR: [-1.1, 0, 0.6], elbowL: -1.4, elbowR: -1.4, lift: -0.9, push: -0.6, jaw: 1.1, sL: [0, 0, 0.8] }],
+    [1.55, { torso: [0.45, 0, 0.12], hips: [0.1, 0, 0], head: [0.3, 0, 0.2], armL: [-0.2, 0, -0.2], armR: [-0.1, 0, 0.2], elbowL: -0.3, elbowR: -0.3, lift: -3, push: 0, jaw: 0.5, sL: [0, 0, -1.4], sR: [0, 0, -2.2] }, 'in'],
+    [2.0, { torso: [0.5, 0, 0.14], hips: [0.1, 0, 0], head: [0.35, 0, 0.25], armL: [-0.25, 0, -0.2], armR: [-0.15, 0, 0.2], elbowL: -0.35, elbowR: -0.35, lift: -2.9, push: 0.1, jaw: 0.4, sL: [0, 0, -1.4], sR: [0, 0, -2.2] }],
+    [2.75, { torso: [0.1, 0, 0.1], hips: [0, 0, 0], head: [-0.2, 0, 0.3], armL: [-1.5, 0, -0.7], armR: [-1.8, 0, 0.5], elbowL: -0.3, elbowR: -0.5, lift: -2.6, push: 0.2, jaw: 0.5, sL: [0, 0, -1], sR: [0, 0, -1.6] }, 'in']], t);
+  const f = clamp((t - 1.95) / 0.85, 0, 1), k = clamp(t / 0.2, 0, 1), out = { ...base };
+  for (const ch in p) out[ch] = Array.isArray(p[ch]) ? p[ch].map((x, i) => (base[ch]?.[i] || 0) * (1 - k) + x * k) : (base[ch] || 0) * (1 - k) + p[ch] * k;
+  out.fall = f * f * f * 1.45; out.sink = t > 15 ? -(t - 15) * 3 : 0;
+  return out;
 }
-
-// ---------- ataques ----------
-const armOf = (side) => (side > 0 ? ['armR', 'elbowR', 'armL'] : ['armL', 'elbowL', 'armR']);
-const fwd = (st, d) => new THREE.Vector3(st.pos.x + Math.sin(st.facing) * d, 0, st.pos.z + Math.cos(st.facing) * d);
-
-const PUNCH = {
-  id: 'punch', name: 'Golpe', dur: 1.7, trackUntil: 0.55,
-  defaults: { enabled: true, damage: 24, range: 10, arc: 120, cooldown: 0.4, minRange: 0, maxRange: 10, weight: 3 },
-  lunge: (t) => (t > 0.6 && t < 0.78 ? 7 : 0),
-  pose(t, c, a) {
-    const [arm, elbow, other] = armOf(a.side), s = a.side;
-    return track([
-      [0, {}],
-      [0.58, { [arm]: [0.8, 0, 0.35 * s], [elbow]: -1.3, torso: [-0.05, 0.45 * s, 0], lift: -0.2, [other]: [-0.5, 0, 0] }],
-      [0.76, { [arm]: [-1.2, 0.2 * s, 0.3 * s], [elbow]: -0.05, torso: [0.2, -0.6 * s, 0], lift: -0.4, [other]: [0.4, 0, 0] }],
-      [1.05, { [arm]: [-1.1, 0.2 * s, 0.25 * s], [elbow]: -0.1, torso: [0.2, -0.5 * s, 0], lift: -0.4 }],
-      [1.7, {}],
-    ], t);
-  },
-  events: [[0.74, (c) => {
-    const A = c.A, s = c.S.scale;
-    c.hitCone(c.st.pos, c.st.facing, A.range * s, A.arc, A.damage, { knock: 16, up: 6, stun: 0.55 });
-    const hand = c.socketPos(c.st.attack.side > 0 ? 'handR' : 'handL');
-    c.fx('punch', { at: [+hand.x.toFixed(2), +terrainHeight(hand.x, hand.z).toFixed(2), +hand.z.toFixed(2)] });
-  }]],
-};
-
-const SLAM = {
-  id: 'slam', name: 'Pancada no chão', dur: 2.9, trackUntil: 0.9,
-  defaults: { enabled: true, damage: 42, radius: 11, reach: 7, cooldown: 7, minRange: 0, maxRange: 15, weight: 2 },
-  center: (c) => fwd(c.st, c.attackSettings.slam.reach * c.S.scale),
-  pose(t) {
-    return track([
-      [0, {}],
-      [1.05, { armL: [-2.9, 0, -0.3], armR: [-2.9, 0, 0.3], elbowL: -0.7, elbowR: -0.7, torso: [-0.35, 0, 0], head: [-0.35, 0, 0], lift: 0.5, jaw: 0.5 }],
-      [1.25, { armL: [-3.15, 0, -0.2], armR: [-3.15, 0, 0.2], elbowL: -0.5, elbowR: -0.5, torso: [-0.45, 0, 0], head: [-0.2, 0, 0], lift: 0.7, jaw: 0.8 }],
-      [1.42, { armL: [-1.2, 0, 0.3], armR: [-1.2, 0, -0.3], elbowL: -0.25, elbowR: -0.25, torso: [0.5, 0, 0], head: [0.35, 0, 0], lift: -1.4, jaw: 0.3 }],
-      [2.0, { armL: [-1.15, 0, 0.3], armR: [-1.15, 0, -0.3], elbowL: -0.3, elbowR: -0.3, torso: [0.48, 0, 0], head: [0.2, 0, 0], lift: -1.35 }],
-      [2.9, {}],
-    ], t);
-  },
-  events: [[1.4, (c) => {
-    const A = c.A, s = c.S.scale;
-    const at = fwd(c.st, A.reach * s);
-    at.y = terrainHeight(at.x, at.z);
-    c.hitArea(at, A.radius * s, A.damage, { falloff: 0.45, up: 11, knock: 20, stun: 0.9, height: 3.5 });
-    c.fx('slam', { at: at.toArray().map((v) => +v.toFixed(2)), r: +(A.radius * s).toFixed(2) });
-  }]],
-  render(view, c, t) {
-    // aviso no chão: onde os punhos vão cair (enche até a hora do impacto)
-    const A = c.attackSettings.slam, s = c.S.scale;
-    const at = fwd(c.st, A.reach * s);
-    if (t > 0.15 && t < 1.42) view.tele(c, 0).set(at.x, at.z, A.radius * s, (t - 0.15) / 1.25);
-  },
-};
-
-const BLAST = {
-  id: 'blast', name: 'Bola de magma', dur: 3.4, trackUntil: 2.0, turnMul: 1.2,
-  defaults: { enabled: true, damage: 48, radius: 6.5, speed: 42, cooldown: 8, minRange: 9, maxRange: 70, weight: 2, charge: 1 },
-  start(c) { c.st.aimY = 0; },
-  update(c, t, dt) {
-    // mira segue o alvo durante a carga e trava logo antes de disparar
-    const tg = c.target;
-    if (!tg || t > 1.95) return;
-    const p = tg.character.position;
-    const k = 1 - Math.exp(-6 * dt);
-    c.st.aim.x += (p.x - c.st.aim.x) * k;
-    c.st.aim.z += (p.z - c.st.aim.z) * k;
-    c.st.aim.y += (Math.max(p.y + 0.6, terrainHeight(p.x, p.z) + 0.4) - c.st.aim.y) * k;
-  },
-  pose(t) {
-    return track([
-      [0, {}],
-      [0.55, { head: [-0.75, 0, 0], jaw: 0.4, torso: [-0.2, 0, 0], lift: 0.2, armL: [-0.2, 0, -0.6], armR: [-0.2, 0, 0.6] }],
-      [1.9, { head: [-0.45, 0, 0], jaw: 0.85, torso: [-0.1, 0, 0], lift: 0.1, armL: [0.1, 0, -0.75], armR: [0.1, 0, 0.75], elbowL: -0.8, elbowR: -0.8 }],
-      [2.06, { head: [0.2, 0, 0], jaw: 1.0, torso: [0.25, 0, 0], lift: -0.5, armL: [0.3, 0, -0.5], armR: [0.3, 0, 0.5] }],
-      [2.6, { head: [0.05, 0, 0], jaw: 0.5, torso: [0.15, 0, 0], lift: -0.3 }],
-      [3.4, {}],
-    ], t);
-  },
-  events: [[1.98, (c) => {
-    const A = c.A;
-    const from = c.socketPos('mouth');
-    const to = c.st.aim.clone();
-    c.shoot({ from, to, speed: A.speed, radius: A.radius * Math.sqrt(c.S.scale), damage: A.damage, kind: 'magma' });
-  }]],
-  render(view, c, t, dt) {
-    const k = THREE.MathUtils.clamp((t - 0.4) / 1.55, 0, 1);
-    const on = t > 0.4 && t < 2.0;
-    const orb = view.orb(c);
-    orb.visible = on;
-    if (on) {
-      const m = c.socketPos('mouth', orb.position);
-      const s = (0.4 + k * 1.9) * Math.sqrt(c.S.scale) * (1 + Math.sin(t * 40) * 0.06);
-      orb.scale.setScalar(s);
-      view.mouthLight(c, m, 60 + 380 * k);
-      // energia sendo sugada para a boca
-      if (Math.random() < 0.6 + k) {
-        const a = rnd(0, P * 2), b = rnd(-1, 1), R = rnd(4, 8) * c.S.scale * 0.6;
-        const p = new THREE.Vector3(m.x + Math.cos(a) * R, m.y + b * R * 0.6, m.z + Math.sin(a) * R);
-        const v = m.clone().sub(p).multiplyScalar(2.2);
-        view.fx.embers.emit({ pos: p, vel: v, life: 0.45, size: [0.35, 0.9], ramp: RAMPS.fireHot, alpha: 1, drag: 0, ground: false });
-      }
-      // marca no chão de onde vai cair
-      view.tele(c, 1).set(c.st.aim.x, c.st.aim.z, c.attackSettings.blast.radius * Math.sqrt(c.S.scale), k, 0xff3a10);
-    }
-  },
-};
-
-// pega, levanta e bate no chão. Se errar, a mão bate no chão vazio e o ataque acaba mais cedo.
-const GRAB_HIT = 4.7, GRAB_MISS = 2.1;
-const GRAB = {
-  id: 'grab', name: 'Agarrão', dur: GRAB_HIT, trackUntil: 0.8, turnMul: 2, grab: true,
-  defaults: { enabled: true, damage: 60, reach: 4, splash: 18, missDamage: 20, cooldown: 10, minRange: 0, maxRange: 11, weight: 2 },
-  lunge: (t) => (t > 0.72 && t < 1.0 ? 11 : 0),
-  pose(t, c, a) {
-    const reach = [
-      [0, {}],
-      [0.7, { armR: [0.65, 0, 0.55], elbowR: -1.1, torso: [0, -0.55, 0], lift: -0.2, head: [-0.1, -0.3, 0] }],
-      [0.98, { armR: [-1.2, -0.2, -0.2], elbowR: 0, torso: [0.4, -0.2, 0], lift: -0.6, head: [0.25, 0, 0], jaw: 0.4 }],
-      [1.15, { armR: [-1.15, -0.2, -0.2], elbowR: -0.2, torso: [0.4, -0.2, 0], lift: -0.6, head: [0.25, 0, 0], jaw: 0.3 }],
-    ];
-    if (a.dur < 3) return track([...reach, [GRAB_MISS, {}]], t); // errou
-    const p = track([
-      ...reach,
-      [1.9, { armR: [-2.6, 0, 0.35], elbowR: -0.95, torso: [-0.2, 0.15, 0], lift: 0.15, head: [-0.55, 0.15, 0], jaw: 0.9 }],
-      [2.5, { armR: [-2.85, 0, 0.4], elbowR: -1.05, torso: [-0.25, 0.1, 0], lift: 0.2, head: [-0.6, 0.1, 0], jaw: 1.0 }],
-      [2.78, { armR: [-3.05, 0, 0.25], elbowR: -0.6, torso: [-0.4, 0, 0], lift: 0.4, head: [-0.4, 0, 0], jaw: 0.6 }],
-      [3.0, { armR: [-1.2, 0, -0.6], elbowR: 0, torso: [0.5, 0.2, 0], lift: -1.0, head: [0.35, 0, 0], jaw: 0.2 }],
-      [3.6, { armR: [-1.15, 0, -0.6], elbowR: -0.1, torso: [0.48, 0.2, 0], lift: -0.95, head: [0.2, 0, 0] }],
-      [GRAB_HIT, {}],
-    ], t);
-    // sacode quem está na mão
-    if (t > 1.9 && t < 2.75 && p.armR) { const k = Math.sin(t * 34) * 0.12; p.armR = [p.armR[0] + k, p.armR[1], p.armR[2] + k * 0.5]; }
-    return p;
-  },
-  events: [
-    [1.02, (c) => {
-      const A = c.A, s = c.S.scale;
-      const hand = c.socketPos('handR');
-      let got = null, bd = Infinity;
-      for (const t of c.targets()) {
-        const p = t.character.position;
-        if (!t.life.alive || t.character.heldBy) continue;
-        const d = Math.hypot(p.x - hand.x, p.z - hand.z);
-        if (d > A.reach * s || p.y - hand.y > 4 * s || hand.y - p.y > 3.5 * s) continue;
-        if (t.fighter?.iframes > 0) { c.fx('evade', { t: t.id }); continue; }
-        if (d < bd) { bd = d; got = t; }
-      }
-      if (got && c.grabber.take(got.character, { life: got.life, fighter: got.fighter })) {
-        c.st.attack.data.got = got;
-        c.fx('grab', { t: got.id });
-      } else {
-        // errou: a mão bate no chão
-        const at = hand.clone(); at.y = terrainHeight(at.x, at.z);
-        c.hitArea(at, 3.8 * s, A.missDamage, { up: 6, knock: 12, stun: 0.5 });
-        c.fx('grabMiss', { at: at.toArray().map((v) => +v.toFixed(2)) });
-        c.endAt(GRAB_MISS);
-      }
-    }],
-    [2.98, (c) => {
-      const got = c.st.attack.data.got;
-      if (!got) return;
-      const A = c.A, s = c.S.scale;
-      const hand = c.socketPos('handR');
-      const at = hand.clone(); at.y = terrainHeight(at.x, at.z);
-      c.grabber.drop({ x: 0, y: -30, z: 0 });
-      got.character.position.y = at.y + 0.05;
-      c.fx('drop', { t: got.id });
-      // quem estava na mão: dano cheio (não dá para esquivar preso)
-      if (got.life.alive) c.hurt(got, A.damage, Math.sin(c.st.facing) * 8, Math.cos(c.st.facing) * 8, 7, 1.4);
-      // quem estava perto: onda do impacto
-      c.hitArea(at, 6 * s, A.splash, { up: 7, knock: 14, stun: 0.6, exclude: got });
-      c.fx('gslam', { at: at.toArray().map((v) => +v.toFixed(2)) });
-    }],
-  ],
-};
-
-const ROAR = {
-  id: 'roar', name: 'Rugido', dur: 2.6, trackUntil: 0.4, auto: false,
-  defaults: { enabled: true, radius: 16, push: 14, cooldown: 0, minRange: 0, maxRange: 0, weight: 0 },
-  pose(t) {
-    const j = t > 0.6 && t < 2.1 ? Math.sin(t * 50) * 0.03 : 0;
-    return track([
-      [0, {}],
-      [0.6, { torso: [-0.4 + j, 0, 0], head: [-0.75 + j, 0, 0], jaw: 1.05, armL: [-0.5, 0, -1.0], armR: [-0.5, 0, 1.0], elbowL: -0.7, elbowR: -0.7, lift: 0.3 }],
-      [2.0, { torso: [-0.35 + j, 0, 0], head: [-0.7 + j, 0, 0], jaw: 1.0, armL: [-0.55, 0, -1.05], armR: [-0.55, 0, 1.05], elbowL: -0.8, elbowR: -0.8, lift: 0.25 }],
-      [2.6, {}],
-    ], t);
-  },
-  events: [[0.62, (c) => {
-    const A = c.A, s = c.S.scale;
-    c.hitArea(c.st.pos, A.radius * s, 0, { falloff: 0.3, up: 4, knock: A.push, stun: 0.35, height: 8 });
-    c.fx('roar', { r: +(A.radius * s).toFixed(1) });
-  }]],
-};
 
 // ---------- efeitos (navegador) ----------
 function dustRing(view, at, R, n = 40, up = 4, spread = 1) {
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * P * 2 + rnd(-0.1, 0.1), r = R * rnd(0.2, 0.6);
+    const a = (i / n) * P * 2 + rnd(-0.1, 0.1), r = R * rnd(0.5, 0.9);
     const p = new THREE.Vector3(at.x + Math.cos(a) * r, at.y + 0.4, at.z + Math.sin(a) * r);
     const sp = rnd(8, 16) * spread;
-    view.fx.smoke.emit({ pos: p, vel: new THREE.Vector3(Math.cos(a) * sp, rnd(1, up), Math.sin(a) * sp), life: rnd(1.4, 2.6), size: [2.2, 6.5], ramp: RAMPS.smoke, alpha: 0.75, drag: 2.2, buoyancy: 0.6 });
+    view.fx.smoke.emit({ pos: p, vel: new THREE.Vector3(Math.cos(a) * sp, rnd(1, up), Math.sin(a) * sp), life: rnd(0.6, 1.1), size: [1.8, 5], ramp: RAMPS.smoke, alpha: 0.36, drag: 1.7, buoyancy: 0.3 });
   }
 }
 function rocks(view, at, n, sp = 14) {
@@ -385,6 +221,18 @@ function rocks(view, at, n, sp = 14) {
     view.fx.embers.emit({ pos: new THREE.Vector3(at.x, at.y + 0.5, at.z), vel: new THREE.Vector3(Math.cos(a) * rnd(3, sp), rnd(6, 16), Math.sin(a) * rnd(3, sp)),
       life: rnd(0.8, 1.6), size: [0.25, 0.6], ramp: RAMPS.fireHot, alpha: 1, drag: 0.3, buoyancy: -14 });
   }
+}
+// virada da fúria: as placas do peito, ombros e costas voam e deixam o núcleo à mostra
+function shed(view, boss) {
+  const m = boss.model; if (!m.plates || m.inner.visible) return; m.inner.visible = true;
+  const c = boss.st.pos.clone().setY(boss.st.pos.y + 7 * boss.settings.scale), world = view.worldScene || view.fxScene, parts = [];
+  for (const o of m.plates) { const f = new THREE.Mesh(o.geometry, o.material); o.updateWorldMatrix(true, false); o.matrixWorld.decompose(f.position, f.quaternion, f.scale); f.castShadow = f.receiveShadow = true; o.visible = false; world.add(f); const d = f.position.clone().sub(c).setY(0).normalize(); parts.push({ f, v: d.multiplyScalar(rnd(7, 14)).setY(rnd(6, 13)), w: new THREE.Vector3(rnd(-5, 5), rnd(-5, 5), rnd(-5, 5)), rest: false }); }
+  rocks(view, c, 60, 16); view.fx.light(c, 0xff4a10, 900, 45, 1.2); let t = 0;
+  view.addFx((dt) => {
+    t += dt; const k = t > 9 ? Math.max(0, 1 - (t - 9) / 1.5) : 1;
+    for (const q of parts) { if (!q.rest) { q.v.y -= 22 * dt; q.f.position.addScaledVector(q.v, dt); q.f.rotation.x += q.w.x * dt; q.f.rotation.y += q.w.y * dt; q.f.rotation.z += q.w.z * dt; const g = terrainHeight(q.f.position.x, q.f.position.z) + 0.35; if (q.f.position.y < g) { q.f.position.y = g; if (q.v.y < -5) { q.v.y *= -0.28; q.v.x *= 0.5; q.v.z *= 0.5; q.w.multiplyScalar(0.4); dustRing(view, q.f.position, 1.2, 6, 1.5, 0.3); } else q.rest = true; } } else if (k < 1) q.f.position.y -= dt * 1.2; }
+    if (t > 10.5) { for (const q of parts) world.remove(q.f); return false; } return true;
+  });
 }
 const vec = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 
@@ -398,6 +246,7 @@ function onEvent(view, ev, boss) {
       view.blast({ x: p.x, z: p.z, radius: 10, strength: 7, speed: 40, duration: 1.6, width: 10 });
       view.fx.screenFlash(ev.e === 'enrage' ? 0.35 : 0.18, 0.6, '#ff7a40');
       dustRing(view, p.clone(), 10, 34, 3, 1.3);
+      if (ev.e === 'enrage') { shed(view, boss); view.scorch(p.x, p.z, 9 * boss.settings.scale, 15, { dark: 0.55, max: 3, glow: 2 }); }
       if (ev.e === 'enrage') view.hud?.title('FÚRIA', `${boss.def.name} ficou furioso`, 2.2);
       break;
     }
@@ -407,12 +256,25 @@ function onEvent(view, ev, boss) {
       dustRing(view, at, 3, 14, 2, 0.6);
       break;
     }
+    case 'sweep': { // terra arrancada em leque
+      const p = boss.st.pos, g0 = terrainHeight(p.x, p.z), q = view.fx.settings.quality ?? 1;
+      for (let i = 0, n = 46 * q; i < n; i++) { const a = ev.f + rnd(-1.8, 1.8), r = ev.r * rnd(0.6, 1.1), t0 = a + ev.s * 1.2; view.fx.smoke.emit({ pos: new THREE.Vector3(p.x + Math.sin(a) * r, g0 + 0.5, p.z + Math.cos(a) * r), vel: new THREE.Vector3(Math.sin(t0) * rnd(6, 14), rnd(2, 6), Math.cos(t0) * rnd(6, 14)), life: rnd(0.6, 1.1), size: [1.4, 4.5], ramp: RAMPS.smoke, alpha: 0.36, drag: 2.4, buoyancy: 0.4 }); }
+      view.shake.impulse(0.9 * near(p, 60)); break;
+    }
+    case 'stomp': {
+      const at = vec(ev.at); dustRing(view, at, ev.r, 40, 4, 1); rocks(view, at, 22, 12); view.scorch(at.x, at.z, ev.r * 0.6, 15, { dark: 0.6, max: 3 }); view.shake.impulse(1.7 * near(at, 90) + 0.2); break;
+    }
+    case 'dig': { const at = vec(ev.at); dustRing(view, at, ev.big ? 6 : 3, ev.big ? 34 : 16, 4, ev.big ? 0.9 : 0.5); rocks(view, at, ev.big ? 26 : 12, 9); view.shake.impulse((ev.big ? 1.4 : 0.7) * near(at, 70)); break; }
+    case 'jump': case 'charge': case 'skid': case 'beam': { const p = boss.st.pos.clone(); p.y = terrainHeight(p.x, p.z); dustRing(view, p, 6, 34, 3, 1); view.shake.impulse((ev.e === 'beam' ? 1.5 : 1.1) * near(p, 80)); break; }
+    case 'break': { const p = boss.st.pos; view.fx.screenFlash(0.2, 0.4, '#ffd0a0'); view.shake.impulse(1.6 * near(p, 80)); rocks(view, p.clone().setY(p.y + 7), 40, 14); view.hud?.title('RESISTÊNCIA QUEBRADA', 'ataque agora!', 1.8); break; }
+    case 'wave': view.wave(ev); break;
+    case 'zone': view.zone(boss, ev); break;
     case 'slam': {
       const at = vec(ev.at), R = ev.r;
       view.explode(at.clone().setY(at.y + 0.5), { radius: R * 0.5, element: 'fire', power: 1.2 });
-      view.fx.ring(at.clone().setY(at.y + 0.3), R * 1.1, 0.6, new THREE.Color(2.4, 0.9, 0.3));
+      view.fx.ring(at.clone().setY(at.y + 0.3), R * 1.1, 0.5, new THREE.Color(0.9, 0.3, 0.08));
       view.blast({ x: at.x, z: at.z, radius: R * 0.8, strength: 9, speed: 50, duration: 1.2, width: 8 });
-      view.scorch(at.x, at.z, R * 0.7);
+      view.scorch(at.x, at.z, R * 0.7, 15, { dark: 0.6, max: 3, glow: 1.5 });
       dustRing(view, at, R, 60, 5, 1.4);
       rocks(view, at, 40, 18);
       view.shake.impulse(2.2 * near(at, 110) + 0.3);
@@ -421,8 +283,8 @@ function onEvent(view, ev, boss) {
     case 'shot': {
       // bola de magma voando (desenho; o acerto é do servidor / simulação)
       const from = vec(ev.f), to = vec(ev.to), dur = ev.d;
-      const orb = view.makeOrb();
-      orb.scale.setScalar(2.2 * Math.sqrt(boss?.settings.scale || 1));
+      const isRock = ev.kind === 'rock' && view.takeBoulder && boss, orb = isRock ? view.takeBoulder(boss.ctx) : view.makeOrb(), spin = [rnd(3, 6), rnd(-4, 4)];
+      orb.scale.setScalar((isRock ? 1.9 : 1.7) * Math.sqrt(boss?.settings.scale || 1));
       const lp = from.clone();
       view.fx.light(lp, 0xff6a20, 900, 40, dur + 0.1, lp);
       let t = 0;
@@ -431,9 +293,9 @@ function onEvent(view, ev, boss) {
         const k = Math.min(1, t / dur);
         orb.position.lerpVectors(from, to, k);
         orb.position.y += Math.sin(k * P) * from.distanceTo(to) * 0.06; // leve arco
-        lp.copy(orb.position);
+        lp.copy(orb.position); if (isRock) { orb.rotation.x += spin[0] * dt; orb.rotation.y += spin[1] * dt; }
         for (let i = 0; i < 3; i++) view.fx.fire.emit({ pos: orb.position.clone().add(new THREE.Vector3(rnd(-0.6, 0.6), rnd(-0.6, 0.6), rnd(-0.6, 0.6))), vel: new THREE.Vector3(rnd(-1, 1), rnd(0, 2), rnd(-1, 1)), life: rnd(0.3, 0.6), size: [1.2, 3], ramp: RAMPS.fire, alpha: 0.9, drag: 1.5, buoyancy: 3 });
-        if (k >= 1) { view.freeOrb(orb); return false; }
+        if (k >= 1) { if (isRock) view.freeBoulder(orb); else view.freeOrb(orb); return false; }
         return true;
       });
       view.shake.impulse(0.4 * near(from, 60));
@@ -442,7 +304,7 @@ function onEvent(view, ev, boss) {
     case 'boom': {
       const at = vec(ev.at);
       view.explode(at, { radius: ev.r, element: 'fire', power: 1.3 });
-      view.scorch(at.x, at.z, ev.r * 0.8);
+      view.scorch(at.x, at.z, ev.r * 0.8, 15, { dark: 0.6, max: 3, glow: 1.3 });
       view.shake.impulse(1.4 * near(at, 90));
       break;
     }
@@ -474,22 +336,26 @@ function onEvent(view, ev, boss) {
 // efeitos contínuos: brilho da lava (fúria), passos que tremem o chão, queda ao morrer
 function render(view, boss, dt) {
   const st = boss.st, m = boss.model;
-  const glow = st.mode === 'dead' ? Math.max(0, 3 - st.deadT * 0.25) : st.enraged ? 6 + Math.sin(st.t * 9) * 1.5 : 3 + Math.sin(st.t * 2) * 0.4;
-  m.mats.lava.emissiveIntensity += (glow - m.mats.lava.emissiveIntensity) * Math.min(1, dt * 4);
-  m.mats.lava.emissive.setHex(st.enraged ? 0xff3008 : 0xff5212);
-  st.vt = st.vt || { last: Math.sin(st.phase), fell: false };
-  // passos
-  const s = Math.sin(st.phase);
-  const moving = Math.hypot(st.vel.x, st.vel.z) > 0.8 && st.mode !== 'dead';
-  if (moving && Math.sign(s) !== Math.sign(st.vt.last)) {
-    const foot = boss.socketPos(s > 0 ? 'footR' : 'footL');
-    foot.y = terrainHeight(foot.x, foot.z);
-    view.shake.impulse(0.35 * Math.max(0, 1 - view.camera.position.distanceTo(foot) / 70));
-    dustRing(view, foot, 2, 8, 1.5, 0.4);
+  const glow = st.mode === 'dead' ? Math.max(0, 3 - st.deadT * 0.25) : (st.enraged ? 3 + Math.sin(st.phase * 9) * 0.5 : 2 + Math.sin(st.phase * 2) * 0.3) + (st.attack ? 0.5 : 0);
+  // veios: brilho, largura (fúria = o dobro) e o pulso que corre do peito até o punho quando ele prepara um golpe
+  const vu = m.vu; if (vu) {
+    const a = st.attack, on = a && st.mode !== 'dead' && a.def.id !== 'roar' && a.def.id !== 'kneel'; const k = 1 - Math.exp(-dt * 3), dead = st.mode === 'dead' ? Math.max(0, 1 - st.deadT * 0.12) : 1;
+    vu.uHeat.value += ((st.enraged ? 1.35 : 0.9) * dead - vu.uHeat.value) * k; vu.uWide.value += ((st.enraged ? 1.8 : 1) - vu.uWide.value) * k; vu.uVt.value = st.phase; vu.uHot.value = (1.7 + 0.8 * Math.max(0, Math.sin(st.phase * 5)) ** 3) * dead;
+    m.heart.visible = !st.enraged; // na fúria só os veios: a placa lisa lia como adesivo
+    vu.uWave.value = on && a.t < 1.1 ? (0.4 + a.t * 9) * boss.settings.scale : 0; m.parts.torso.localToWorld(vu.uCore.value.set(0, 3, 0.8));
+    if (!st.enraged && m.inner.visible) { m.inner.visible = false; for (const o of m.plates) o.visible = true; } else if (st.enraged && !m.inner.visible) { m.inner.visible = true; for (const o of m.plates) o.visible = false; }
   }
-  st.vt.last = s;
+  m.mats.lava.emissiveIntensity += (glow - m.mats.lava.emissiveIntensity) * Math.min(1, dt * 4);
+  m.mats.lava.emissive.setHex(st.enraged ? 0xff2c06 : 0xff3a08);
+  st.vt = st.vt || { fell: false };
+  // passos
+  if (st.mode !== 'dead') for (const f of st.steps || []) {
+    const foot = new THREE.Vector3(f.x, terrainHeight(f.x, f.z), f.z); view.shake.impulse(0.45 * f.k * Math.max(0, 1 - view.camera.position.distanceTo(foot) / 70)); dustRing(view, foot, 2, Math.round(9 * f.k), 1.5, 0.35 + 0.15 * f.k);
+  }
+  // braços pingando lava na fúria
+  if (st.enraged && st.mode !== 'dead' && Math.random() < dt * 24 * (view.fx.settings.quality ?? 1)) { const p = boss.socketPos(Math.random() < 0.5 ? 'handR' : 'handL'); view.fx.fire.emit({ pos: p, vel: new THREE.Vector3(rnd(-1, 1), rnd(0, 3), rnd(-1, 1)), life: rnd(0.4, 0.8), size: [1.1 * boss.settings.scale, 0.3], ramp: LAVA, drag: 0.8, buoyancy: 1.5 }); }
   // tombou
-  if (st.mode === 'dead' && st.deadT > 2.3 && !st.vt.fell) {
+  if (st.mode === 'dead' && st.deadT > 2.75 && !st.vt.fell) {
     st.vt.fell = true;
     const at = new THREE.Vector3(st.pos.x + Math.sin(st.facing) * 8 * boss.settings.scale, 0, st.pos.z + Math.cos(st.facing) * 8 * boss.settings.scale);
     at.y = terrainHeight(at.x, at.z);
@@ -501,8 +367,10 @@ function render(view, boss, dt) {
 
 export const colossus = {
   id: 'colossus', name: 'Colosso de Magma', title: 'COLOSSO DE MAGMA', subtitle: 'o gigante desperta',
-  height: 12, radius: 3, colliderRadius: 2.6,
-  settings: { hp: 6000, speed: 3.4, scale: 1, xp: 10000 },
+  height: 12, radius: 3, colliderRadius: 2.6, stance: { x: 1.95, z: 0.1 },
+  // molas: quadril responde primeiro, depois tronco, braços e cabeça (o golpe nasce no corpo e chega na mão)
+  springs: { lift: [17, 0.62], push: [15, 0.8], sway: [9, 0.85], hips: [24, 0.85], torso: [21, 0.72], armL: [19, 0.66], armR: [19, 0.66], elbowL: [17, 0.6], elbowR: [17, 0.6], head: [13, 0.62], jaw: [24, 0.6], sL: [26, 0.95], sR: [26, 0.95], fall: [60, 1], sink: [60, 1] },
+  settings: { hp: 6000, speed: 4.2, turnRate: 1.9, scale: 1, xp: 10000 },
   build, locomotion, deathPose, onEvent, render,
-  attacks: [PUNCH, SLAM, BLAST, GRAB, ROAR],
+  attacks: COLOSSUS_ATTACKS,
 };

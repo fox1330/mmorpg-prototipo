@@ -65,8 +65,12 @@ export function lightningShockwave() {
       const glow = fx.light(player.position, 0x8ab8ff, 20, 16, C + 0.05, null);
       let t = 0, burst = false, prevFront = 0, sacc = 0, aacc = 0, cacc = 0;
 
+      let off = false;
       return {
+        // ficou sem poderes enquanto preparava (powers/index.js sealLife): some sem disparar
+        abort() { if (!burst) off = true; },
         update(dt) {
+          if (off) return false;
           t += dt;
           if (!burst) {
             const k = Math.min(1, t / C);

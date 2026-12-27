@@ -69,17 +69,21 @@ export function createFighter({ name, character, life, animator, weapons, world,
 
     // voando: só golpeia se airAttack (esquiva continua só no chão)
     // socos (punhos) ficam mais fortes com o atributo Força (punchMul, progress.js)
-    strikeMul() { return weapons.id === 'fists' ? (this.punchMul || 1) : 1; },
+    poise() { return world.poise.frac(life); }, // barra de resistência: 0..1, -1 = quebrada
+    strikeMul() { return (weapons.id === 'fists' ? (this.punchMul || 1) : 1) * (world.health.might?.(life) ?? 1); }, // might: enfraquecido (Campo Astral)
     // multiplicador do golpe atual (contra-ataque bate mais forte)
     moveMul() { return this.move && this.move.counter ? S.counterDamage : 1; },
 
     canAct() { return life.alive && S.enabled && !character.heldBy && (!character.flying || S.airAttack); },
 
+    // dentro da Torre Áurea ninguém ataca (src/world/shield.js)
+    pacified() { if (!life.safe) return false; world.events?.emit('pacified', this); return true; },
+
     light() { this.command('light'); },
     heavy() { this.command('heavy'); },
 
     command(type) {
-      if (!this.canAct()) return false;
+      if (!this.canAct() || this.pacified()) return false;
       this.combatT = 0;
       // segurando alguém: leve = jogar no chão, pesado = arremessar
       // pelo pescoço: leve = soco (dano reduzido, pode repetir)
@@ -127,7 +131,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         this.diveVel = V.clone();
         character.facing = Math.atan2(V.x, V.z);
       }
-      const dur = m.dur * S.speed;
+      const dur = m.dur * S.speed * (this.tempo || 1);
       const fwd = () => character.facing;
       const self = this;
       this.moveAct = animator.play(m.clip, {
@@ -144,7 +148,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // ---------- soco ascendente (lança o oponente) ----------
     // começa a carregar; releaseLaunch() solta o soco. follow = sobe junto sem precisar segurar Espaço (celular)
     startLaunch(follow = false) {
-      if (!S.launcher || !this.canAct() || character.flying || !this.weapon.moves.launcher) return false;
+      if (!S.launcher || this.pacified() || !this.canAct() || character.flying || !this.weapon.moves.launcher) return false;
       // acabou de pular (Espaço logo antes do pesado): cancela o pulo; depois disso o pesado no ar é outro golpe
       const air = !character.grounded;
       if (air && (character.airT > S.launchJumpWindow || character.velocity.y <= 0)) return false;
@@ -192,11 +196,12 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // elevação da mira (rad, + = para cima): para onde a câmera/mira olha na vertical
     aimPitch() { return Math.max(-1.5, Math.min(1.5, character.lastInput?.aim || 0)); },
     // força máxima do arremesso agora (cresce com o atributo Força, até o teto)
-    throwMaxForce() { return Math.min(S.throwForceMax, S.throwForceBase * (this.punchMul || 1)); },
+    // throwPow (NPCs): { force, up, decay, stun, dmg, crash, time } arremesso próprio, no lugar do que vem do painel de luta
+    throwMaxForce() { if (this.throwPow) return this.throwPow.force; return Math.min(S.throwForceMax, S.throwForceBase * (this.punchMul || 1)); },
     throwChargeFrac() { return this.throwCharge ? Math.min(1, this.throwCharge.t / S.throwChargeTime) : 0; },
     // força do arremesso se soltar agora (sobe conforme segura o botão)
     throwForceNow() {
-      const max = this.throwMaxForce(), min = max * S.throwForceMinFrac;
+      const max = this.throwMaxForce(), min = max * (this.throwPow ? 0.8 : S.throwForceMinFrac);
       return min + (max - min) * this.throwChargeFrac();
     },
     // começa a carregar o arremesso (segurando pela gola ou pelo pescoço); solta com releaseThrowCharge
@@ -265,13 +270,14 @@ export function createFighter({ name, character, life, animator, weapons, world,
         const d = Math.hypot(t.pos.x - character.position.x, t.pos.z - character.position.z) - (t.radius || 0.4);
         const want = m.hits[0].range * 0.55;
         if (d < want) sp = 0;
-        else sp = Math.min(sp, (d - want) / Math.max(0.05, (a1 - u) * m.dur * S.speed) + 0.5);
+        else sp = Math.min(sp, (d - want) / Math.max(0.05, (a1 - u) * m.dur * S.speed * (this.tempo || 1)) + 0.5);
       }
       return { x: Math.sin(facing) * sp, z: Math.cos(facing) * sp, accel: 30 };
     },
 
     // esquiva na direção (mundo); sem direção = para trás
     dodge(dx = 0, dz = 0) {
+      if (character.weighT > 0 || character.anchorT > 0) return false; // pressionado contra o chão (press.js)
       if (!life.alive || !S.enabled) return false;
       // escape: apanhando ou agarrado por outro lutador (gasta a recarga do escape)
       if (this.grabbedBy || (this.state === 'hurt' && !character.heldBy)) {
@@ -341,6 +347,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
     receiveHit(att, hit, dirX, dirZ) {
       if (!life.alive) return 'none';
       if (this.iframes > 0) { this.dodged = null; world.events?.emit('evade', this, att); return 'dodged'; }
+      if (life.ward?.block && att.life && world.health.guarded(life, att.life, hit.dmg * S.damage * att.dmgMul * att.strikeMul() * att.moveMul())) return 'armor'; // campo protetor
       // aparou: anula o golpe, quem bateu fica tonto e sai o contra-ataque
       if (this.state === 'parry' && this.parryT <= S.parryWindow && this.facingTo(att, S.parryArc / 2)) {
         att.stagger(this, S.counterStun);
@@ -366,14 +373,15 @@ export function createFighter({ name, character, life, animator, weapons, world,
       // golpe na brecha: pegou no começo do golpe dele (antes de sair o acerto)
       const brecha = this.inStartup();
       const dmg = hit.dmg * S.damage * att.dmgMul * att.strikeMul() * att.moveMul() * (brecha ? S.counterHit : 1);
+      const bar = world.poise.hit(life, hit.dmg * (brecha ? S.counterHit : 1), att.life, { heavy: !!hit.heavy }); // barra de resistência
       const kx = dirX * hit.knock * S.knock, kz = dirZ * hit.knock * S.knock;
       const r = world.health.damage(life, dmg, { dk: 1, knock: { x: kx, y: hit.up || 0, z: kz } });
       this.combatT = 0;
       if (r.killed) { this.interrupt(); return 'hit'; }
       // golpe pesado em andamento aguenta golpe leve
       if (this.state === 'attack' && this.move.armor && !hit.heavy) return 'armor';
-      // postura (bosses): superArmor(golpe) → true = aguenta sem ser interrompido
-      if (this.superArmor?.(hit, att)) return 'armor';
+      // a barra de resistência aguentou: não atordoa nem empurra
+      if (bar === 'held') return 'armor';
       this.hurt(hit, kx, kz, att, brecha ? S.counterHitStun : 1);
       return brecha ? 'chit' : 'hit';
     },
@@ -384,10 +392,12 @@ export function createFighter({ name, character, life, animator, weapons, world,
       return this.u < Math.min(...this.move.hits.map((h) => h.at[0]));
     },
 
+    // golpe de quem não é lutador (bosses, criaturas...): true = a barra de resistência quebrou, o golpe atordoa
+    staggers(damage, byLife = null, heavy = true) { return world.poise.hit(life, damage, byLife, { heavy }) !== 'held'; },
     hurt(hit, kx, kz, att, stunMul = 1) {
       this.interrupt();
       this.state = 'hurt';
-      this.stunT = hit.stun * S.stun * stunMul;
+      this.stunT = hit.stun * S.stun * stunMul * world.poise.stun(life); // Resistência: menos tempo atordoado
       if (hit.up) { character.velocity.y = Math.max(character.velocity.y, hit.up); character.grounded = false; }
       if (hit.down && !character.grounded) character.velocity.y = -hit.down; // jogado para baixo
       const dur = this.stunT + 0.12;
@@ -481,6 +491,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
     },
     // air: perseguindo alguém no ar (quem controla guia o voo; tenta pegar durante a animação toda)
     startGrab(dash = false, air = false) {
+      if (this.pacified()) return false;
       if (!this.canAct() || character.flying || !S.grab || this.grabCd > 0 || this.state !== 'free') return false;
       if (character.action && !character.action.combat) return false;
       this.state = 'grab'; this.move = null; this.moveId = null; this.buffered = null; this.combatT = 0;
@@ -526,7 +537,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
         character.velocity.y = -S.airSlamSpeed; character.velocity.x = 0; character.velocity.z = 0;
         this.playGrabClip('neckLift', 1e4);
       } else if (kind === 'slam' || kind === 'throw') {
-        g.phase = kind; g.t = 0; g.dur = kind === 'slam' ? S.slamTime : S.throwTime; g.done = false;
+        g.phase = kind; g.t = 0; g.dur = kind === 'slam' ? S.slamTime : this.throwPow?.time ?? S.throwTime; g.done = false;
         if (kind === 'throw') { g.throwForce = force != null ? force : S.throwForceBase; g.throwDir = this.aimDir(); g.throwPitch = this.aimPitch(); }
         if (g.hold) g.hold.follow = 26;
         this.playGrabClip(kind === 'slam' ? 'grabSlam' : 'grabThrow', g.dur);
@@ -618,13 +629,13 @@ export function createFighter({ name, character, life, animator, weapons, world,
     grabImpact(kind) {
       const g = this.grab;
       const lifted = g.lifted, f = character.facing;
-      const force = g.throwForce || S.throwForceBase, forceRatio = force / S.throwForceBase;
+      const force = g.throwForce || S.throwForceBase, forceRatio = force / S.throwForceBase, TP = kind === 'throw' ? this.throwPow : null;
       const dir = kind === 'throw' ? (g.throwDir != null ? g.throwDir : f) : f;
       const vel = kind === 'throw'
         ? (() => {
           // exatamente para onde a mira aponta (céu = sobe); um leve impulso extra só quando a mira é rasa
           const e = g.throwPitch || 0, ce = Math.cos(e);
-          return { x: Math.sin(dir) * ce * force, y: Math.sin(e) * force + S.throwUp * Math.sqrt(Math.max(0.3, forceRatio)) * ce * ce, z: Math.cos(dir) * ce * force };
+          return { x: Math.sin(dir) * ce * force, y: Math.sin(e) * force + (TP ? TP.up : S.throwUp * Math.sqrt(Math.max(0.3, forceRatio))) * ce * ce, z: Math.cos(dir) * ce * force };
         })()
         : { x: 0, y: -8, z: 0 };
       const r = this.releaseHold(kind, vel);
@@ -632,25 +643,25 @@ export function createFighter({ name, character, life, animator, weapons, world,
       const L = r.life, vf = r.fighter;
       if (kind === 'throw' && S.crash && L.body && world.authority !== false) {
         const b = L.body; b.thrown = 4; b.crashMin = S.crashSpeed;
-        b.onCrash = (c) => this.crashImpact(c, L);
+        b.onCrash = (c) => this.crashImpact(c, L, TP?.crash ?? 1);
       } else if (kind === 'throw' && S.crash && world.authority !== false) {
         // aldeões, criaturas, animais: o voo deles (combat/fly.js) lê isto para bater forte / atravessar
         L.crash = { t: 4, min: S.crashSpeed, fn: (c) => this.crashImpact(c, L) };
       }
-      const base = kind === 'slam' ? S.slamDamage * (lifted ? S.liftSlamMul : 1) * (g.air ? S.airSlamMul : 1) : S.throwDamage * forceRatio;
+      const base = kind === 'slam' ? S.slamDamage * (lifted ? S.liftSlamMul : 1) * (g.air ? S.airSlamMul : 1) : TP ? TP.dmg : S.throwDamage * forceRatio;
       const dmg = base * S.damage * this.dmgMul * this.strikeMul();
       world.health.damage(L, dmg, { dk: 1 });
       if (vf && L.alive) {
         if (kind === 'slam') vf.hurt({ stun: S.slamStun, heavy: true, clip: 'knockdown' }, 0, 0, this);
-        else vf.hurt({ stun: S.throwStun, heavy: true, clip: 'knockdown', up: vel.y, decay: 2.2 }, vel.x, vel.z, this);
+        else vf.hurt({ stun: TP?.stun ?? S.throwStun, heavy: true, clip: 'knockdown', up: vel.y, decay: TP?.decay ?? 2.2 }, vel.x, vel.z, this);
       }
       this.hitStreak++; this.streakT = 0;
-      world.events?.emit('grab', { e: kind + 'Hit', attacker: this, target: L, fighter: vf, dmg, lifted, vel, air: !!g.air });
+      world.events?.emit('grab', { e: kind + 'Hit', attacker: this, target: L, fighter: vf, dmg, lifted, vel, air: !!g.air, stun: TP?.stun, decay: TP?.decay });
     },
     // o arremessado bateu forte (parede/chão): dano + impacto visual (só quem tem autoridade)
-    crashImpact(c, L) {
+    crashImpact(c, L, k = 1) {
       if (world.authority === false || !S.crash || !L.alive) return;
-      const dmg = Math.max(0, c.speed - S.crashSpeed) * S.crashDamage * S.damage * this.dmgMul + 4;
+      const dmg = Math.max(0, c.speed - S.crashSpeed) * S.crashDamage * S.damage * this.dmgMul * k + 4;
       world.health.damage(L, dmg, { dk: 1 });
       this.hitStreak++; this.streakT = 0;
       world.events?.emit('crash', { destructible: !!c.destructible, plow: !!c.plow, attacker: this, target: L, kind: c.kind, speed: c.speed, x: c.x, y: c.y, z: c.z, nx: c.nx, ny: c.ny, nz: c.nz, dmg });
@@ -658,6 +669,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
     updateGrab(dt) {
       const g = this.grab;
       if (!g) { this.state = 'free'; return; }
+      if (life.safe && world.authority !== false) { this.endGrab('drop'); return; } // entrou na zona protegida
       // outro sistema tomou o corpo (poder, morreu...)
       if (character.action !== this.moveAct) { this.endGrab('interrupt'); return; }
       // o tempo de segurar não corre enquanto o jogador está no ar (pulo forte com alguém nas mãos)
@@ -725,7 +737,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
     // tol: segundos de folga antes do início (golpes que saem quase juntos também se chocam)
     activeHit(tol = 0) {
       if (this.state !== 'attack') return null;
-      const u = this.u, k = tol / (this.move.dur * S.speed);
+      const u = this.u, k = tol / (this.move.dur * S.speed * (this.tempo || 1));
       return this.move.hits.find((h) => u >= h.at[0] - k && u <= h.at[1]) || null;
     },
     facingTo(other, arcDeg) {
@@ -843,7 +855,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
       if (m.dive && !this.diveLanded) {
         // caindo: segura a pose no começo do golpe até tocar o chão; aí o impacto (dano em volta)
         character.velocity.y = this.diveVel.y;
-        this.moveT = Math.min(this.moveT + dt / S.speed, m.dur * 0.45);
+        this.moveT = Math.min(this.moveT + dt / (S.speed * (this.tempo || 1)), m.dur * 0.45);
         if (character.grounded || this.moveT > 0 && character.position.y - terrainHeight(character.position.x, character.position.z) < 0.05) {
           this.diveLanded = true;
           this.moveT = m.dur * 0.5;
@@ -854,7 +866,7 @@ export function createFighter({ name, character, life, animator, weapons, world,
       }
       // combo aéreo: quase não cai enquanto bate
       if (m.air && !character.grounded && !character.flying) character.velocity.y = Math.max(character.velocity.y, -1.5);
-      this.moveT += dt / S.speed;
+      this.moveT += dt / (S.speed * (this.tempo || 1));
       const u = this.u;
       // soco ascendente: dá para pular logo em seguida (sobe atrás do alvo e continua o combo no ar)
       if (m.hits[0]?.launch && character.action) {
@@ -945,7 +957,11 @@ export function createFighter({ name, character, life, animator, weapons, world,
         const nx = dist > 0.01 ? dx / dist : Math.sin(face), nz = dist > 0.01 ? dz / dist : Math.cos(face);
         let res;
         if (t.fighter) res = t.fighter.receiveHit(this, h, nx, nz);
-        else {
+        else if (e.ward?.block && world.health.guarded(e, life, h.dmg * S.damage * this.dmgMul * this.strikeMul() * this.moveMul())) res = 'armor'; // campo protetor
+        else if (world.poise.hit(e, h.dmg, life, { heavy: !!h.heavy }) === 'held') {
+          world.health.damage(e, h.dmg * S.damage * this.dmgMul * this.strikeMul() * this.moveMul(), { dk: 1 });
+          res = 'armor';
+        } else {
           world.health.damage(e, h.dmg * S.damage * this.dmgMul * this.strikeMul() * this.moveMul(), { dk: 1 });
           if (h.launch && e.kind === 'creature' && !e.boss) e.pos.y += 0.1; // tira do chão: criaturas só sobem se já estiverem no ar
           e.knock?.(nx * h.knock * S.knock, (h.up || 0) + (h.heavy ? 2 : 0.5), nz * h.knock * S.knock);

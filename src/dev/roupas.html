@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>Roupas</title>
+<style>body{margin:0;background:#667;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<!-- Galeria das roupas para testes, sem o jogo: foto({ ids, yaw, run, wind, t, w, h, cam }) -->
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildModel } from '/src/player.js';
+import { finishRig, gait } from '/src/anim/gait.js';
+import { flight } from '/src/anim/flight.js';
+import { dress } from '/src/wardrobe/dress.js';
+import { applyCharacterLook } from '/src/character/look.js';
+import { updateCloths } from '/src/wardrobe/cloth.js';
+import { wind } from '/src/wind.js';
+const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); document.body.append(R.domElement); R.shadowMap.enabled = true; R.toneMapping = THREE.ACESFilmicToneMapping;
+const HAIR = ['espetado', 'curto', 'rabo', 'longo', 'moicano'], HC = ['#1b1612', '#b8452a', '#d9b45a', '#e8e4dc', '#3a5bd0'];
+window.foto = ({ ids = ['armadura|capaAlvorecer'], yaw = 0, run = 0, windS = 1, windD = 20, t = 3, w = 1600, h = 900, cam = [0, 1.25, 5.2, 0.95], fov = 30, gap = 1.5, act = null, pitch = 0, vy = 0, voo = null } = {}) => {
+  const sc = new THREE.Scene(); sc.background = new THREE.Color('#8b93a3'); sc.environment = window.env ||= new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), 0.04).texture; sc.environmentIntensity = 0.55;
+  const key = new THREE.DirectionalLight('#fff0d8', 2.6); key.position.set(3, 6, 4); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -6, right: 6, top: 4, bottom: -3 }); const rim = new THREE.DirectionalLight('#9cc4ff', 1.6); rim.position.set(-4, 3, -4); sc.add(key, key.target, rim);
+  const fl = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#6f7480', roughness: 1 })); fl.receiveShadow = true; sc.add(fl);
+  wind.strength = windS; wind.direction = wind.currentDir = windD; wind.wander = false; wind.update(0.01);
+  const L = ids.map((id, i) => { const [r, c] = id.split('|'), m = buildModel(); applyCharacterLook(m, { skin: ['#f0c9a0', '#8d5a3a', '#f6d5b8'][i % 3], eyes: '#2f6fd6', hair: HAIR[i % 5], hairColor: HC[i % 5], wear: { r, c } }); m.root.position.x = (i - (ids.length - 1) / 2) * gap; m.root.rotation.y = yaw; sc.add(m.root); return { m, g: {} }; });
+  const C = new THREE.PerspectiveCamera(fov, w / h, 0.05, 300), dt = 1 / 60; C.position.set(cam[0], cam[1], cam[2]); C.lookAt(cam[4] || 0, cam[3], 0); let z = 0, ms = 0, n = 0;
+  for (let q = 0; q < t; q += dt) { wind.update(dt); for (const { m, g } of L) { if (voo) flight(m, g, dt, { vy, facing: yaw, vx: Math.sin(yaw) * run, vz: Math.cos(yaw) * run, ...voo(q) }); else gait(m, g, dt, { speed: run, runSpeed: 8.5, grounded: !vy, vy }); m.root.position.x += Math.sin(yaw) * run * dt; m.root.position.z += Math.cos(yaw) * run * dt; m.root.position.y += vy * dt; m.root.rotation.x = pitch; act?.(m, q); finishRig(m); } sc.updateMatrixWorld(true); C.position.x = cam[0] + Math.sin(yaw) * run * q; C.position.z = cam[2] + Math.cos(yaw) * run * q; C.position.y = cam[1] + vy * q; const a = performance.now(); updateCloths(dt, C, () => (vy || voo ? -1e9 : 0.02)); ms += performance.now() - a; n++; }
+  key.position.add(new THREE.Vector3(C.position.x - cam[0], 0, C.position.z - cam[2])); key.target.position.set(C.position.x, 0, C.position.z - cam[2]); sc.updateMatrixWorld(true);
+  R.setSize(w, h); R.render(sc, C); for (const { m } of L) for (const c of m.dressed?.cloths || []) c.dispose();
+  return { url: R.domElement.toDataURL('image/jpeg', 0.9), ms: +(ms / n).toFixed(3) };
+};
+window.pronta = true;
+</script>

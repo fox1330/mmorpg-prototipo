@@ -5,6 +5,7 @@
 //   await L.step('Criando o mundo', 0.2)   texto + barra; espera a tela desenhar
 //   L.toward(0.7, 6)                        barra anda sozinha até 70% em ~6 s (trechos que travam o
 //                                            navegador: a animação roda na placa de vídeo)
+//   L.say('Texto', 0.9)                    texto + barra sem esperar
 //   L.done()                                some com um fade
 // Enquanto carrega, o teclado não chega no jogo (nada roda pela metade).
 // ---------------------------------------------------------------------------
@@ -67,7 +68,8 @@ export function showLoading({ title = 'MMORPG' } = {}) {
   const block = (e) => { if (root.isConnected && !root.classList.contains('out')) { e.stopImmediatePropagation(); } };
   for (const t of ['keydown', 'keyup']) addEventListener(t, block, true);
   return {
-    async step(label, f) { lbl.textContent = label; set(f); await paint(); },
+    async step(label, f) { performance.mark('ld:' + label); lbl.textContent = label; set(f); await paint(); },
+    say(label, f) { lbl.textContent = label; set(f); }, // texto e barra sem esperar o desenho
     async toward(f, secs) { set(f, secs); await paint(); },
     done() {
       set(1);

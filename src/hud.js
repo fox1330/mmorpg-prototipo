@@ -1,8 +1,11 @@
+import { sight } from './look/sight.js';
+import { options } from './settings/options.js';
 import * as THREE from 'three';
 
 // ---------------------------------------------------------------------------
 // HUD de vida:
 //  - quadro do jogador (canto superior esquerdo): vida (verde, barra maior) e essência
+//  - barra de resistência (âmbar, embaixo; combat/poise.js): quebrou = vermelha até voltar
 //  - barras flutuando sobre seres que levaram dano (somem depois de alguns segundos)
 //  - números de dano subindo
 //  - tela vermelha ao levar dano e aviso de morte com contagem
@@ -38,6 +41,13 @@ export function createHUD({ health, camera, me }) {
     #vitals .es.deny { animation: esDeny .35s; }
     @keyframes esDeny { 0%,100% { transform: none; } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
     #vitals .es .val { font-size: 9px; }
+    .rs { height: 7px !important; margin-top: 5px; }
+    #vitals .rs { width: 64%; }
+    .rs .fill { background: linear-gradient(180deg, #ffe9a8 0%, #e8b13c 55%, #b9791c 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.4); }
+    .rs.broken { box-shadow: inset 0 0 0 1px rgba(255,90,60,.9), 0 0 10px rgba(255,70,40,.55); animation: rsBroken .5s infinite alternate; }
+    @keyframes rsBroken { from { background: rgba(120,20,10,.75); } to { background: rgba(200,50,25,.75); } }
+    .rs.snap { transform: scaleY(1.6); }
+    .ebar .rs, #bossbar .rs { height: 3px !important; margin-top: 1px; }
     #vitals .hp.deny { animation: esDeny .35s; }
     #vitals .hint { margin: 6px 0 0 2px; font: 600 12px system-ui, sans-serif; color: #ffb4a0; text-shadow: 0 1px 3px #000; opacity: 0; transition: opacity .25s; }
     #vitals .hint.on { opacity: 1; }
@@ -59,10 +69,18 @@ export function createHUD({ health, camera, me }) {
   const bar = (cls) => `<div class="vbar ${cls}"><div class="lag"></div><div class="fill"></div><div class="val"></div></div>`;
   const vitals = document.createElement('div');
   vitals.id = 'vitals';
-  vitals.innerHTML = `<div class="nm"><span>Você</span><small></small></div>${bar('hp')}${bar('es')}<div class="hint"></div>`;
+  vitals.innerHTML = `<div class="nm"><b class="lv2"></b><span>Você</span><small></small></div>${bar('hp')}${bar('es')}${bar('rs')}<div class="hint"></div>`;
   document.body.appendChild(vitals);
   const pick = (sel) => { const el = vitals.querySelector(sel); return { el, fill: el.querySelector('.fill'), lag: el.querySelector('.lag'), val: el.querySelector('.val') }; };
-  const HP = pick('.hp'), ES = pick('.es');
+  const HP = pick('.hp'), ES = pick('.es'), RS = pick('.rs');
+  // barra de resistência: f = 0..1, -1 = quebrada, null = quem não tem (some)
+  const poiseOf = (e) => (health.poise ? health.poise.frac(e) : null);
+  function paintPoise(el, fill, f) {
+    el.style.display = f == null ? 'none' : '';
+    el.classList.toggle('broken', f != null && f < 0);
+    fill.style.width = `${Math.max(0, f || 0) * 100}%`;
+  }
+  let wasBroken = false;
   const lvl = vitals.querySelector('.nm small');
   const hint = vitals.querySelector('.hint');
   let hintTimer = 0;
@@ -86,9 +104,9 @@ export function createHUD({ health, camera, me }) {
     if (!b) {
       const el = document.createElement('div');
       el.className = 'ebar';
-      el.innerHTML = `<span></span>${bar('')}`;
+      el.innerHTML = `<span></span>${bar('')}${bar('rs')}`;
       document.body.appendChild(el);
-      b = { el, name: el.querySelector('span'), fill: el.querySelector('.fill'), lag: el.querySelector('.lag'), used: false };
+      b = { el, name: el.querySelector('span'), fill: el.querySelector('.fill'), lag: el.querySelector('.lag'), rs: el.querySelector('.rs'), rsFill: el.querySelector('.rs .fill'), used: false };
       pool.push(b);
     }
     b.used = true;
@@ -99,7 +117,7 @@ export function createHUD({ health, camera, me }) {
   // ---------- números de dano (pool) ----------
   const nums = [];
   function number(e, amount, kill) {
-    if (!settings.damageNumbers || amount < 0.5) return;
+    if (!settings.damageNumbers || !options.ui.damage || amount < 0.5) return;
     let n = nums.find((x) => x.t >= x.life);
     if (!n) {
       if (nums.length > 40) return;
@@ -116,10 +134,10 @@ export function createHUD({ health, camera, me }) {
   const pending = new Map();
   health.on('damage', (e, amount) => {
     if (e === me) {
-      if (settings.hurtFlash) hurtT = Math.min(1, hurtT + amount / 25 + 0.25);
+      if (settings.hurtFlash && options.ui.hurt) hurtT = Math.min(1, hurtT + amount / 25 + 0.25);
       return;
     }
-    if (settings.enemyBars) {
+    if (settings.enemyBars && options.ui.bars) {
       let s = shown.get(e);
       if (!s) { s = { b: barEl(), t: 0 }; shown.set(e, s); s.b.el.classList.toggle('boss', e.kind === 'werewolf'); s.b.name.textContent = e.name; }
       s.t = 0;
@@ -135,7 +153,7 @@ export function createHUD({ health, camera, me }) {
   });
 
   let hurtT = 0, denyT = 0;
-  const v = new THREE.Vector3();
+  const v = new THREE.Vector3(), eye = new THREE.Vector3();
   function project(pos, dy) {
     v.set(pos.x, pos.y + dy, pos.z).project(camera);
     if (v.z > 1 || v.z < -1) return null;
@@ -151,6 +169,10 @@ export function createHUD({ health, camera, me }) {
     ES.fill.style.width = `${esK * 100}%`; ES.lag.style.width = `${esK * 100}%`;
     HP.val.textContent = settings.showValues ? `${Math.ceil(me.hp)} / ${Math.round(me.maxHp)}` : '';
     ES.val.textContent = settings.showValues ? `${Math.floor(me.essence)} / ${Math.round(me.maxEssence)}` : '';
+    const pf = me.alive ? poiseOf(me) : null, broken = pf != null && pf < 0;
+    paintPoise(RS.el, RS.fill, pf); RS.lag.style.width = `${Math.max(0, pf || 0) * 100}%`;
+    if (broken && !wasBroken) say('Resistência quebrada!');
+    wasBroken = broken;
     HP.el.classList.toggle('low', hpK < 0.5 && hpK >= 0.25);
     HP.el.classList.toggle('crit', hpK < 0.25);
     lvl.textContent = health.settings.godMode ? 'invencível' : '';
@@ -181,29 +203,35 @@ export function createHUD({ health, camera, me }) {
     // barras dos inimigos
     for (const [e, s] of shown) {
       s.t += dt;
-      const gone = s.t > settings.barTime || !e.alive || !settings.enemyBars || !on || !e.active();
-      if (gone && (s.t > settings.barTime || !e.alive || !settings.enemyBars)) { s.b.used = false; s.b.el.style.display = 'none'; shown.delete(e); continue; }
-      const p = !gone && camera.position.distanceTo(e.pos) < settings.barDistance ? project(e.pos, e.height + 0.35) : null;
+      if (!health.entities.includes(e)) s.t = 1e9; // saiu do jogo: a barra some na hora
+      const gone = s.t > settings.barTime || !e.alive || !settings.enemyBars || !options.ui.bars || !on || !e.active();
+      if (gone && (s.t > settings.barTime || !e.alive || !settings.enemyBars || !options.ui.bars)) { s.b.used = false; s.b.el.style.display = 'none'; shown.delete(e); continue; }
+      const p = !gone && camera.position.distanceTo(e.pos) < settings.barDistance && sight.sees(e, camera.position, eye.set(e.pos.x, e.pos.y + (e.height || 1.8), e.pos.z)) ? project(e.pos, e.height + 0.35) : null;
       if (!p) { s.b.el.style.display = 'none'; continue; }
       const k = e.hp / e.maxHp;
       s.b.el.style.display = 'block';
       s.b.el.style.left = `${p[0]}px`; s.b.el.style.top = `${p[1]}px`;
       s.b.el.style.opacity = String(Math.min(1, (settings.barTime - s.t) / 0.6));
       s.b.fill.style.width = `${k * 100}%`; s.b.lag.style.width = `${k * 100}%`;
+      paintPoise(s.b.rs, s.b.rsFill, poiseOf(e));
     }
   }
 
+  function say(text) {
+    hint.textContent = text;
+    hint.classList.add('on');
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => hint.classList.remove('on'), 1800);
+  }
+
   return {
-    settings, update,
+    settings, update, say,
     // poder recusado. reason (cost.js): essence | full | life | cooldown
     noEssence(reason = 'essence') {
       if (reason === 'cooldown') return;
       shakeEl(ES.el); denyT = 0.4;
       if (reason === 'full' || reason === 'life') shakeEl(HP.el);
-      hint.textContent = HINTS[reason] || HINTS.essence;
-      hint.classList.add('on');
-      clearTimeout(hintTimer);
-      hintTimer = setTimeout(() => hint.classList.remove('on'), 1800);
+      say(HINTS[reason] || HINTS.essence);
     },
   };
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TERRAIN_GLSL } from './terrain.js';
+import { TERRAIN_GLSL, TERRAIN_U } from './terrain.js';
 import { makeLeafTexture } from './trees.js';
 import { wind } from './wind.js';
 import { env } from './env.js';
@@ -58,7 +58,7 @@ export function createLeafParticles(sunDir) {
     },
   ]);
   uniforms.uMap.value = makeLeafTexture();
-  Object.assign(uniforms, wind.uniforms, env.uniforms);
+  Object.assign(uniforms, wind.uniforms, env.uniforms, TERRAIN_U);
 
   const mat = new THREE.ShaderMaterial({
     uniforms,

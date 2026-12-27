@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { terrainHeight } from '../terrain.js';
+import { inShield } from '../world/shield.js';
 
 // ---------------------------------------------------------------------------
 // Queda rápida: no ar (sem voar), segurar Ctrl (ou C) puxa o corpo para baixo bem mais rápido;
@@ -51,28 +52,28 @@ export function createDive({ powers, shake = null, dust = null, headless = false
     if (apply) {
       ctx.hit({
         center: new THREE.Vector3(p.x, p.y + 0.5, p.z), radius: R, force: settings.force * (0.5 + 0.5 * k),
-        power: THREE.MathUtils.lerp(settings.damage, settings.damageMax, k) * mul, damage: settings.houseDamage * (0.4 + 0.6 * k),
+        power: THREE.MathUtils.lerp(settings.damage, settings.damageMax, k) * mul, damage: body.keepFloor ? 0 : settings.houseDamage * (0.4 + 0.6 * k), // keepFloor: pousou num telhado para lutar ali, não fura a laje
         status: null, burn: false, vTol: 2.5, exclude: life, spare, // spare: quem não leva (ex.: o agarrado)
       });
     }
-    if (visual) visuals(p, R, k);
+    if (visual) visuals(body, p, R, k);
     for (const f of hooks.onImpact) f(body, speed, k);
   }
 
-  function visuals(p, R, k) {
+  function visuals(body, p, R, k) {
     const fx = powers.fx;
-    const g = terrainHeight(p.x, p.z);
+    const t = terrainHeight(p.x, p.z), roof = body.grounded && p.y > t + 1.5, g = roof ? p.y : t; // caiu em cima de um telhado: o efeito é lá em cima
     const q = fx.settings.quality * settings.effects;
     shake?.impulse?.((0.5 + 2.2 * k) * settings.shake);
     fx.ring(new THREE.Vector3(p.x, g + 0.15, p.z), R, 0.45 + 0.3 * k, RING.clone().multiplyScalar(0.5 + 0.6 * k));
-    if (k > 0.35) fx.scorch(p.x, p.z, 1 + 2 * k); // marca no chão (cratera)
+    if (k > 0.35 && !roof) fx.scorch(p.x, p.z, 1 + 2 * k); // marca no chão (cratera)
     dust?.burst?.(new THREE.Vector3(p.x, g + 0.5, p.z), new THREE.Vector3(R, 1, R));
     // saia de poeira correndo pelo chão
     for (let i = 0; i < (40 + 110 * k) * q; i++) {
       const a = rnd(0, Math.PI * 2), sp = rnd(6, 14 + 22 * k);
       fx.smoke.emit({ pos: new THREE.Vector3(p.x + Math.cos(a) * 0.6, g + rnd(0.05, 0.5), p.z + Math.sin(a) * 0.6),
         vel: new THREE.Vector3(Math.cos(a) * sp, rnd(0.3, 2.5), Math.sin(a) * sp), life: rnd(0.7, 1.6 + k),
-        size: [rnd(0.6, 1.2), rnd(2, 3.5 + 3 * k)], ramp: DUST, alpha: 0.3, drag: 2, buoyancy: 0.3, turbulence: 1.5 });
+        size: [rnd(0.6, 1.2), rnd(2, 3.5 + 3 * k)], ramp: DUST, alpha: 0.16, drag: 2.4, buoyancy: 0.3, turbulence: 1.5 });
     }
     // pedrinhas e terra pulando
     for (let i = 0; i < (12 + 40 * k) * q; i++) {
@@ -87,7 +88,7 @@ export function createDive({ powers, shake = null, dust = null, headless = false
   function attach(body, { life = null, mul = () => 1, onImpact = null, spare = null } = {}) {
     body.dive = settings;
     body.onDiveLand = (b, speed) => {
-      if (speed < settings.minImpact || (life && !life.alive)) return;
+      if (speed < settings.minImpact || (life && !life.alive) || inShield(b.position)) return; // na torre protegida a queda não vira golpe
       if (onImpact) onImpact(b, speed);
       else impact(b, speed, { life, mul: mul(), spare });
     };

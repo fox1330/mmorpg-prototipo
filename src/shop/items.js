@@ -26,6 +26,10 @@ export const ITEMS = {
   pocaoGrande: { name: 'Poção grande', icon: '⚗️', price: 75, effect: 'heal', amount: 1, dur: 0, desc: 'Enche a vida toda.' },
   elixir: { name: 'Elixir da regeneração', icon: '💚', price: 50, effect: 'regen', amount: 0.7, dur: 20, desc: 'Cura muito, mas devagar.' },
   tonico: { name: 'Tônico de foco', icon: '🔷', price: 60, effect: 'recharge', amount: 1, dur: 0, desc: 'Zera a recarga de todos os seus poderes.' },
+  refri: { name: 'Refrigerante gelado', icon: '🥤', price: 10, effect: 'heal', amount: 0.18, dur: 0, desc: 'Gelado e doce. Recupera um pouco de vida na hora.' },
+  petisco: { name: 'Porção de petiscos', icon: '🍟', price: 26, effect: 'regen', amount: 0.5, dur: 12, desc: 'Para dividir (ou não). Recupera vida aos poucos.' },
+  sanduiche: { name: 'Sanduíche natural', icon: '🥪', price: 18, effect: 'heal', amount: 0.28, dur: 0, desc: 'Leve e rápido. Recupera vida na hora.' },
+  energetico: { name: 'Energético', icon: '⚡', price: 48, effect: 'recharge', amount: 1, dur: 0, desc: 'Zera a recarga de todos os seus poderes.' },
 };
 export const ITEM_IDS = Object.keys(ITEMS);
 export const EFFECTS = [['heal', 'Cura na hora'], ['regen', 'Cura aos poucos'], ['recharge', 'Zera a recarga dos poderes']];
@@ -34,6 +38,9 @@ export const SHOPS = {
   padaria: { name: 'Padaria', greet: 'Pão quentinho, saindo agora! Vai querer alguma coisa?', items: ['broa', 'paodoce'] },
   boticario: { name: 'Boticário', greet: 'Poções, elixires e tônicos. Tudo feito aqui, com ervas da serra.', items: ['pocao', 'pocaoGrande', 'elixir', 'tonico'] },
   quitanda: { name: 'Quitanda', greet: 'Fruta boa e barata! Leva uma maçã para a viagem?', items: ['maca', 'cesta'] },
+  bar: { name: 'Bar', greet: 'Puxa uma banqueta. O que vai ser hoje?', items: ['refri', 'petisco', 'energetico'] },
+  atelie: { name: 'Ateliê Noar', greet: 'Pode provar tudo. Pagar, só no que levar.', items: [], clothes: true }, // roupas: src/wardrobe/
+  mercado: { name: 'Mercado 24h', greet: 'Aberto a noite toda! Pode escolher.', items: ['refri', 'sanduiche', 'maca', 'energetico'] },
 };
 export const SHOP_IDS = Object.keys(SHOPS);
 

@@ -1,4 +1,5 @@
 import { terrainHeight } from './terrain.js';
+import { WEREWOLF_ENABLED } from './werewolf-switch.js';
 
 // ---------------------------------------------------------------------------
 // Invocar criaturas de verdade (quests e cutscenes). Mesmo código no navegador (solo) e no
@@ -37,7 +38,7 @@ export function summonOptions(creatureDefs = [], bossTypes = []) {
     ...[...creatureDefs].map((c) => [c.id, `🐉 ${c.name}${c.boss?.enabled ? ' (boss)' : ''}`]),
     ...bossTypes.map((b) => ['game:boss:' + b.id, `👹 ${b.name} (boss do jogo)`]),
     ['game:kheigar', '🐯 Kheigar (boss do jogo)'],
-    ['game:werewolf', '🐺 Lobisomem (traz para cá)'],
+    ...(WEREWOLF_ENABLED ? [['game:werewolf', '🐺 Lobisomem (traz para cá)']] : []),
   ];
 }
 
@@ -64,7 +65,7 @@ export function summonAt(o, pos, facing, w) {
     else if (s.ref === 'game:werewolf') {
       // só existe um: volta à vida (se preciso) e vem para cá
       const wolf = w.werewolf;
-      if (!wolf) break;
+      if (!wolf || !WEREWOLF_ENABLED) break;
       if (w.wolfLife && !w.wolfLife.alive) w.health?.revive(w.wolfLife);
       wolf.state.dead = false;
       wolf.state.position.set(x, terrainHeight(x, z), z);

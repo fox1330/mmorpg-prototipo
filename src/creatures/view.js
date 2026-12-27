@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadModel } from '../models.js';
 import { localToWorld, hitboxAt } from './sim.js';
+import { SHAPES, createShape } from './shapes.js';
 
 // ---------------------------------------------------------------------------
 // Desenho das criaturas (só navegador): modelo importado, animações e efeitos.
@@ -96,7 +97,8 @@ export function createCreatureVisual(def, c, { base = '', debug = () => false, a
   const root = new THREE.Group();
   const pivot = new THREE.Group();
   root.add(pivot);
-  let ph = placeholder(def);
+  const shape = !def.model && SHAPES[def.look.shape] ? createShape(def.look.shape) : null; // forma pronta (shapes.js)
+  let ph = shape ? shape.root : placeholder(def);
   pivot.add(ph);
   let model = null, mixer = null, durations = {}, clips = new Map();
   const actions = new Map();
@@ -118,6 +120,7 @@ export function createCreatureVisual(def, c, { base = '', debug = () => false, a
     pivot.rotation.y = THREE.MathUtils.degToRad(look.yaw);
     pivot.position.y = look.offsetY;
     if (model) model.scale.setScalar(look.height);
+    if (shape) pivot.scale.setScalar(look.height / shape.h);
   }
 
   const ready = (assets || (def.model ? loadCreatureAssets({ model: def.model, animFiles: def.animFiles, inPlace: look.inPlace, base }) : null));
@@ -173,6 +176,7 @@ export function createCreatureVisual(def, c, { base = '', debug = () => false, a
     return true;
   }
 
+  if (shape) applyLook();
   let prevMode = '', fallT = 0;
   function animate(dt) {
     const st = c.st, A = def.anims, S = def.stats;
@@ -216,7 +220,11 @@ export function createCreatureVisual(def, c, { base = '', debug = () => false, a
       }
     }
     // sem animação nenhuma (ou boneco provisório): balança andando, inclina atacando
-    if (!mixer || !clips.size) {
+    if (shape) {
+      pivot.rotation.x = 0; const at = mode === 'attack' ? st.attack : null;
+      shape.pose({ dt, speed: st.speed / pivot.scale.x, mode, k: at ? at.t / at.dur : 0 });
+      if (flash > 0) pivot.rotation.x = -flash * 0.12;
+    } else if (!mixer || !clips.size) {
       const t = performance.now() / 1000;
       pivot.position.y = look.offsetY + (st.speed > 0.3 && mode !== 'dead' ? Math.abs(Math.sin(t * (4 + st.speed))) * 0.08 : 0);
       if (mode === 'attack' && st.attack) pivot.rotation.x = Math.sin(Math.min(1, st.attack.t / st.attack.dur) * Math.PI) * 0.35;

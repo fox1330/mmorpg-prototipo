@@ -21,7 +21,7 @@ export const RIVAL_LOOK = { skinColor: 0xb9825a, clothColor: 0x23395b, pantsColo
 
 export function rivalSettings() {
   return {
-    rivalHp: 350, rivalDamage: 0.6,
+    rivalHp: 350, rivalDamage: 0.6, rivalStr: 5, rivalRes: 6, rivalTech: 5, // Força e Resistência (combat/poise.js)
     rivalAggression: 0.4, // quanto ataca (0..1)
     rivalCombo: 2,         // golpes seguidos no máximo (deixa espaço para a pessoa responder)
     rivalRespawn: 5,       // s até levantar depois de derrotado
@@ -101,7 +101,7 @@ export function createRival({ scene, colliders, health, combat, settings, oppone
       if (foe && wait > 0) { wait -= dt; if (health.clock - d.life.lastHit < 0.2) wait = 0; }
       const S = d.settings, L = d.life, f = foe?.life;
       Object.assign(S, {
-        mode: foe ? 'duelo' : 'saco', faceYou: false, hp: settings.rivalHp, aggression: settings.rivalAggression, comboMax: settings.rivalCombo,
+        mode: foe ? 'duelo' : 'saco', faceYou: false, hp: settings.rivalHp, str: settings.rivalStr, res: settings.rivalRes, tech: settings.rivalTech, aggression: settings.rivalAggression, comboMax: settings.rivalCombo,
         dodgeChance: settings.rivalDodge, parryChance: settings.rivalParry, escapeChance: settings.rivalEscape, grabChance: settings.rivalGrab,
         immortal: stage !== 2, regenDelay: foe ? 1e9 : 2,
         damage: f && f.hp < f.maxHp * 0.25 ? 0.02 : settings.rivalDamage,

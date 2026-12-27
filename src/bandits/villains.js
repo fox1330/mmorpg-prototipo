@@ -1,0 +1,15 @@
+// ---------------------------------------------------------------------------
+// Inimigos dos lugares novos (mesmo formato de BANDIT_TYPES). tools/aventura.mjs copia para assets/creatures/bandits.json,
+// que é o arquivo do editor (F4 → Bandidos): depois disso, mexa por lá.
+//   Baixada: gatuno, trancarua (chefe) · Mina: mineiro, capataz (chefe) · Gruta e Salão: encapuzado, sentinela, vespro (chefe)
+// ---------------------------------------------------------------------------
+const base = { title: '', boss: false, weapon: 'fists', size: 1, speed: 1, aggression: 0.6, comboMax: 3, dodge: 0.15, parry: 0.1, grab: 0.05, escape: 0.2, knockResist: 0, powers: [], powerCd: 5, mask: '', hood: '', band: '' };
+export const VILLAINS = {
+  gatuno: { ...base, traje: 'gatuno', name: 'Gatuno', hp: 230, damage: 0.55, speed: 1.3, dodge: 0.42, escape: 0.5, str: 5, res: 3, tech: 6, xp: 80, money: [16, 40], skin: '#b8835a', cloth: '#3c4a3a', pants: '#2b2724', mask: '#23211f', hood: '#3c4a3a' },
+  trancarua: { ...base, traje: 'valentao', name: 'Tranca-Rua', title: 'O Dono da Baixada', boss: true, hp: 1900, damage: 0.95, size: 1.32, speed: 0.95, aggression: 0.75, comboMax: 4, parry: 0.2, grab: 0.35, escape: 0.4, knockResist: 0.6, str: 24, res: 22, tech: 8, xp: 600, money: [160, 240], skin: '#7a4a2c', cloth: '#8a7a2a', pants: '#26221e', band: '#d8c23a' },
+  mineiro: { ...base, traje: 'mineiro', name: 'Minerador Perdido', hp: 340, damage: 0.75, speed: 0.9, aggression: 0.7, knockResist: 0.3, str: 12, res: 14, tech: 3, xp: 130, money: [24, 46], skin: '#8d8f86', cloth: '#7a5a34', pants: '#3b3a3c', band: '#ffd27a' },
+  capataz: { ...base, traje: 'capataz', name: 'Capataz Ferrugem', title: 'O Que Nunca Subiu', boss: true, hp: 3000, damage: 1.05, size: 1.4, speed: 0.95, aggression: 0.8, comboMax: 5, parry: 0.25, grab: 0.25, escape: 0.5, knockResist: 0.7, str: 34, res: 36, tech: 20, powers: ['firepalm', 'fireball'], powerCd: 5, xp: 1100, money: [260, 380], skin: '#77766e', cloth: '#8a4320', pants: '#2c2524', mask: '#3a1f14', band: '#ff9a3a' },
+  encapuzado: { ...base, traje: 'encapuzado', name: 'Encapuzado', hp: 420, damage: 0.8, weapon: 'sword', speed: 1.1, comboMax: 4, dodge: 0.3, parry: 0.25, str: 18, res: 14, tech: 16, xp: 190, money: [30, 60], skin: '#a89a92', cloth: '#67646f', pants: '#2c2a32', mask: '#1f1d25', hood: '#77747e' },
+  sentinela: { ...base, traje: 'sentinela', name: 'Sentinela Cinzento', hp: 850, damage: 1, size: 1.25, speed: 0.9, comboMax: 3, parry: 0.3, grab: 0.2, knockResist: 0.6, str: 28, res: 32, tech: 10, xp: 320, money: [50, 90], skin: '#8a7f7a', cloth: '#504d58', pants: '#232128', mask: '#1f1d25', hood: '#504d58', band: '#b79cff' },
+  vespro: { ...base, traje: 'vespro', name: 'Vespro', title: 'A Voz do Manto', boss: true, hp: 5200, damage: 1.2, weapon: 'sword', size: 1.18, speed: 1.25, aggression: 0.8, comboMax: 5, dodge: 0.4, parry: 0.4, grab: 0.1, escape: 0.6, knockResist: 0.6, str: 44, res: 44, tech: 60, powers: ['cp_aumento_gravitacional', 'cp_orbita_celestial', 'lstrike'], powerCd: 6, xp: 2400, money: [500, 750], skin: '#d8cfd2', cloth: '#8b8792', pants: '#1b1920', hood: '#8b8792', band: '#cbb8ff' },
+};

@@ -1,3 +1,5 @@
+import { capK, capVal, sizeCap, dmgCap } from '../scale.js';
+import { shieldPush } from '../../world/shield.js';
 import * as THREE from 'three';
 import { terrainHeight } from '../../terrain.js';
 import { wind } from '../../wind.js';
@@ -452,16 +454,17 @@ export function windTornado() {
       const headless = !!world.headless, mirror = !!world.mirror;
       const g = THREE.MathUtils.clamp((s.size - 1) / Math.max(0.01, s.growFull - 1), 0, 1); // 0 pequeno .. 1 máximo
       const over = Math.max(1, s.size / Math.max(1, s.growFull));                            // passou do máximo: cresce mais um pouco
-      const W = lerp(s.widthMin, s.widthMax, g) * over;
-      const H = lerp(s.heightMin, s.heightMax, g) * Math.sqrt(over);
-      const REACH = lerp(s.reachMin, s.reachMax, g) * over;
+      // teto de tamanho: conta a partir do tornado recém-formado (os mínimos)
+      const W = capVal(lerp(s.widthMin, s.widthMax, g) * over, s.widthMin, sizeCap(s));
+      const H = capVal(lerp(s.heightMin, s.heightMax, g) * Math.sqrt(over), s.heightMin, sizeCap(s));
+      const REACH = capVal(lerp(s.reachMin, s.reachMax, g) * over, s.reachMin, sizeCap(s));
       const PULL = lerp(s.pullMin, s.pullMax, g);
       const PROF = { near: s.suckNear ?? 1.8, far: s.suckFar ?? 0.25, curve: s.suckCurve ?? 1.6 }; // força por distância
       const SUCK = () => REACH * Math.max(0.2, s.suckRange ?? 1.5);                                 // distância da sucção
       const LIFT = lerp(s.liftMin, s.liftMax, g);
       const WIND = lerp(s.windMin, s.windMax, g);
       const DARK = THREE.MathUtils.clamp(lerp(s.darkMin, s.darkMax, g), 0, 1);
-      const DPS = s.power * lerp(1, s.powerMax, g);
+      const DPS = (s.power / (s.buffDmg || 1)) * capK(lerp(1, s.powerMax, g) * (s.buffDmg || 1), dmgCap(s));
       const CLOUD_R = (70 + W * 9) * s.clouds;
       const Q = () => fx.settings.quality * s.particles;
 
@@ -794,7 +797,7 @@ export function windTornado() {
         waveT -= dt * s.lightning;
         if (waveT > 0) return;
         waveT = rnd(1.5, 3);
-        const list = world.health.entities.filter((e) => e !== ctx.self && e.alive && e.active() && !(e.kind === 'player' && ctx.self === world.playerLife && !world.headless)
+        const list = world.health.entities.filter((e) => e !== ctx.self && e.alive && !e.safe && e.active() && !(e.kind === 'player' && ctx.self === world.playerLife && !world.headless)
           && Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z) < REACH * 2.5);
         if (!list.length || Math.random() > 0.5 * k) return;
         const e = list[Math.floor(Math.random() * list.length)];
@@ -818,7 +821,7 @@ export function windTornado() {
         dmgT += dt;
         const tick = dmgT >= 0.25;
         for (const e of health.entities) {
-          if (e === ctx.self || !e.alive || !e.active() || (e.kind === 'player' && ctx.self === world.playerLife && !world.headless)) continue;
+          if (e === ctx.self || !e.alive || !e.active() || e.safe || (e.kind === 'player' && ctx.self === world.playerLife && !world.headless)) continue;
           const dx = e.pos.x - pos.x, dz = e.pos.z - pos.z;
           const d = Math.hypot(dx, dz);
           const R = SUCK() * k + e.radius, RD = REACH * k + e.radius;
@@ -1006,7 +1009,7 @@ export function windTornado() {
               const step = s.speed * dt * (0.3 + 0.7 * k) * Math.max(0.25, Math.cos(diff));
               pos.addScaledVector(heading, Math.min(step, dist));
             }
-            clampDist(pos);
+            clampDist(pos); shieldPush(pos, 3); // não entra na torre protegida
           }
           if (mirror) {
             // segue o servidor, com a previsão local para não ficar travado

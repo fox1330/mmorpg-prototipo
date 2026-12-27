@@ -1,6 +1,8 @@
 import { createFighter } from './fighter.js';
 import { createWeaponHolder, WEAPONS, comboList } from './weapons.js';
 import { createProceduralAnimator } from './anim/animator.js';
+import { createPoise, POISE_DEFAULTS } from './poise.js';
+import { PRESS_DEFAULTS } from './press.js';
 
 // ---------------------------------------------------------------------------
 // Núcleo do combate: lutadores, acertos e regras. NÃO desenha nada, então roda igual
@@ -19,6 +21,8 @@ export function combatSettings() {
     enabled: true,
     damage: 1,           // dano dos golpes (x)
     knock: 1,            // empurrão (x)
+    ...POISE_DEFAULTS,   // barra de resistência (poise.js)
+    ...PRESS_DEFAULTS,   // resistir clicando (press.js)
     stun: 1,             // tempo apanhando (x)
     range: 1,            // alcance dos golpes (x)
     speed: 1,            // duração dos golpes (x; maior = mais lento)
@@ -140,12 +144,16 @@ export function createCombatCore({ health, authority = true, settings = combatSe
   const events = { emit(name, ...a) { for (const f of listeners[name] || []) f(...a); } };
   const on = (name, fn) => (listeners[name] ||= []).push(fn);
 
+  const poise = createPoise({ settings, health, events, authority });
+  health.poise = poise; // poderes, criaturas e barras na tela usam por aqui
+
   const world = {
-    settings, health, events, authority,
+    settings, health, events, authority, poise,
     targets(self) {
       const out = [];
+      if (self.life.safe) return out; // na zona protegida ninguém acerta ninguém
       for (const e of health.entities) {
-        if (e === self.life || !e.alive || !e.active()) continue;
+        if (e === self.life || !e.alive || !e.active() || e.safe) continue;
         out.push({ life: e, fighter: byLife.get(e) || null });
       }
       return out;
@@ -176,9 +184,9 @@ export function createCombatCore({ health, authority = true, settings = combatSe
   }
 
   return {
-    settings, world, fighters, byLife, events, on, WEAPONS, comboList,
+    settings, world, poise, fighters, byLife, events, on, WEAPONS, comboList,
     addFighter, removeFighter, faceLocked,
     fighterOf: (life) => byLife.get(life) || null,
-    update(dt) { for (const f of fighters) f.update(dt); },
+    update(dt) { for (const f of fighters) f.update(dt); poise.tick(dt); },
   };
 }

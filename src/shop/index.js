@@ -28,22 +28,18 @@ export function createShopGame({ MP, npcs, progress, saveProgress, health, me, p
   };
   const ui = createShopUI({ getState: () => progress.state, actions: { buy: (...a) => api.actions.buy(...a), use: (...a) => api.actions.use(...a) }, keybinds, canAct });
 
-  // vendedor: a conversa começa oferecendo as mercadorias
+  // vendedor: "ver mercadorias" é uma opção em destaque na conversa (depois das de quest)
   const prev = npcs.hooks.dialog;
   npcs.hooks.dialog = (npc) => {
-    const pages = prev?.(npc) || [];
+    const out = prev?.(npc) || [];
     const id = npc.def?.shop, shop = SHOPS[id];
-    if (shop && SHOP_SETTINGS.enabled) {
-      pages.unshift({ title: '🪙 ' + shop.name, text: shop.greet, choices: [
-        { label: 'Ver mercadorias', act: () => { ui.open(id, npc.name); return false; } },
-        { label: 'Só conversar', act: () => {} },
-      ] });
-    }
-    return pages;
+    if (shop && SHOP_SETTINGS.enabled) out.push({ kind: 'shop', tag: '🪙 ' + shop.name, label: shop.clothes ? 'Quero ver as roupas.' : 'Quero ver o que você tem para vender.', run: () => { api.open(id, npc.name); return false; } });
+    return out;
   };
 
   Object.assign(api, {
-    ui, effects, actions,
+    ui, effects, actions, wardrobe: null,
+    open(id, who = '') { if (SHOPS[id]?.clothes) api.wardrobe?.open('loja', who); else ui.open(id, who); }, // loja de roupas: tela própria (src/wardrobe/)
     settings: SHOP_SETTINGS,
     onResult(r) {
       if (!r) return;

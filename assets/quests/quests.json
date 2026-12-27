@@ -135,7 +135,7 @@
     },
     {
       "id": "cacada-lobisomem",
-      "title": "Caçada ao lobisomem",
+      "title": "O espadachim dos galpões",
       "giver": "Lúcia",
       "level": 2,
       "requires": [
@@ -149,15 +149,15 @@
       "auto": false,
       "ask": "",
       "askLabel": "",
-      "offer": "O Joaquim disse que posso confiar em você. O lobisomem anda rondando o vilarejo. Acabe com ele.",
-      "progress": "O lobisomem ainda está por aí. Fique atento quando o vento mudar.",
-      "done": "Você conseguiu! O vilarejo inteiro vai dormir em paz esta noite.",
+      "offer": "O Joaquim disse que posso confiar em você. Um bandido de espada anda assaltando quem viaja entre a vila e a cidade. Ele se esconde nos galpões, no lado leste da cidade. Tire a espada dele de circulação.",
+      "progress": "Ele ainda está solto. Pegue a estrada para o sul, entre na cidade e procure os galpões, no lado leste. Puxe ele para longe dos outros.",
+      "done": "Ótimo trabalho. A estrada ficou mais tranquila, e eu também. Um pouco.",
       "objectives": [
         {
           "type": "kill",
-          "target": "",
-          "kind": "werewolf",
-          "name": "",
+          "target": "bandit:espadachim",
+          "kind": "animal",
+          "name": "Bandido da espada",
           "count": 1,
           "label": ""
         }
@@ -652,8 +652,8 @@
       "auto": false,
       "ask": "",
       "askLabel": "",
-      "offer": "Viajantes viram raios caindo no lago do leste. Vá até lá, depois derrote o lobisomem que ronda à noite. Quem sobrevive ao trovão sai mais forte.",
-      "progress": "O lago do leste fica depois do campo de treino.",
+      "offer": "Viajantes viram raios caindo no lago do leste. Vá até lá e olhe de perto. Depois procure a Faísca, a bandida que luta com relâmpago: ela vigia o esconderijo, fora da cidade, a leste. Quem sobrevive ao trovão sai mais forte.",
+      "progress": "O lago do leste fica depois do campo de treino. A Faísca fica no esconderijo: atravesse a cidade e siga a trilha para o leste.",
       "done": "Você voltou com cheiro de tempestade. Quem aguenta isso aguenta qualquer coisa.",
       "objectives": [
         {
@@ -666,9 +666,9 @@
         },
         {
           "type": "kill",
-          "target": "werewolf",
+          "target": "bandit:faisca",
           "kind": "animal",
-          "name": "Lobisomem",
+          "name": "Faísca",
           "count": 1,
           "label": ""
         }
@@ -697,8 +697,8 @@
       "auto": false,
       "ask": "",
       "askLabel": "",
-      "offer": "O seu poder ainda é pequeno. Use poderes vinte vezes, acerte cinco golpes pesados e vá ao lago do sul, onde o céu é mais bravo.",
-      "progress": "Vinte poderes, cinco golpes pesados e o lago do sul.",
+      "offer": "O seu poder ainda é pequeno. Use poderes vinte vezes, acerte cinco golpes pesados e vá ao lago do norte, bem depois do portão da vila, onde o céu é mais bravo.",
+      "progress": "Vinte poderes, cinco golpes pesados e o lago do norte.",
       "done": "O céu bravo te testou e você aguentou. Os seus poderes nunca foram tão fortes.",
       "objectives": [
         {
@@ -721,7 +721,7 @@
           "z": -135,
           "r": 30,
           "count": 1,
-          "label": "Lago do sul"
+          "label": "Lago do norte"
         }
       ],
       "rewards": {
@@ -748,8 +748,8 @@
       "auto": false,
       "ask": "",
       "askLabel": "",
-      "offer": "Na minha juventude, o vento me ensinou. Vá ao lago do noroeste e enfrente as feras de lá: cinco criaturas ou animais. O vento respeita quem não foge.",
-      "progress": "O lago do noroeste é longe. Leve essência.",
+      "offer": "Na minha juventude, o vento me ensinou. Vá ao lago do oeste e enfrente as feras de lá: cinco criaturas ou animais. O vento respeita quem não foge.",
+      "progress": "O lago do oeste é longe, passando o cercado das ovelhas. Leve essência.",
       "done": "O vento respeita quem não foge. E você não fugiu.",
       "objectives": [
         {
@@ -758,7 +758,7 @@
           "z": 150,
           "r": 30,
           "count": 1,
-          "label": "Lago do noroeste"
+          "label": "Lago do oeste"
         },
         {
           "type": "kill",
@@ -794,7 +794,7 @@
       "ask": "",
       "askLabel": "",
       "offer": "Último teste. Derrote um chefe, qualquer um que ameace estas terras. Só quem passou pelo pior conhece a própria força.",
-      "progress": "Os chefes aparecem nos eventos do mapa e em lugares distantes.",
+      "progress": "Tem chefe nos galpões da cidade e no esconderijo dos bandidos, a leste. Qualquer um serve, nenhum é fácil.",
       "done": "Você enfrentou o pior e voltou. Use essa força com juízo.",
       "objectives": [
         {
@@ -848,6 +848,1275 @@
         "points": 0,
         "money": 50,
         "heal": true,
+        "essence": false
+      }
+    },
+    {
+      "id": "pipa-perdida",
+      "title": "As pipas do Kelvin",
+      "giver": "Kelvin",
+      "turnIn": "Kelvin",
+      "level": 1,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "O vento levou três pipas minhas! Uma está perto da feira, eu acho. As outras caíram por aí, na Baixada. Me ajuda a achar?",
+      "progress": "Olha nos cantos da Baixada. Pipa cai onde quer.",
+      "done": "Todas elas! E só uma rasgou. Você tem olho de pipeiro.",
+      "objectives": [
+        {
+          "type": "collect",
+          "item": "Pipa",
+          "spots": [
+            {
+              "x": 205,
+              "z": 541
+            },
+            {
+              "x": 223.4,
+              "z": 497
+            },
+            {
+              "x": 297,
+              "z": 505
+            },
+            {
+              "x": 272.6,
+              "z": 569.4
+            }
+          ],
+          "r": 2,
+          "count": 3,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 260,
+        "points": 0,
+        "money": 30,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "time-do-theo",
+      "title": "Um time de dois",
+      "giver": "Theo",
+      "turnIn": "Theo",
+      "level": 1,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Você anda pela cidade toda, né? Descobre quem solta a pipa vermelha, lá na Baixada. Fala que eu tenho bola, chuteira e nenhum time.",
+      "progress": "Achou? Fica do outro lado da cidade, no campinho.",
+      "done": "Amanhã? Sério? Vou avisar o violino que ele está de folga!",
+      "objectives": [
+        {
+          "type": "talk",
+          "npc": "Kelvin",
+          "count": 1,
+          "label": "Convidar o Kelvin, no campinho da Baixada",
+          "say": "Ele tem NOVE bolas? E fica chutando no muro? Fala para ele vir amanhã. Eu levo a pipa vermelha para ele me achar."
+        }
+      ],
+      "rewards": {
+        "xp": 320,
+        "points": 0,
+        "money": 60,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "rosas-do-osorio",
+      "title": "Rosas ao vento",
+      "giver": "Jardineiro Osório",
+      "turnIn": "Jardineiro Osório",
+      "level": 2,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "O vento espalhou minhas mudas de rosa pelo bairro. Cinco. Se secarem, a casa 4 vai reclamar, e a casa 4 reclama bonito. Traz para mim?",
+      "progress": "Ainda faltam mudas. Olha perto dos muros.",
+      "done": "Todas vivas! Planta agradece devagar, mas agradece. Toma, da minha parte.",
+      "objectives": [
+        {
+          "type": "collect",
+          "item": "Muda de rosa",
+          "spots": [
+            {
+              "x": -186,
+              "z": 392
+            },
+            {
+              "x": -200.6,
+              "z": 507
+            },
+            {
+              "x": -296,
+              "z": 530
+            },
+            {
+              "x": -262,
+              "z": 556
+            },
+            {
+              "x": -322,
+              "z": 470
+            }
+          ],
+          "r": 2,
+          "count": 5,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 320,
+        "points": 0,
+        "money": 50,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "sucata-do-quirino",
+      "title": "Sucata boa",
+      "giver": "Seu Quirino",
+      "turnIn": "Seu Quirino",
+      "level": 2,
+      "requires": [],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Estou montando um poste que acende sozinho. Faltam peças. Cinco pedaços de sucata, espalhados pela Baixada. O que brilhar, serve.",
+      "progress": "Peça boa se esconde. Procure perto dos barracos.",
+      "done": "Beleza de cobre! O poste piscou. Ou fui eu. Se achar mais, traga.",
+      "objectives": [
+        {
+          "type": "collect",
+          "item": "Sucata",
+          "spots": [
+            {
+              "x": 263,
+              "z": 566
+            },
+            {
+              "x": 310,
+              "z": 498
+            },
+            {
+              "x": 230,
+              "z": 489
+            },
+            {
+              "x": 201,
+              "z": 521
+            },
+            {
+              "x": 294.6,
+              "z": 550.6
+            },
+            {
+              "x": 186,
+              "z": 566
+            },
+            {
+              "x": 316,
+              "z": 540
+            }
+          ],
+          "r": 2,
+          "count": 5,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 200,
+        "points": 0,
+        "money": 45,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "agua-da-nascente",
+      "title": "Água limpa",
+      "giver": "Enfermeira Dalva",
+      "turnIn": "Enfermeira Dalva",
+      "level": 3,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "A água da Baixada não serve para lavar um corte. No meio da Mata Sussurrante existe uma nascente. Encha três garrafas para mim? A mata fica a oeste do vilarejo.",
+      "progress": "A nascente fica ao norte da trilha, dentro da mata.",
+      "done": "Transparente! Faz tempo que eu não via água assim. Hoje três crianças vão dormir sem febre. Obrigada.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -302,
+          "z": 116,
+          "r": 12,
+          "count": 1,
+          "label": "Nascente Velha, na mata"
+        },
+        {
+          "type": "collect",
+          "item": "Garrafa de água limpa",
+          "spots": [
+            {
+              "x": -296.2,
+              "z": 117
+            },
+            {
+              "x": -306.6,
+              "z": 119
+            },
+            {
+              "x": -301,
+              "z": 113.8
+            }
+          ],
+          "r": 2,
+          "count": 3,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 620,
+        "points": 1,
+        "money": 90,
+        "heal": true,
+        "essence": false
+      }
+    },
+    {
+      "id": "gatunos-da-baixada",
+      "title": "Quem rouba de quem não tem",
+      "giver": "Nega",
+      "turnIn": "Nega",
+      "level": 5,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Meu bem, levaram o caixa da Dalva. O caixa da Dalva é uma lata! Tem uns gatunos encapuzados pelos becos. Dê um corretivo em quatro deles.",
+      "progress": "Eles são ligeiros. Encurrale no beco.",
+      "done": "A lata voltou! Com umas moedas a mais, vai entender. Senta aí, o prato é por minha conta.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:gatuno",
+          "kind": "animal",
+          "name": "Gatuno",
+          "count": 4,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 700,
+        "points": 0,
+        "money": 140,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "dono-da-baixada",
+      "title": "O dono da rua",
+      "giver": "Nega",
+      "turnIn": "Nega",
+      "level": 10,
+      "requires": [
+        "gatunos-da-baixada"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Os gatunos trabalham para alguém. Tranca-Rua. Ele cobra para a gente entrar na própria casa. Fica no fundo da Baixada, perto do muro. Ninguém aqui consegue com ele. Você consegue?",
+      "progress": "Ele agarra e joga longe. Não deixe ele chegar com as mãos.",
+      "done": "Acabou o pedágio! Escuta a rua, meu bem. Isso é gente rindo de porta aberta.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:trancarua",
+          "kind": "animal",
+          "name": "Tranca-Rua",
+          "count": 1,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 2800,
+        "points": 2,
+        "money": 500,
+        "heal": true,
+        "essence": false
+      }
+    },
+    {
+      "id": "colar-de-valmont",
+      "title": "O colar de Valmont",
+      "giver": "Madame Valmont",
+      "turnIn": "Madame Valmont",
+      "level": 6,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": true,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Sumiu um colar. Não vale nada: é de vidro. Era da minha mãe. Fale com Firmino, ele vê tudo e comenta quase tudo.",
+      "progress": "Sem pressa. Ele já se perdeu uma vez, há quarenta anos.",
+      "done": "É ele. E ela mandou dizer isso? ...A música. Claro que eu lembro. Obrigada, {name}. De verdade.",
+      "objectives": [
+        {
+          "type": "talk",
+          "npc": "Mordomo Firmino",
+          "count": 1,
+          "label": "Perguntar ao Mordomo Firmino",
+          "say": "O colar? Vi uma sombra pular o muro dos fundos com algo que brilhava. Um gatuno, sem dúvida. Sapatos horríveis. Foi para a Baixada."
+        },
+        {
+          "type": "kill",
+          "target": "bandit:gatuno",
+          "kind": "animal",
+          "name": "Gatuno",
+          "count": 2,
+          "label": ""
+        },
+        {
+          "type": "talk",
+          "npc": "Nega",
+          "count": 1,
+          "label": "Perguntar à Nega, no boteco",
+          "say": "Este colar? Um dos moleques largou no balcão e correu. Leve de volta. E diga a ela que a Nega ainda lembra da música."
+        }
+      ],
+      "rewards": {
+        "xp": 1300,
+        "points": 0,
+        "money": 450,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "ronda-do-jardim",
+      "title": "Ronda do Jardim",
+      "giver": "Capitã Renata",
+      "turnIn": "Capitã Renata",
+      "level": 4,
+      "requires": [],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Um guarda faltou. Preciso de alguém que dê a volta no bairro: rua norte, rua sul e fim da avenida. Se vir gato, não me ligue.",
+      "progress": "Falta algum ponto da ronda.",
+      "done": "Tudo em ordem? Nenhum alarme? Você é melhor que o meu cunhado. Quando quiser, tem outra ronda.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -190,
+          "z": 398,
+          "r": 10,
+          "count": 1,
+          "label": "Rua norte"
+        },
+        {
+          "type": "goto",
+          "x": -290,
+          "z": 545,
+          "r": 10,
+          "count": 1,
+          "label": "Rua sul"
+        },
+        {
+          "type": "goto",
+          "x": -316,
+          "z": 474,
+          "r": 10,
+          "count": 1,
+          "label": "Fim da avenida"
+        }
+      ],
+      "rewards": {
+        "xp": 330,
+        "points": 0,
+        "money": 80,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "passos-na-mata",
+      "title": "Passos na mata",
+      "giver": "Guarda-florestal Iara",
+      "turnIn": "Guarda-florestal Iara",
+      "level": 3,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Os javalis estão nervosos e vieram para perto da trilha. Afaste quatro deles. E passe na Roda de Cogumelos: quero saber se ela continua redonda.",
+      "progress": "Javali investe em linha reta. Saia da frente e bata de lado.",
+      "done": "Continua redonda? Que alívio. Um dia eu explico o porquê. Um dia alguém me explica.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -300,
+          "z": 6,
+          "r": 12,
+          "count": 1,
+          "label": "Roda de Cogumelos"
+        },
+        {
+          "type": "kill",
+          "target": "creature:javali",
+          "kind": "animal",
+          "name": "Javali",
+          "count": 4,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 520,
+        "points": 0,
+        "money": 90,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "cogumelos-azuis",
+      "title": "O brilho da roda",
+      "giver": "Guarda-florestal Iara",
+      "turnIn": "Guarda-florestal Iara",
+      "level": 4,
+      "requires": [
+        "passos-na-mata"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "De noite uns cogumelos brilham fora da roda. Isso é novo. Recolha cinco para eu comparar. Não lamba. Pergunte ao último guarda.",
+      "progress": "Estão espalhados entre as árvores, longe da trilha.",
+      "done": "Quentes! Cogumelo não esquenta. A mata está reagindo a alguma coisa. Fique por perto.",
+      "objectives": [
+        {
+          "type": "collect",
+          "item": "Cogumelo brilhante",
+          "spots": [
+            {
+              "x": -318,
+              "z": 28
+            },
+            {
+              "x": -338,
+              "z": 104
+            },
+            {
+              "x": -276,
+              "z": 88
+            },
+            {
+              "x": -352,
+              "z": 32
+            },
+            {
+              "x": -280,
+              "z": -20
+            },
+            {
+              "x": -388,
+              "z": 48
+            },
+            {
+              "x": -330,
+              "z": 142
+            }
+          ],
+          "r": 2,
+          "count": 5,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 560,
+        "points": 0,
+        "money": 80,
+        "heal": false,
+        "essence": true
+      }
+    },
+    {
+      "id": "olhos-verdes",
+      "title": "Olhos verdes",
+      "giver": "Guarda-florestal Iara",
+      "turnIn": "Guarda-florestal Iara",
+      "level": 7,
+      "requires": [
+        "passos-na-mata"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Perdi duas armadilhas e metade de uma bota. Linces das sombras. Eles não caçam por fome, estão fugindo de algo no fundo da mata. Afaste três.",
+      "progress": "Se vir dois pontos verdes, já é tarde para se esconder. Lute.",
+      "done": "Agora dá para dormir de janela aberta. Quer dizer, quase. Falta saber do que eles fugiam.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "creature:lince",
+          "kind": "animal",
+          "name": "Lince das sombras",
+          "count": 3,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 1200,
+        "points": 1,
+        "money": 170,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "guardiao-acordado",
+      "title": "O guardião acordado",
+      "giver": "Guarda-florestal Iara",
+      "turnIn": "Guarda-florestal Iara",
+      "level": 12,
+      "requires": [
+        "olhos-verdes"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "O guardião de pedra acordou. Ele não é mau, está com dor. Se ninguém o puser para dormir, vai pisar na mata inteira. Vença e ele descansa. É assim que funciona com pedra.",
+      "progress": "Ele é lento, mas o chão ajuda ele. Não fique parado.",
+      "done": "Ouviu? A mata voltou a sussurrar. Ele vai dormir mais cem anos. Você merecia uma estátua, mas chega de pedra por aqui.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -374,
+          "z": 82,
+          "r": 18,
+          "count": 1,
+          "label": "Clareira do Guardião"
+        },
+        {
+          "type": "kill",
+          "target": "creature:golem-de-musgo",
+          "kind": "animal",
+          "name": "Guardião de Musgo",
+          "count": 1,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 3600,
+        "points": 2,
+        "money": 480,
+        "heal": true,
+        "essence": false
+      }
+    },
+    {
+      "id": "vista-do-vigia",
+      "title": "Lá de cima",
+      "giver": "Nilo",
+      "turnIn": "Nilo",
+      "level": 4,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": true,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Tem gente de capuz andando por estas montanhas. Quero saber quantos sobem e quantos descem. Tem um vigia no topo desta montanha. A trilha começa aqui e dá a volta por trás. É uma bela subida.",
+      "progress": "Siga as balizas vermelhas e brancas.",
+      "done": "Vinte subiram, dezenove desceram? Então um ficou. Ou um nunca saiu. Não sei qual dos dois eu prefiro.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -330,
+          "z": -330,
+          "r": 14,
+          "count": 1,
+          "label": "Topo do Pico do Vigia"
+        },
+        {
+          "type": "talk",
+          "npc": "Vigia Elísio",
+          "count": 1,
+          "label": "Falar com o Vigia Elísio",
+          "say": "O Nilo ainda anda por aí? Diga que contei vinte subindo a Presa Cinzenta esta semana. E que desceram dezenove."
+        }
+      ],
+      "rewards": {
+        "xp": 950,
+        "points": 1,
+        "money": 120,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "teias-da-gruta",
+      "title": "Oito pernas",
+      "giver": "Vigia Elísio",
+      "turnIn": "Vigia Elísio",
+      "level": 8,
+      "requires": [
+        "vista-do-vigia"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "As aranhas de cristal desceram da gruta e fizeram ninho na mata. Cinco a menos e a trilha volta a ser trilha. Eu iria, mas elas são muito rápidas e eu sou muito velho.",
+      "progress": "Há um ninho ao sul da mata e outras dentro da gruta.",
+      "done": "Menos cinco! Vou tocar o sino em sua homenagem. Tampe os ouvidos.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "creature:aranha",
+          "kind": "animal",
+          "name": "Aranha de cristal",
+          "count": 5,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 1500,
+        "points": 0,
+        "money": 190,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "luz-da-montanha",
+      "title": "A luz da montanha",
+      "giver": "Nilo",
+      "turnIn": "Nilo",
+      "level": 9,
+      "requires": [
+        "vista-do-vigia"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Agora sim, a gruta. Traga quatro lascas de cristal do salão. Se elas pesarem mais do que deviam, eu estava certo sobre a montanha. Eu odeio estar certo.",
+      "progress": "O salão fica no fim do primeiro túnel. Os cristais mostram o caminho.",
+      "done": "Olhe a balança! Uma lasca pesa o que pesaria uma bigorna. Tem alguém mexendo no peso das coisas lá dentro.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -284,
+          "z": -272,
+          "r": 13,
+          "count": 1,
+          "label": "Salão dos cristais"
+        },
+        {
+          "type": "collect",
+          "item": "Lasca de cristal",
+          "spots": [
+            {
+              "x": -277,
+              "z": -266
+            },
+            {
+              "x": -290,
+              "z": -279
+            },
+            {
+              "x": -323,
+              "z": -256
+            },
+            {
+              "x": -294,
+              "z": -318
+            },
+            {
+              "x": -281,
+              "z": -280
+            }
+          ],
+          "r": 2,
+          "count": 4,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 1700,
+        "points": 0,
+        "money": 260,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "passos-cinzentos",
+      "title": "Passos cinzentos",
+      "giver": "Nilo",
+      "turnIn": "Nilo",
+      "level": 14,
+      "requires": [
+        "luz-da-montanha"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Achei de onde eles vêm. No alto da Presa Cinzenta há uma fortaleza dentro da montanha, com uma varanda virada para a mata. Eles seguem alguém que se senta num trono. Abra caminho: cinco deles e uma sentinela. Eu seguro a corda daqui.",
+      "progress": "A trilha sobe pelo Ninho das Teias, no norte da Mata Sussurrante. A varanda fica no fim dela.",
+      "done": "Você voltou, e a corda também! Eles protegem uma voz. Fala por quem está no trono. Vespro, é o nome.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:encapuzado",
+          "kind": "animal",
+          "name": "Encapuzado",
+          "count": 5,
+          "label": ""
+        },
+        {
+          "type": "kill",
+          "target": "bandit:sentinela",
+          "kind": "animal",
+          "name": "Sentinela Cinzento",
+          "count": 1,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 3800,
+        "points": 1,
+        "money": 420,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "a-voz-do-manto",
+      "title": "A voz do manto",
+      "giver": "Nilo",
+      "turnIn": "Nilo",
+      "level": 20,
+      "requires": [
+        "passos-cinzentos"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Vespro guarda o Salão do Manto Cinzento, no fundo da fortaleza. Ele dobra a gravidade como quem dobra um lençol. Treine na câmara branca embaixo da Torre Áurea antes. Estou falando sério. Eu esperei muito para ter um amigo aqui fora.",
+      "progress": "Na fortaleza da Presa Cinzenta, siga o tapete até o fim.",
+      "done": "Vespro caiu? E quem estava no trono só... olhou? Então ele não precisa de guarda nenhum. Isso muda tudo.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:vespro",
+          "kind": "animal",
+          "name": "Vespro",
+          "count": 1,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 9500,
+        "points": 4,
+        "money": 1500,
+        "heal": true,
+        "essence": true
+      }
+    },
+    {
+      "id": "diante-do-trono",
+      "title": "Diante do trono",
+      "giver": "Nilo",
+      "turnIn": "Nilo",
+      "level": 20,
+      "requires": [
+        "a-voz-do-manto"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Alguém precisa perguntar o que ele quer. Eu iria... não, eu não iria. Vá você. Fale com quem está no trono e volte para me contar.",
+      "progress": "Ele fala baixo. Chegue perto dos degraus.",
+      "done": "Ele disse que se levanta quando você crescer? E você está sorrindo? Vocês, lutadores, são muito estranhos.",
+      "objectives": [
+        {
+          "type": "talk",
+          "npc": "???",
+          "count": 1,
+          "label": "Falar com a figura no trono",
+          "say": "Você derrubou a minha voz. Não a tomei de volta. Estou aprendendo a gostar do silêncio.\n\nO peso que você sente quando luta é um eco do meu. Cresça, {name}. Quando o seu for maior, eu me levanto."
+        }
+      ],
+      "rewards": {
+        "xp": 5000,
+        "points": 3,
+        "money": 800,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "ultimo-turno",
+      "title": "O último turno",
+      "giver": "Engenheira Rosalina",
+      "turnIn": "Engenheira Rosalina",
+      "level": 8,
+      "requires": [],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "O turno da noite nunca subiu. Eles ainda cavam, sem saber para quê. Desça até o primeiro salão e pare quatro deles. Com cuidado, são trabalhadores.",
+      "progress": "Siga os trilhos. Eles sempre levam ao salão.",
+      "done": "Pararam? Um deles disse \"obrigado\"? ...Certo. Certo. Me dê um minuto. É a poeira.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": 308,
+          "z": -244,
+          "r": 11,
+          "count": 1,
+          "label": "Salão da mina"
+        },
+        {
+          "type": "kill",
+          "target": "bandit:mineiro",
+          "kind": "animal",
+          "name": "Minerador Perdido",
+          "count": 4,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 1600,
+        "points": 0,
+        "money": 260,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "capataz-ferrugem",
+      "title": "Ordem de parar",
+      "giver": "Engenheira Rosalina",
+      "turnIn": "Engenheira Rosalina",
+      "level": 13,
+      "requires": [
+        "ultimo-turno"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Enquanto o Capataz Ferrugem der ordens, ninguém descansa lá embaixo. Ele está no salão do fundo, sentado em cima do que achou. Entregue a ordem de parar. Do jeito que ele entende.",
+      "progress": "Salão do fundo, depois dos trilhos. Ele cospe fogo de fornalha.",
+      "done": "Escuta. Nada. Nenhuma picareta. Seu Quirino vai chorar quando eu contar. Você fechou o turno, {name}.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:capataz",
+          "kind": "animal",
+          "name": "Capataz Ferrugem",
+          "count": 1,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 4700,
+        "points": 2,
+        "money": 700,
+        "heal": true,
+        "essence": false
+      }
+    },
+    {
+      "id": "contrato-beco",
+      "title": "Contrato: becos",
+      "giver": "Capitã Morgana",
+      "turnIn": "Capitã Morgana",
+      "level": 3,
+      "requires": [],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Cinco capangas a menos nos galpões ou no acampamento a leste. Pagamento na entrega.",
+      "progress": "Galpões a leste da cidade. Conte até cinco.",
+      "done": "Cinco. Confere. Assine aqui. Quer outro?",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:capanga",
+          "kind": "animal",
+          "name": "Capanga",
+          "count": 5,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 380,
+        "points": 0,
+        "money": 110,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "contrato-mata",
+      "title": "Contrato: javalis",
+      "giver": "Capitã Morgana",
+      "turnIn": "Capitã Morgana",
+      "level": 5,
+      "requires": [],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Os sitiantes reclamam dos javalis da Mata Sussurrante. Seis já resolvem a plantação.",
+      "progress": "A mata fica a oeste do vilarejo.",
+      "done": "Os sitiantes mandaram abóbora. Fiquei com a abóbora. Você fica com o dinheiro.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "creature:javali",
+          "kind": "animal",
+          "name": "Javali",
+          "count": 6,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 560,
+        "points": 0,
+        "money": 140,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "contrato-mina",
+      "title": "Contrato: mina",
+      "giver": "Capitã Morgana",
+      "turnIn": "Capitã Morgana",
+      "level": 9,
+      "requires": [],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "A prefeitura quer a mina da Corcova segura. Seis perdidos para acordar do pior jeito.",
+      "progress": "A mina fica a leste do vilarejo, no pé da Corcova de Ferro.",
+      "done": "Feito. A prefeitura já está planejando uma placa. Uma placa...",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:mineiro",
+          "kind": "animal",
+          "name": "Minerador Perdido",
+          "count": 6,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 1250,
+        "points": 0,
+        "money": 300,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "contrato-gruta",
+      "title": "Contrato: capuzes",
+      "giver": "Capitã Morgana",
+      "turnIn": "Capitã Morgana",
+      "level": 15,
+      "requires": [],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Gente de capuz cinza anda assustando viajante. Seis. Se um deles falar em peso, não discuta física.",
+      "progress": "Fortaleza no alto da Presa Cinzenta. A trilha sai do norte da Mata Sussurrante.",
+      "done": "Seis capuzes. Dá para forrar um sofá. Bom trabalho.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "bandit:encapuzado",
+          "kind": "animal",
+          "name": "Encapuzado",
+          "count": 6,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 2600,
+        "points": 0,
+        "money": 520,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "contrato-chefe",
+      "title": "Contrato: peixe grande",
+      "giver": "Capitã Morgana",
+      "turnIn": "Capitã Morgana",
+      "level": 12,
+      "requires": [],
+      "repeatable": true,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Este não tem nome no papel. Qualquer chefe serve: beco, acampamento, Baixada, mina, mata. Traga a notícia que eu conto a história.",
+      "progress": "Eles voltam depois de alguns minutos. Sempre voltam.",
+      "done": "Esse deu manchete. Tome, e guarde um pouco para o curativo.",
+      "objectives": [
+        {
+          "type": "kill",
+          "target": "boss:*",
+          "kind": "animal",
+          "name": "Chefe",
+          "count": 1,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 2600,
+        "points": 0,
+        "money": 650,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "serraria-tomada",
+      "title": "A serraria tem dono",
+      "giver": "Guarda-florestal Iara",
+      "turnIn": "Guarda-florestal Iara",
+      "level": 6,
+      "requires": [
+        "passos-na-mata"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "A mata continua para o sul, até quase o Jardim Áureo. No caminho há uma serraria parada há vinte anos. Esta semana ouvi a serra. Vá ver, e tire de lá quem não for esquilo.",
+      "progress": "Da Nascente Velha, siga a trilha para o sul e depois para o lado da cidade.",
+      "done": "Capangas cortando madeira? Nem a preguiça é mais como antigamente. Obrigada. As árvores mandam lembranças.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -246,
+          "z": 262,
+          "r": 14,
+          "count": 1,
+          "label": "Serraria Abandonada"
+        },
+        {
+          "type": "kill",
+          "target": "bandit:capanga",
+          "kind": "animal",
+          "name": "Capanga",
+          "count": 3,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 900,
+        "points": 0,
+        "money": 160,
+        "heal": false,
+        "essence": false
+      }
+    },
+    {
+      "id": "torre-caida",
+      "title": "Quem vigiava a montanha",
+      "giver": "Guarda-florestal Iara",
+      "turnIn": "Guarda-florestal Iara",
+      "level": 13,
+      "requires": [
+        "serraria-tomada"
+      ],
+      "repeatable": false,
+      "enabled": true,
+      "ordered": false,
+      "skippable": false,
+      "startScene": "",
+      "auto": false,
+      "ask": "",
+      "askLabel": "",
+      "offer": "Minha avó falava de uma torre no meio da mata, de onde se vigiava a Presa Cinzenta. Ela caiu numa noite sem vento. Passe pelo Carvalho Ancião e vire para o poente. Quero saber se alguém voltou a vigiar.",
+      "progress": "Do Carvalho Ancião, a trilha estreita leva até as pedras.",
+      "done": "De capuz, olhando para a montanha? Então não vigiam a montanha. Vigiam quem sobe. Tome cuidado com aquela trilha.",
+      "objectives": [
+        {
+          "type": "goto",
+          "x": -322,
+          "z": 236,
+          "r": 16,
+          "count": 1,
+          "label": "Carvalho Ancião"
+        },
+        {
+          "type": "goto",
+          "x": -396,
+          "z": 192,
+          "r": 13,
+          "count": 1,
+          "label": "Torre Caída"
+        },
+        {
+          "type": "kill",
+          "target": "bandit:encapuzado",
+          "kind": "animal",
+          "name": "Encapuzado",
+          "count": 2,
+          "label": ""
+        }
+      ],
+      "rewards": {
+        "xp": 3000,
+        "points": 1,
+        "money": 380,
+        "heal": false,
         "essence": false
       }
     }
